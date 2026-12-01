@@ -156,7 +156,7 @@ Partitions the app has no hint for are still classified from Slurm's own data: o
 - add one profile (hosts, storage paths, partition roles) to [`ClusterProfile.swift`](Sources/AIREMonitorApp/ClusterProfile.swift) and append it to `ClusterCatalog.all`;
 - add it to `KNOWN_CLUSTER_NAMES` and `KNOWN_CLUSTER_HOSTNAMES` in [`scripts/hpc_snapshot.py`](scripts/hpc_snapshot.py) and regenerate the fixtures with `python3 scripts/tests/test_snapshot.py --write-fixture` ([details](MACOS_APP.md#cluster-profiles-and-the-catalog)).
 
-## Quick start (macOS)
+## Quick start
 
 **Requirements:**
 - macOS 13 or newer;
@@ -255,10 +255,6 @@ flowchart LR
 - **Local data stays local.** Snapshots and logs live in `.runtime/` (ignored by git) and SSH sockets in `~/.ssh/ctl/` (plus, while sharing is on, links at your aliases' `ControlPath`), outside the checkout.
 
 Details: [SECURITY.md](SECURITY.md).
-
-## Windows and Linux
-
-Read-only desktop ports live in [`windows/`](windows/) and [`linux/`](linux/). Both cover both clusters, SSH/Duo login, dashboards, local history, a tray icon and file/log previews, and reuse the Python collector. See [Windows](WINDOWS_APP.md) and [Linux](LINUX_APP.md) for setup, portable builds and limitations.
 
 ## Development
 
