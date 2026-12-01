@@ -921,25 +921,29 @@ final class ClusterSession: ObservableObject, Identifiable {
 
         let backend = self.backend
         let duoPrompt = DuoPromptSeen()
+        // Made here, not inside the task below: its weak capture of `self`
+        // is then the only one.
+        let onStatus: @Sendable (String) -> Void = { [weak self] status in
+            if status.lowercased().hasPrefix("waiting for duo approval") {
+                duoPrompt.set()
+            }
+            Task { @MainActor in
+                guard let self, self.isLoggingIn, !self.loginCancelRequested else {
+                    return
+                }
+                self.set(\.loginProgress, status)
+                self.set(\.statusMessage, status)
+            }
+        }
         let loginTask = Task<LoginResult, Error> {
             try await backend.login(
                 settings: loginSettings,
                 password: password,
                 forceReplace: forceReplace,
                 renewJumpHost: renewJumpHost,
-                keepLiveJumpMaster: automatic
-            ) { [weak self] status in
-                if status.lowercased().hasPrefix("waiting for duo approval") {
-                    duoPrompt.set()
-                }
-                Task { @MainActor in
-                    guard let self, self.isLoggingIn, !self.loginCancelRequested else {
-                        return
-                    }
-                    self.set(\.loginProgress, status)
-                    self.set(\.statusMessage, status)
-                }
-            }
+                keepLiveJumpMaster: automatic,
+                onStatus: onStatus
+            )
         }
         activeLoginTask = loginTask
 
@@ -1294,8 +1298,10 @@ final class ClusterSession: ObservableObject, Identifiable {
         if let dropped = activeConnection ?? lastActiveConnection, dropped.controlPath != settings.controlPath {
             targets.insert(dropped, at: 0)
         }
-        for target in targets where await backend.isMasterAlive(settings: target) {
-            return true
+        for target in targets {
+            if await backend.isMasterAlive(settings: target) {
+                return true
+            }
         }
         return false
     }

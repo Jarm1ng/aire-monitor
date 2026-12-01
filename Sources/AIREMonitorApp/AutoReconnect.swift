@@ -183,6 +183,19 @@ struct QuietHours: Equatable, Codable, Sendable {
         String(format: "%02d:%02d", clamped(minute) / 60, clamped(minute) % 60)
     }
 
+    /// A minute of the day as a time on a fixed winter day (no DST change),
+    /// which is all a time-only picker or a clock string looks at.
+    static func date(forMinute minute: Int, calendar: Calendar) -> Date {
+        let minute = clamped(minute)
+        let day = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+        return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day) ?? day
+    }
+
+    /// A minute of the day in the locale's own clock ("08:00", "8:00 AM").
+    static func localClock(_ minute: Int, calendar: Calendar) -> String {
+        ReconnectNext.clockFormatter(template: "jmm", calendar: calendar).string(from: date(forMinute: minute, calendar: calendar))
+    }
+
     private enum CodingKeys: String, CodingKey {
         case isEnabled
         case start

@@ -323,19 +323,12 @@ struct QuietHoursControls: View {
 
     /// A minute of the day in the user's time format ("08:00", "8:00 AM").
     static func clock(_ minute: Int) -> String {
-        ReconnectNext.clockFormatter(template: "jmm", calendar: .autoupdatingCurrent).string(from: date(for: minute))
-    }
-
-    /// Minutes after midnight as a time on a fixed winter day (no DST
-    /// change), which is all a time-only picker looks at.
-    static func date(for minute: Int, calendar: Calendar = .current) -> Date {
-        let day = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
-        return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day) ?? day
+        QuietHours.localClock(minute, calendar: .autoupdatingCurrent)
     }
 
     private func time(_ keyPath: WritableKeyPath<QuietHours, Int>) -> Binding<Date> {
         Binding(
-            get: { Self.date(for: quietHours[keyPath: keyPath]) },
+            get: { QuietHours.date(forMinute: quietHours[keyPath: keyPath], calendar: .current) },
             set: { quietHours[keyPath: keyPath] = QuietHours.minuteOfDay($0, calendar: .current) }
         )
     }

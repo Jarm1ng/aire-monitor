@@ -117,6 +117,16 @@ struct QuietHoursTests {
         #expect(repeated.end(after: utc(2026, 10, 25, 1, 10), calendar: london) == utc(2026, 10, 25, 1, 30))
     }
 
+    @Test("Quiet-hours clock strings come from a plain type, usable off the main actor (the menu's away line is built there)")
+    func clockStrings() {
+        // Deliberately not on the main actor: Swift 6.1 rejects a call to a
+        // SwiftUI view's static from here, which CI's compiler enforces.
+        #expect(QuietHours.localClock(7 * 60 + 5, calendar: londonEnGB) == "07:05")
+        #expect(london.component(.hour, from: QuietHours.date(forMinute: 23 * 60 + 30, calendar: london)) == 23)
+        let line = MenuBarAwaySignIn(budget: PushBudget(), quietHours: .standard, waiting: [], now: at(2026, 12, 1, 12, 0), calendar: londonEnGB)
+        #expect(line.text == "Away sign-in on · quiet hours 00:00–08:00")
+    }
+
     @Test("Preferences without quiet hours, or with odd ones, decode to the default")
     func decoding() throws {
         let old = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"username":"u"}"#.utf8))
@@ -590,7 +600,7 @@ struct AutoReconnectTransitionTests {
         late.sessionDropped(.calder, at: at(2026, 12, 1, 23, 55))
         late.attemptStarted(.aire, at: at(2026, 12, 1, 23, 55))
         late.attemptStarted(.calder, at: at(2026, 12, 1, 23, 55))
-        late.record(.failed, for: .aire, automatic: true, at: midnight, duo: .none, mode: .alsoWhileAway)
+        late.record(.failed, for: .aire, automatic: true, at: midnight, duo: DuoPush.none, mode: .alsoWhileAway)
         #expect(late.mayContinueAutomaticSignIn(of: .calder, in: away(midnight, busy: true)) == .blocked(.quietHours, until: at(2026, 12, 2, 8, 0)))
         // At the Mac: the user left meanwhile.
         #expect(policy.mayContinueAutomaticSignIn(of: .calder, in: present(t0, present: false)) == .blocked(.away, until: nil))
@@ -747,7 +757,7 @@ struct AutoReconnectTransitionTests {
         let lastTry = t0.addingTimeInterval(24 * 3600 - 20 * 60)
         for _ in 0..<5 {
             policy.attemptStarted(.aire, at: lastTry)
-            policy.record(.failed, for: .aire, automatic: true, at: lastTry, duo: .none, mode: .alsoWhileAway)
+            policy.record(.failed, for: .aire, automatic: true, at: lastTry, duo: DuoPush.none, mode: .alsoWhileAway)
         }
         let giveUp = t0.addingTimeInterval(24 * 3600)
         #expect(policy.mayStartAutomaticPush(for: .aire, in: away(lastTry)) == .blocked(.gaveUp, until: giveUp))
@@ -756,6 +766,9 @@ struct AutoReconnectTransitionTests {
     }
 }
 
+// The Sessions card's wording helpers are statics of SwiftUI views, so
+// main-actor isolated.
+@MainActor
 @Suite("Automatic sign-in wording")
 struct AutoReconnectWordingTests {
     private let now = at(2026, 12, 1, 14, 0)
@@ -1070,7 +1083,7 @@ private struct Timeline {
             if route == .directVPN && !vpnUp {
                 // The login host cannot be reached: no Duo prompt, no push.
                 now = now.addingTimeInterval(20)
-                policy.record(.failed, for: id, automatic: true, at: now, duo: .none, mode: mode)
+                policy.record(.failed, for: id, automatic: true, at: now, duo: DuoPush.none, mode: mode)
                 continue
             }
             var legs: [DuoPush] = []

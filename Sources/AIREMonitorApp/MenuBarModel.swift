@@ -677,8 +677,8 @@ struct MenuBarAwaySignIn: Equatable {
         }
         let quiet: String
         if quietHours.isEffective {
-            let start = ReconnectNext.clockFormatter(template: "jmm", calendar: calendar).string(from: QuietHoursControls.date(for: quietHours.start, calendar: calendar))
-            let end = ReconnectNext.clockFormatter(template: "jmm", calendar: calendar).string(from: QuietHoursControls.date(for: quietHours.end, calendar: calendar))
+            let start = QuietHours.localClock(quietHours.start, calendar: calendar)
+            let end = QuietHours.localClock(quietHours.end, calendar: calendar)
             quiet = "quiet hours \(start)–\(end)"
         } else {
             quiet = "no quiet hours"
