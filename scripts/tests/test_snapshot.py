@@ -71,10 +71,16 @@ hs = load_collector()
 USER = "abcd1234"
 OTHER_USER = "efgh5678"
 
-# The collector's own constants: the Windows and Linux apps build their
-# cluster profiles from them, so they must stay public and parse.
-AIRE_SPEC = hs.AIRE_SPEC
-CALDER_SPEC = hs.CALDER_SPEC
+AIRE_SPEC = (
+    '[{"label":"Home","paths":["$HOME"],"quota":"nfs"},'
+    '{"label":"Scratch","paths":["/scratch-aire/users/$USER","/mnt/scratch/$USER","/mnt/scratch/users/$USER"],"quota":"lustre"},'
+    '{"label":"Flash","paths":["/flash-aire/users/$USER","/mnt/flash/$USER","/mnt/flash/users/$USER"],"quota":"lustre","optional":true}]'
+)
+CALDER_SPEC = (
+    '[{"label":"Home","paths":["$HOME"],"quota":"nfs"},'
+    '{"label":"Scratch","paths":["/scratch-calder/users/$USER","/scratch-calder/$USER"],"quota":"lustre"},'
+    '{"label":"Flash","paths":["/flash-calder/users/$USER","/flash-calder/$USER"],"quota":"lustre","optional":true}]'
+)
 
 # The fixture's reference time: running jobs' elapsed time is computed
 # against it, and the canned epochs are relative to it.
@@ -384,13 +390,6 @@ def assemble(output, *, error=None, timed_out=False, **kwargs):
                                 **kwargs)
 
 
-def _tzset():
-    """time.tzset() where it exists: Windows has none, and there the
-    collector reads only HPC_CLUSTER_TZ, never the process zone."""
-    if hasattr(time, "tzset"):
-        time.tzset()
-
-
 @contextlib.contextmanager
 def pinned_timezone(name="UTC"):
     """Epoch -> cluster time conversions depend on the zone; the fixture must
@@ -398,7 +397,7 @@ def pinned_timezone(name="UTC"):
     previous = {key: os.environ.get(key) for key in ("TZ", "HPC_CLUSTER_TZ")}
     os.environ["TZ"] = name
     os.environ["HPC_CLUSTER_TZ"] = name
-    _tzset()
+    time.tzset()
     try:
         yield
     finally:
@@ -407,7 +406,7 @@ def pinned_timezone(name="UTC"):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-        _tzset()
+        time.tzset()
 
 
 # ---------------------------------------------------------------------------
@@ -700,10 +699,8 @@ class JobsJSONTests(unittest.TestCase):
         previous = {key: os.environ.get(key) for key in ("TZ", "HPC_CLUSTER_TZ")}
         os.environ["TZ"] = "America/New_York"
         os.environ.pop("HPC_CLUSTER_TZ", None)
-        _tzset()
+        time.tzset()
         try:
-            if hs._cluster_zone() is None:
-                self.skipTest("no time-zone database here (Windows without tzdata)")
             self.assertEqual(hs._epoch_to_local_iso(epoch), "2025-10-12T09:34:50")
         finally:
             for key, value in previous.items():
@@ -711,7 +708,7 @@ class JobsJSONTests(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
-            _tzset()
+            time.tzset()
 
     def test_running_job(self):
         job = self.jobs()["40188"]
@@ -1934,7 +1931,6 @@ class JobUsageParsingTests(unittest.TestCase):
         self.assertFalse(any("job_usage" in warning for warning in snapshot.warnings))
 
 
-@unittest.skipUnless(os.path.exists("/bin/sh") and shutil.which("awk"), "needs /bin/sh and awk")
 class JobUsageScriptTests(unittest.TestCase):
     """The job_usage section run for real, in every available shell, with
     stub squeue/scontrol/ssh/nvidia-smi/date/sleep and fake cgroup files.

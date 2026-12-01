@@ -1161,15 +1161,11 @@ _zone_cache: dict[str, object] = {}
 def _cluster_zone():
     name = os.environ.get("HPC_CLUSTER_TZ") or CLUSTER_TIME_ZONE
     if name not in _zone_cache:
-        if name.upper() == "UTC":
-            # Needs no time-zone database (Windows has none without tzdata).
-            _zone_cache[name] = timezone.utc
-            return _zone_cache[name]
         try:
             from zoneinfo import ZoneInfo
 
             _zone_cache[name] = ZoneInfo(name)
-        except Exception:  # no tz database: fall back to the machine's zone
+        except Exception:  # no tz database: fall back to the Mac's zone
             _zone_cache[name] = None
     return _zone_cache[name]
 
@@ -1448,25 +1444,6 @@ def merge_node_summary(left: NodeSummary, right: NodeSummary) -> NodeSummary:
         current_watts=left.current_watts,
         average_watts=left.average_watts,
     )
-
-
-# ---------------------------------------------------------------------------
-# The clusters' storage specs
-# ---------------------------------------------------------------------------
-
-# Public: the Windows and Linux apps (windows/, linux/) import this module and
-# build their cluster profiles from these, and the tests use them. Keep them
-# identical to the storage of the macOS app's ClusterProfile.swift.
-AIRE_SPEC = (
-    '[{"label":"Home","paths":["$HOME"],"quota":"nfs"},'
-    '{"label":"Scratch","paths":["/scratch-aire/users/$USER","/mnt/scratch/$USER","/mnt/scratch/users/$USER"],"quota":"lustre"},'
-    '{"label":"Flash","paths":["/flash-aire/users/$USER","/mnt/flash/$USER","/mnt/flash/users/$USER"],"quota":"lustre","optional":true}]'
-)
-CALDER_SPEC = (
-    '[{"label":"Home","paths":["$HOME"],"quota":"nfs"},'
-    '{"label":"Scratch","paths":["/scratch-calder/users/$USER","/scratch-calder/$USER"],"quota":"lustre"},'
-    '{"label":"Flash","paths":["/flash-calder/users/$USER","/flash-calder/$USER"],"quota":"lustre","optional":true}]'
-)
 
 
 # ---------------------------------------------------------------------------

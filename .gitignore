@@ -35,14 +35,3 @@ id_ed25519*
 
 # Python bytecode
 __pycache__/
-.venv/
-.pytest_cache/
-.ruff_cache/
-.pyright/
-windows/build/
-windows/dist/
-windows/*.spec
-linux/build/
-linux/dist/
-linux/*.spec
-*.pyc
