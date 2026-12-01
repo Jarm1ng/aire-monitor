@@ -528,8 +528,13 @@ final class FakeNotificationPoster: NotificationPosting {
     var grantOnRequest = true
     private(set) var requestCount = 0
     private(set) var posted: [LocalNotification] = []
+    private(set) var categories: [LocalNotificationCategory] = []
 
     func install(delegate: UNUserNotificationCenterDelegate) {}
+
+    func register(categories: [LocalNotificationCategory]) {
+        self.categories = categories
+    }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
         status

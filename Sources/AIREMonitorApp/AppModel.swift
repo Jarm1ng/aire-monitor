@@ -163,6 +163,21 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             considerAutomaticSignIn()
         }
     }
+    /// R: the wait after a first unanswered push while away (3R after a
+    /// second). One of `PushBudget.retryWaitChoices`.
+    @Published var retryWaitMinutes: Int {
+        didSet {
+            let valid = PushBudget.validRetryWaitMinutes(retryWaitMinutes)
+            if valid != retryWaitMinutes {
+                retryWaitMinutes = valid
+                return
+            }
+            guard retryWaitMinutes != oldValue else {
+                return
+            }
+            considerAutomaticSignIn()
+        }
+    }
     /// The last sharing pass: each live master's age, its stable link and
     /// what happened to every matching ~/.ssh/config alias.
     @Published private(set) var sharingReport = SessionSharingReport()
@@ -248,6 +263,29 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// The app is quitting: what its sign-ins report now is the quit's
     /// doing, not the user's.
     private var isTerminating = false
+    /// The last silent Keychain check: can the saved password be read with
+    /// nobody there to answer a prompt? nil before it answered.
+    @Published private(set) var keychainProbe: KeychainSilentRead?
+    /// `hasSavedPassword` has been looked up at least once (until then
+    /// "no saved password" only means "not checked yet").
+    private var savedPasswordChecked = false
+    private var keychainProbeTask: Task<Void, Never>?
+    /// Shown after "Allow now" read the password but a silent read still
+    /// cannot ("Allow" rather than "Always Allow").
+    @Published private(set) var keychainAllowHint: String?
+    private var keychainAllowInFlight = false
+    /// Readiness states already announced this launch (one notification
+    /// each).
+    private var announcedReadiness: Set<[AutoConnectReadiness.Missing]> = []
+    /// The budget stop already announced ("Automatic sign-in paused").
+    private var announcedStop: PushBudget.Stop?
+    /// Seconds since the last keyboard or mouse input from the hardware.
+    private let hardwareIdleSeconds: () -> TimeInterval
+    /// No hardware input for `AutoReconnectPolicy.returnAfterAbsence` at the
+    /// last look: the next input is a return.
+    private var awayLongEnoughForReturn = false
+    /// `hpc-session`'s channel (nil in tests unless given a folder).
+    private let appStateChannel: AppStateChannel?
 
     private enum ErrorSource {
         case projectRoot
@@ -279,7 +317,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             credentials: KeychainCredentialStore(),
             notificationService: JobNotificationService(),
             sharingService: SessionSharingService(),
-            autoConnectState: AutoConnectStore(projectRoot: root).load()
+            autoConnectState: AutoConnectStore(projectRoot: root).load(),
+            appStateDirectory: AppStateChannel.defaultDirectory
         )
     }
 
@@ -295,13 +334,18 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         autoConnectState: AutoConnectState = AutoConnectState(),
         clock: @escaping () -> Date = Date.init,
         isUserPresent: @escaping () -> Bool = { UserPresence.isActive() },
-        calendar: @escaping () -> Calendar = { Calendar.autoupdatingCurrent }
+        hardwareIdleSeconds: @escaping () -> TimeInterval = { UserPresence.secondsSinceLastHardwareInput() },
+        calendar: @escaping () -> Calendar = { Calendar.autoupdatingCurrent },
+        appStateDirectory: URL? = nil
     ) {
         self.sessions = sessions
         self.sharingService = sharingService
         self.clock = clock
         self.isUserPresent = isUserPresent
+        self.hardwareIdleSeconds = hardwareIdleSeconds
         self.calendar = calendar
+        appStateChannel = appStateDirectory.map { AppStateChannel(directory: $0, now: clock) }
+        announcedStop = autoConnectState.budget.stop
         var policy = AutoReconnectPolicy(budget: autoConnectState.budget)
         if let lost = autoConnectState.automaticSignInSince {
             // The last run ended while an automatic sign-in's helper ran,
@@ -328,6 +372,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         reconnectAutomatically = preferences.reconnectAutomatically
         reconnectWhileAway = preferences.reconnectWhileAway
         quietHours = preferences.quietHours
+        retryWaitMinutes = PushBudget.validRetryWaitMinutes(preferences.retryWaitMinutes)
         notifyWhenGPUFrees = defaults.bool(forKey: Self.notifyWhenGPUFreesKey)
         selection = SidebarSelection(storageKey: preferences.selection) ?? .overview
         if case .cluster(let id) = selection, !sessions.contains(where: { $0.id == id }) {
@@ -365,7 +410,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             credentials: EmptyCredentialStore(),
             notificationService: JobNotificationService(poster: nil),
             // Renders must not depend on who is at the Mac running them.
-            isUserPresent: { false }
+            isUserPresent: { false },
+            hardwareIdleSeconds: { .infinity }
         )
         notificationAuthorizationSummary = "Allowed"
         notificationPermissionAction = nil
@@ -394,7 +440,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             session.start()
         }
         startHeartbeat()
+        notificationService.onAction = { [weak self] action in
+            self?.handleNotificationAction(action)
+        }
+        startAppStateChannel()
         startSessionContinuity()
+        probeKeychainSilently()
     }
 
     /// App termination: cancels sign-ins (their helper process groups get
@@ -404,6 +455,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     func prepareForTermination() {
         isTerminating = true
         cancelLogins(byUser: false)
+        // `hpc-session` sees at once that nothing can sign in now.
+        appStateChannel?.withdrawStatus()
+        appStateChannel?.stop()
         heartbeat?.invalidate()
         heartbeat = nil
         // The masters outlive the app, and so do their shared links.
@@ -613,16 +667,39 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             .reduce(0) { $0 + $1.terminals.sessions.filter(\.isRunning).count }
     }
 
-    /// `automatic` marks a sign-in the app started by itself after a
-    /// dropped session (`AutoReconnectPolicy`); its outcomes are recorded
-    /// there so a declined or unanswered push is never followed by another.
-    /// Returns the clusters it queued.
+    /// Where a sign-in comes from decides which password it may send, how
+    /// the Keychain is read, and how its outcome counts.
+    enum SignInOrigin: Equatable {
+        /// Connect, Connect all, Return: the typed password, else the saved
+        /// one.
+        case manual
+        /// "Sign In Now" (a notification, the menu): the saved password
+        /// only; the user is at the Mac.
+        case savedPasswordOnly
+        /// `hpc-session reconnect`: the saved password only, read without a
+        /// prompt (nobody may be there). `whileStopped`: automatic sign-in
+        /// was stopped when it was accepted.
+        case requested(whileStopped: Bool)
+        /// The app by itself after a drop (`AutoReconnectPolicy`).
+        case automatic
+
+        var isRequested: Bool {
+            if case .requested = self {
+                return true
+            }
+            return false
+        }
+    }
+
+    /// `origin` (see `SignInOrigin`): an automatic sign-in's outcomes are
+    /// recorded in `AutoReconnectPolicy` so a declined or unanswered push is
+    /// never followed by another. Returns the clusters it queued.
     @discardableResult
     private func enqueueLogins(
         for targets: [ClusterSession],
         forceReplace: Bool,
         renewJumpHost: Bool = false,
-        automatic: Bool = false
+        origin: SignInOrigin = .manual
     ) -> [ClusterID] {
         let candidates = targets.filter { $0.isEnabled && !$0.isLoggingIn && !$0.isLoginQueued }
         guard !candidates.isEmpty else {
@@ -638,12 +715,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             report(.signIn, "Jump host is required for the rash jump route.")
             return []
         }
-        // An automatic sign-in sends only the saved password, never whatever
-        // was left typed in the field.
-        let typedPassword = automatic ? "" : password
+        // Only a sign-in the user started in the window sends what is typed
+        // in the field; every other one sends the saved password only.
+        let typedPassword = origin == .manual ? password : ""
         let useSavedPassword = typedPassword.isEmpty && rememberPassword && !savedPasswordRejected
         guard !typedPassword.isEmpty || useSavedPassword else {
-            if !automatic {
+            if origin == .manual || origin == .savedPasswordOnly {
                 report(.signIn, missingPasswordMessage)
             }
             return []
@@ -663,9 +740,15 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         // may not show the access prompt at all, and either way it gives up
         // after a while, the prompt (if any) staying up for the user.
         let attended = !isAwayModeOn || isUserPresent()
-        let keychainRead: (allowingUI: Bool, timeout: TimeInterval)? = automatic
-            ? (allowingUI: attended, timeout: attended ? keychainTimeouts.attended : keychainTimeouts.unattended)
-            : nil
+        let keychainRead: (allowingUI: Bool, timeout: TimeInterval)?
+        switch origin {
+        case .automatic:
+            keychainRead = (allowingUI: attended, timeout: attended ? keychainTimeouts.attended : keychainTimeouts.unattended)
+        case .requested:
+            keychainRead = (allowingUI: false, timeout: keychainTimeouts.unattended)
+        case .manual, .savedPasswordOnly:
+            keychainRead = nil
+        }
         if keychainRead != nil {
             keychainReadInFlight = true
         }
@@ -696,7 +779,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     from: lookup,
                     for: ids,
                     generation: generation,
-                    automatic: automatic,
+                    origin: origin,
+                    timedRead: keychainRead != nil,
                     attended: keychainRead?.allowingUI ?? true
                 )
             }
@@ -717,7 +801,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 configuration: configuration,
                 forceReplace: forceReplace,
                 renewJumpHost: renewJumpHost,
-                automatic: automatic,
+                origin: origin,
                 generation: generation
             )
         }
@@ -733,10 +817,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         from lookup: SavedPasswordLookup,
         for ids: [ClusterID],
         generation: Int,
-        automatic: Bool,
+        origin: SignInOrigin,
+        timedRead: Bool,
         attended: Bool
     ) -> String? {
-        if automatic, lookup != .timedOut {
+        if timedRead, lookup != .timedOut {
             keychainReadInFlight = false
         }
         if case .found = lookup {
@@ -745,8 +830,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         guard loginChainGeneration == generation, !Task.isCancelled else {
             return nil
         }
-        if automatic {
+        if origin == .automatic {
             return automaticSavedPassword(from: lookup, for: ids, attended: attended)
+        }
+        if origin.isRequested, lookup == .needsUser || lookup == .timedOut {
+            // The silent check said it could; it cannot now.
+            keychainNeedsUser = true
+            probeKeychainSilently()
         }
         switch lookup {
         case .found(let saved):
@@ -756,7 +846,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         case .denied, .needsUser, .timedOut:
             abandonQueuedLogins(
                 ids,
-                error: "Keychain access was denied — type your password, or allow access when macOS asks."
+                error: origin.isRequested
+                    ? "The saved password could not be read without asking (hpc-session reconnect): click Allow now on the Sessions card, then Always Allow."
+                    : "Keychain access was denied — type your password, or allow access when macOS asks."
             )
         case .failed(let reason):
             abandonQueuedLogins(
@@ -821,9 +913,18 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     /// The saved password was read: nothing waits on the Keychain any more.
-    private func keychainFound() {
+    /// A silent check follows: whether it can be read again with nobody
+    /// there is what "armed" needs.
+    private func keychainFound(probing: Bool = true) {
         keychainNeedsUser = false
-        autoReconnect.keychainAnswered(allowed: true, at: clock())
+        var policy = autoReconnect
+        policy.keychainAnswered(allowed: true, at: clock())
+        if policy != autoReconnect {
+            autoReconnect = policy
+        }
+        if probing {
+            probeKeychainSilently()
+        }
     }
 
     private func runLoginChain(
@@ -835,9 +936,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         configuration: SignInConfiguration,
         forceReplace: Bool,
         renewJumpHost: Bool,
-        automatic: Bool,
+        origin: SignInOrigin,
         generation: Int
     ) async {
+        let automatic = origin == .automatic
+        // Nobody may be watching: no master that still answers is closed.
+        let unattended = automatic || origin.isRequested
         // Whatever happened, look again: the next retry, the budget, quiet
         // hours.
         defer {
@@ -912,7 +1016,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 configuration: configuration,
                 forceReplace: forceReplace,
                 renewJumpHost: jumpRenewalPending,
-                automatic: automatic
+                unattended: unattended
             )
             // Quitting: the quit already counted what was running.
             guard !isTerminating else {
@@ -924,14 +1028,26 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             if outcome != .skipped {
                 jumpRenewalPending = false
             }
-            autoReconnect.record(
-                outcome,
-                for: id,
-                automatic: automatic,
-                at: clock(),
-                duo: session.lastLoginDuo,
-                mode: reconnectMode
-            )
+            switch origin {
+            case .requested(let whileStopped):
+                autoReconnect.recordRequested(
+                    outcome,
+                    for: id,
+                    at: clock(),
+                    duo: session.lastLoginDuo,
+                    mode: reconnectMode,
+                    whileStopped: whileStopped
+                )
+            case .manual, .savedPasswordOnly, .automatic:
+                autoReconnect.record(
+                    outcome,
+                    for: id,
+                    automatic: automatic,
+                    at: clock(),
+                    duo: session.lastLoginDuo,
+                    mode: reconnectMode
+                )
+            }
             if forceReplace, outcome != .skipped {
                 if case .succeeded = outcome {} else {
                     // A replacement the user asked for failed or was
@@ -943,8 +1059,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 }
             }
             if case .succeeded = outcome, !automatic {
-                // The user is here and signed in: whatever needed them for
-                // the Keychain is worth another (silent) try.
+                // The user (or their request) signed in: whatever needed them
+                // for the Keychain is worth another (silent) try.
                 keychainNeedsUser = false
             }
             persistAutoConnectState()
@@ -956,10 +1072,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             case .succeeded(let passwordVerified):
                 // Only a password a server just accepted may replace the
                 // saved one or lift its "rejected" flag. A sign-in that
-                // merely reused open sessions never sent it. An automatic
-                // one sent the saved password itself: nothing to save, and
-                // no second Keychain read while nobody may be there.
-                if passwordVerified, !automatic {
+                // merely reused open sessions never sent it. Any but the
+                // user's own sent the saved password itself: nothing to
+                // save, and no second Keychain read while nobody may be
+                // there.
+                if passwordVerified, origin == .manual {
                     persistPasswordIfNeeded(typedPassword: typedPassword, loginPassword: loginPassword, account: account)
                 }
                 if !typedPassword.isEmpty, password == typedPassword {
@@ -1259,6 +1376,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 self.keychainWarning = "Password was not saved to Keychain: \(error.localizedDescription)"
             }
             self.refreshSavedPasswordStatus()
+            // A freshly saved item belongs to this build: readable without
+            // a prompt from now on, which the silent check confirms.
+            self.probeKeychainSilently()
         }
     }
 
@@ -1301,6 +1421,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         set(\.savedPasswordRejected, !user.isEmpty && defaults.bool(forKey: Self.rejectedPasswordKeyPrefix + user))
         guard !user.isEmpty else {
             set(\.hasSavedPassword, false)
+            savedPasswordChecked = true
             return
         }
         let accounts = [keychainAccount(for: user)] + legacyKeychainAccounts(for: user)
@@ -1309,7 +1430,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             let exists = await Self.onKeychainQueue {
                 accounts.contains { credentials.exists(account: $0) }
             }
-            self?.set(\.hasSavedPassword, exists)
+            guard let self else {
+                return
+            }
+            self.set(\.hasSavedPassword, exists)
+            self.savedPasswordChecked = true
+            self.considerAutomaticSignIn()
         }
     }
 
@@ -1352,6 +1478,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         preferences.reconnectAutomatically = reconnectAutomatically
         preferences.reconnectWhileAway = reconnectWhileAway
         preferences.quietHours = quietHours
+        preferences.retryWaitMinutes = retryWaitMinutes
         preferences.selection = selection.storageKey
         for session in sessions {
             preferences.clusters[session.id.rawValue] = .init(
@@ -1377,6 +1504,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             $reconnectAutomatically.map { _ in () }.eraseToAnyPublisher(),
             $reconnectWhileAway.map { _ in () }.eraseToAnyPublisher(),
             $quietHours.map { _ in () }.eraseToAnyPublisher(),
+            $retryWaitMinutes.map { _ in () }.eraseToAnyPublisher(),
             $selection.map { _ in () }.eraseToAnyPublisher()
         ]
         for session in sessions {
@@ -1687,7 +1815,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             Log.sharing.info(
                 "\(session.id.rawValue, privacy: .public): dropped\(whileAppClosed ? " while the app was not running" : "", privacy: .public) after \(lasted.map { SessionAge.text($0) } ?? "an unknown time", privacy: .public); next: \(next.text(now: self.clock()), privacy: .public)"
             )
-            self.notificationService.notifySessionDropped(cluster: session.profile, lasted: lasted, next: next, whileAppClosed: whileAppClosed)
+            self.notificationService.notifySessionDropped(
+                cluster: session.profile,
+                lasted: lasted,
+                next: next,
+                whileAppClosed: whileAppClosed,
+                offerSignIn: self.savedPasswordWillBeUsed
+            )
         }
         if let check = automaticStartTask {
             Task { @MainActor in
@@ -1878,32 +2012,37 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             // The mode exists for Terminal and Claude sessions.
             shareSessions = true
         }
+        if isAwayModeOn {
+            probeKeychainSilently()
+        }
         considerAutomaticSignIn()
     }
 
     /// Everything the gate needs to know, now.
     func reconnectContext(now: Date) -> AutoReconnectPolicy.Context {
-        let savedPassword: AutoReconnectPolicy.Context.SavedPassword
-        if !rememberPassword || !hasSavedPassword {
-            savedPassword = .missing
-        } else if savedPasswordRejected {
-            savedPassword = .rejected
-        } else {
-            savedPassword = .usable
-        }
-        return AutoReconnectPolicy.Context(
+        AutoReconnectPolicy.Context(
             now: now,
             mode: reconnectMode,
             quietHours: quietHours,
             calendar: calendar(),
             isUserPresent: isUserPresent(),
             isNetworkAvailable: connectivity?.isNetworkAvailable ?? true,
-            savedPassword: savedPassword,
+            savedPassword: savedPasswordState,
             keychainNeedsUser: keychainNeedsUser,
             isKeychainReadInFlight: keychainReadInFlight,
+            isKeychainSilentlyReadable: keychainProbe == .readable,
             isAnyLoginActive: isAnyLoginActive || automaticStartTask != nil,
-            isStateUnsaved: isAutoConnectStateUnsaved
+            isStateUnsaved: isAutoConnectStateUnsaved,
+            retryWait: TimeInterval(retryWaitMinutes * 60)
         )
+    }
+
+    /// The saved password as the gate sees it.
+    var savedPasswordState: AutoReconnectPolicy.Context.SavedPassword {
+        if !rememberPassword || !hasSavedPassword {
+            return .missing
+        }
+        return savedPasswordRejected ? .rejected : .usable
     }
 
     /// What happens next for a dropped `id`, for the card, the menu and the
@@ -1925,11 +2064,17 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     func considerAutomaticSignIn(now: Date? = nil) {
         let now = now ?? clock()
         let mode = reconnectMode
+        defer {
+            announcePauseIfNeeded()
+            announceReadinessIfNeeded()
+            publishAutoConnectStatus()
+        }
         guard reconnectAutomatically else {
             updateReconnectSchedule(nil)
             persistAutoConnectState()
             return
         }
+        noteHardwareInput(now: now)
         // On a copy: published (and redrawn) only when something changed.
         var policy = autoReconnect
         // Back on its own (a probe found the master answering again),
@@ -2016,7 +2161,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             self.automaticStartTask = nil
             var queued: [ClusterID] = []
             if self.reconnectAutomatically, self.reconnectMode == mode, !ready.isEmpty {
-                queued = self.enqueueLogins(for: ready, forceReplace: false, automatic: true)
+                queued = self.enqueueLogins(for: ready, forceReplace: false, origin: .automatic)
             }
             let now = self.clock()
             for session in ready where !queued.contains(session.id) {
@@ -2131,11 +2276,471 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 return
             }
             self.refreshAllQuietly()
+            if change == .wake {
+                self.probeKeychainSilently()
+            }
             await self.sharingService?.invalidateAliases()
             self.scheduleSharingPass()
             self.autoReconnect.connectivityChanged(at: self.clock(), mode: self.reconnectMode)
             self.considerAutomaticSignIn()
         }
+    }
+
+    // MARK: Away: back at the Mac, armed, Sign In Now, hpc-session
+
+    /// The user's return (hardware input after `returnAfterAbsence` without
+    /// any) lets a push waiting out the retry wait go now, once.
+    private func noteHardwareInput(now: Date) {
+        let idle = hardwareIdleSeconds()
+        if idle >= AutoReconnectPolicy.returnAfterAbsence {
+            awayLongEnoughForReturn = true
+            return
+        }
+        guard awayLongEnoughForReturn else {
+            return
+        }
+        awayLongEnoughForReturn = false
+        var policy = autoReconnect
+        if policy.userReturned(in: reconnectContext(now: now)) {
+            Log.sharing.info("Back at the Mac during a retry wait: the next try is due now")
+            autoReconnect = policy
+        }
+    }
+
+    /// Whether automatic sign-in while away is armed, and what is missing.
+    var autoConnectReadiness: AutoConnectReadiness {
+        // Until both checks answered, it is still being checked.
+        AutoConnectReadiness.make(
+            awayModeOn: isAwayModeOn,
+            savedPassword: savedPasswordChecked ? savedPasswordState : .usable,
+            keychain: savedPasswordChecked ? keychainProbe : nil,
+            keychainNeedsUser: keychainNeedsUser,
+            sharing: shareSessions
+        )
+    }
+
+    /// Checks, with no prompt possible, whether the saved password can be
+    /// read with nobody at the Mac (`KeychainPasswordStore.probe`). The value
+    /// read is dropped at once. Run at launch, when the mode goes on, after
+    /// a password is saved, after "Allow now" or any read that found it,
+    /// and on wake.
+    func probeKeychainSilently() {
+        guard hasStarted else {
+            return
+        }
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rememberPassword, !user.isEmpty else {
+            keychainProbe = .notFound
+            return
+        }
+        let accounts = [keychainAccount(for: user)] + legacyKeychainAccounts(for: user)
+        let credentials = self.credentials
+        keychainProbeTask?.cancel()
+        keychainProbeTask = Task { [weak self] in
+            let result = await Self.onKeychainQueue {
+                Self.silentRead(accounts: accounts, in: credentials)
+            }
+            guard let self, !Task.isCancelled else {
+                return
+            }
+            self.applyKeychainProbe(result)
+        }
+    }
+
+    private func applyKeychainProbe(_ result: KeychainSilentRead) {
+        keychainProbe = result
+        Log.keychain.info("Silent Keychain check: \(String(describing: result), privacy: .public)")
+        switch result {
+        case .readable:
+            keychainAllowHint = nil
+            keychainFound(probing: false)
+        case .needsUser:
+            // Nothing can be read with nobody there until the user allows
+            // it: no attempt goes ahead without them.
+            keychainNeedsUser = true
+        case .notFound, .failed:
+            break
+        }
+        considerAutomaticSignIn()
+    }
+
+    nonisolated private static func silentRead(accounts: [String], in credentials: CredentialStore) -> KeychainSilentRead {
+        var needsUser = false
+        var failure: String?
+        for account in accounts {
+            switch credentials.silentRead(for: account) {
+            case .readable:
+                return .readable
+            case .needsUser:
+                needsUser = true
+            case .notFound:
+                continue
+            case .failed(let reason):
+                failure = failure ?? reason
+            }
+        }
+        if needsUser {
+            return .needsUser
+        }
+        return failure.map { .failed($0) } ?? .notFound
+    }
+
+    /// "Allow now" (the Sessions card, the menu, the not-ready notification):
+    /// reads the saved password with the access prompt allowed (the user is
+    /// here to answer it), then checks silently again. "Always Allow" arms
+    /// signing in while away; "Allow" lets that one read through only, which
+    /// the hint says.
+    func allowKeychainAccessNow() {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hasStarted, !keychainAllowInFlight, rememberPassword, !user.isEmpty else {
+            return
+        }
+        let accounts = [keychainAccount(for: user)] + legacyKeychainAccounts(for: user)
+        let credentials = self.credentials
+        keychainAllowInFlight = true
+        keychainAllowHint = nil
+        Task { [weak self] in
+            let lookup = await Self.onKeychainQueue {
+                Self.lookUpSavedPassword(accounts: accounts, in: credentials, allowingUI: true)
+            }
+            let silent = await Self.onKeychainQueue {
+                Self.silentRead(accounts: accounts, in: credentials)
+            }
+            guard let self else {
+                return
+            }
+            self.keychainAllowInFlight = false
+            switch lookup {
+            case .found:
+                if silent != .readable {
+                    self.keychainAllowHint = "Read once. To sign in while you're away, choose Always Allow when macOS asks (Allow now again)."
+                }
+            case .notFound:
+                self.refreshSavedPasswordStatus()
+            case .denied:
+                self.keychainAllowHint = "Keychain access was denied. Choose Allow now again and click Always Allow."
+            case .needsUser, .timedOut, .failed:
+                self.keychainAllowHint = "The saved password could not be read (\(String(describing: lookup)))."
+            }
+            self.applyKeychainProbe(silent)
+        }
+    }
+
+    /// Dropped clusters that are not live or signing in: what "Sign In Now"
+    /// signs in.
+    var clustersToSignInNow: [ClusterSession] {
+        sessions.filter {
+            $0.isEnabled && !$0.isLoggedIn && !$0.isLoggingIn && !$0.isLoginQueued
+                && (lastDrops[$0.id] != nil || autoReconnect.plan(of: $0.id) != nil)
+        }
+    }
+
+    /// "Sign In Now" (the drop and paused notifications, the menu): every
+    /// dropped cluster, with the saved password only, as the user's own
+    /// sign-in (so it is allowed whatever automatic sign-in waits for, and
+    /// starts it over when it works).
+    func signInNow() {
+        enqueueLogins(for: clustersToSignInNow, forceReplace: false, origin: .savedPasswordOnly)
+    }
+
+    private func handleNotificationAction(_ action: String) {
+        switch action {
+        case JobNotificationService.signInNowAction:
+            signInNow()
+        case JobNotificationService.allowKeychainAction:
+            allowKeychainAccessNow()
+        default:
+            break
+        }
+    }
+
+    /// "Automatic sign-in paused", once per stop, while a dropped cluster
+    /// waits on it. Not for a cancel: the user just did that.
+    private func announcePauseIfNeeded() {
+        let stop = autoReconnect.budget.stop
+        defer {
+            announcedStop = stop
+        }
+        guard hasStarted, let stop, announcedStop == nil, stop != .cancelled else {
+            return
+        }
+        let waiting = sessions.filter { autoReconnect.plan(of: $0.id) != nil }.map(\.displayName)
+        guard !waiting.isEmpty else {
+            return
+        }
+        notificationService.notifyAutomaticSignInPaused(
+            why: AutoReconnectPolicy.reason(for: stop, budget: autoReconnect.budget).phrase,
+            waiting: waiting,
+            offerSignIn: savedPasswordWillBeUsed
+        )
+    }
+
+    /// Once per launch for each set of missing pieces: what signing in
+    /// while away waits for.
+    private func announceReadinessIfNeeded() {
+        guard hasStarted, case .notReady(let missing) = autoConnectReadiness,
+              !missing.contains(.checkingKeychain),
+              announcedReadiness.insert(missing).inserted else {
+            return
+        }
+        notificationService.notifyAutoConnectNotReady(missing: missing)
+    }
+
+    // MARK: hpc-session
+
+    private func startAppStateChannel() {
+        guard let appStateChannel else {
+            return
+        }
+        appStateChannel.onRequest = { [weak self] request in
+            guard let self else {
+                return AppStateChannel.Response(id: request.id, result: .refused, message: "Leeds HPC Monitor is quitting.")
+            }
+            return await self.answer(request)
+        }
+        appStateChannel.start()
+    }
+
+    /// Rewrites `hpc-session`'s status file when it changed (and once a
+    /// minute, so its time proves the app runs).
+    func publishAutoConnectStatus() {
+        guard hasStarted, !isTerminating, let appStateChannel else {
+            return
+        }
+        appStateChannel.publish(autoConnectStatus())
+    }
+
+    var autoConnectSettings: AppStateChannel.Settings {
+        AppStateChannel.Settings(
+            reconnectAutomatically: reconnectAutomatically,
+            reconnectWhileAway: reconnectWhileAway,
+            quietHours: quietHours,
+            retryWaitMinutes: retryWaitMinutes,
+            shareSessions: shareSessions
+        )
+    }
+
+    /// What `hpc-session` may know: the settings, whether automatic sign-in
+    /// is armed, and each cluster's next step in the Sessions card's words.
+    /// No username, host, path or socket.
+    func autoConnectStatus() -> AppStateChannel.Status {
+        let now = clock()
+        let readiness = autoConnectReadiness
+        var clusters: [String: AppStateChannel.Status.Cluster] = [:]
+        for session in sessions {
+            clusters[session.id.rawValue] = clusterStatus(session, now: now)
+        }
+        let line: String
+        if let away = MenuBarAwaySignIn(model: self) {
+            line = away.text
+        } else {
+            line = reconnectAutomatically
+                ? "signing in again after a drop while you're at the Mac only"
+                : "off: a dropped session waits for Connect"
+        }
+        return AppStateChannel.Status(
+            pid: ProcessInfo.processInfo.processIdentifier,
+            updatedEpoch: now.timeIntervalSince1970,
+            settings: autoConnectSettings,
+            armed: readiness.isArmed,
+            readiness: readiness.text,
+            line: line,
+            clusters: clusters
+        )
+    }
+
+    private func clusterStatus(_ session: ClusterSession, now: Date) -> AppStateChannel.Status.Cluster {
+        if !session.isEnabled {
+            return .init(live: false, next: nil, cli: "off")
+        }
+        if session.isLoggedIn {
+            return .init(live: true, next: nil, cli: "signed in")
+        }
+        if session.isLoggingIn || session.isLoginQueued {
+            return .init(live: false, next: "signing in…", cli: "signing in…")
+        }
+        guard lastDrops[session.id] != nil || autoReconnect.plan(of: session.id) != nil else {
+            return .init(live: false, next: nil, cli: "not signed in")
+        }
+        let next = reconnectNext(for: session.id, now: now)
+        let text = next.text(now: now, calendar: calendar())
+        let cli: String
+        switch next {
+        case .waiting(.keychain):
+            cli = "waiting for you: allow Keychain access in Leeds HPC Monitor"
+        case .waiting(.passwordRejected):
+            cli = "waiting for you: the saved password was rejected; sign in in Leeds HPC Monitor"
+        case .waiting(let reason):
+            cli = "paused: \(reason.phrase), run hpc-session reconnect"
+        case .signInToContinue:
+            cli = "dropped: run hpc-session reconnect to sign in"
+        default:
+            cli = text
+        }
+        return .init(live: false, next: text, cli: cli)
+    }
+
+    private func answer(_ request: AppStateChannel.Request) async -> AppStateChannel.Response {
+        switch request.kind {
+        case .reconnect:
+            return await answerReconnect(request)
+        case .settings:
+            return answerSettings(request)
+        }
+    }
+
+    /// `hpc-session reconnect`: treated as pressing Connect with the saved
+    /// password (allowed in quiet hours, during a retry wait and while
+    /// paused), within `AutoReconnectPolicy.mayAcceptRequest`'s limits. A
+    /// cluster that is live, or whose master still answers, is reported as
+    /// already signed in and never touched; one whose old master cannot be
+    /// told gone is not signed in either (`MasterState`).
+    private func answerReconnect(_ request: AppStateChannel.Request) async -> AppStateChannel.Response {
+        func refused(_ message: String) -> AppStateChannel.Response {
+            Log.sharing.info("hpc-session reconnect refused: \(message, privacy: .public)")
+            return AppStateChannel.Response(id: request.id, result: .refused, message: message)
+        }
+        var targets: [ClusterSession] = []
+        if let names = request.clusters, !names.isEmpty {
+            for name in names {
+                guard let session = sessions.first(where: { $0.id.rawValue == name }) else {
+                    return refused("There is no cluster called \(name).")
+                }
+                guard session.isEnabled else {
+                    return refused("\(session.displayName) is switched off in Leeds HPC Monitor.")
+                }
+                targets.append(session)
+            }
+        } else {
+            targets = sessions.filter {
+                $0.isEnabled && !$0.isLoggedIn && (lastDrops[$0.id] != nil || autoReconnect.plan(of: $0.id) != nil)
+            }
+            if targets.isEmpty {
+                return AppStateChannel.Response(id: request.id, result: .nothingToDo, message: "Nothing to sign in: no cluster has dropped.")
+            }
+        }
+        if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
+            return refused(requestRefusalText(refusal))
+        }
+        var verdicts: [String: String] = [:]
+        var toSignIn: [ClusterSession] = []
+        for session in targets {
+            if session.isLoggedIn {
+                verdicts[session.id.rawValue] = "already-up"
+                continue
+            }
+            // Local only. A master that answers is left alone (the next
+            // refresh finds it live); one that cannot be told gone is never
+            // signed in over.
+            switch await session.ownMasterState() {
+            case .answers:
+                verdicts[session.id.rawValue] = "already-up"
+            case .unknown(let reason):
+                Log.sharing.info("hpc-session reconnect: \(session.id.rawValue, privacy: .public)'s old session could not be checked (\(reason, privacy: .private))")
+                verdicts[session.id.rawValue] = "unchecked"
+            case .gone:
+                toSignIn.append(session)
+            }
+        }
+        let alreadyUp = targets.filter { verdicts[$0.id.rawValue] == "already-up" }.map(\.displayName)
+        let unchecked = targets.filter { verdicts[$0.id.rawValue] == "unchecked" }.map(\.displayName)
+        let alreadyText = [
+            alreadyUp.isEmpty ? "" : "\(alreadyUp.joined(separator: " and ")) \(alreadyUp.count == 1 ? "is" : "are") already signed in.",
+            unchecked.isEmpty ? "" : "The old \(unchecked.joined(separator: " and ")) session\(unchecked.count == 1 ? "" : "s") could not be checked, so \(unchecked.count == 1 ? "it was" : "they were") not signed in (Leeds HPC Monitor looks again by itself).",
+        ].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !toSignIn.isEmpty else {
+            if !unchecked.isEmpty {
+                return AppStateChannel.Response(id: request.id, result: .refused, message: alreadyText, clusters: verdicts)
+            }
+            return AppStateChannel.Response(id: request.id, result: .alreadyUp, message: alreadyText, clusters: verdicts)
+        }
+        // The checks above awaited: ask again before anything starts.
+        if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
+            return refused(requestRefusalText(refusal))
+        }
+        let whileStopped = autoReconnect.requestAccepted(at: clock())
+        let queued = enqueueLogins(for: toSignIn, forceReplace: false, origin: .requested(whileStopped: whileStopped))
+        guard !queued.isEmpty else {
+            return refused("The sign-in could not start: check the username (and the jump host on the rash route) in Leeds HPC Monitor.")
+        }
+        for id in queued {
+            verdicts[id.rawValue] = "accepted"
+        }
+        let names = queued.compactMap { session(for: $0)?.displayName }
+        let message = "Signing in to \(names.joined(separator: " and ")): approve the Duo push on your phone."
+            + (alreadyText.isEmpty ? "" : " " + alreadyText)
+        Log.sharing.info("hpc-session reconnect accepted: \(names.joined(separator: ", "), privacy: .public)")
+        publishAutoConnectStatus()
+        return AppStateChannel.Response(id: request.id, result: .accepted, message: message, clusters: verdicts)
+    }
+
+    func requestRefusalText(_ refusal: AutoReconnectPolicy.RequestRefusal) -> String {
+        switch refusal {
+        case .noSavedPassword:
+            return "No password is saved in Keychain: sign in once in Leeds HPC Monitor with Remember in Keychain on."
+        case .passwordRejected:
+            return "The saved password was rejected: sign in with the new one in Leeds HPC Monitor."
+        case .keychain:
+            return "Leeds HPC Monitor cannot read the saved password without asking: click Allow now on its Sessions card, then Always Allow."
+        case .signingIn:
+            return "A sign-in is already running: approve its Duo push, or wait for it to end."
+        case .tooSoon(let until):
+            return "Asked less than 2 minutes ago: try again after \(ReconnectNext.clock(until, now: clock(), calendar: calendar()))."
+        case .blocked:
+            return "A Duo push from hpc-session reconnect went unanswered while automatic sign-in was paused: sign in from Leeds HPC Monitor first."
+        }
+    }
+
+    /// `hpc-session auto-connect …` while the app runs: validated, applied
+    /// and saved at once, as if changed on the Sessions card.
+    private func answerSettings(_ request: AppStateChannel.Request) -> AppStateChannel.Response {
+        guard let change = request.settings else {
+            return AppStateChannel.Response(id: request.id, result: .refused, message: "No settings were given.")
+        }
+        if let problem = Self.problem(in: change) {
+            return AppStateChannel.Response(id: request.id, result: .refused, message: problem)
+        }
+        if let value = change.reconnectAutomatically {
+            reconnectAutomatically = value
+        }
+        if let value = change.reconnectWhileAway {
+            reconnectWhileAway = value
+        }
+        if let quiet = change.quietHours {
+            quietHours = QuietHours(
+                isEnabled: quiet.isEnabled ?? quietHours.isEnabled,
+                start: quiet.start ?? quietHours.start,
+                end: quiet.end ?? quietHours.end
+            )
+        }
+        if let value = change.retryWaitMinutes {
+            retryWaitMinutes = value
+        }
+        if let value = change.shareSessions {
+            shareSessions = value
+        }
+        savePreferences()
+        considerAutomaticSignIn()
+        Log.app.info("Automatic sign-in settings changed by hpc-session auto-connect")
+        return AppStateChannel.Response(
+            id: request.id,
+            result: .accepted,
+            message: "Saved.",
+            settings: autoConnectSettings,
+            readiness: autoConnectReadiness.text
+        )
+    }
+
+    nonisolated static func problem(in change: AppStateChannel.SettingsChange) -> String? {
+        if let quiet = change.quietHours {
+            for minute in [quiet.start, quiet.end].compactMap({ $0 }) where !(0..<(24 * 60)).contains(minute) {
+                return "Quiet hours are times of day (00:00 to 23:59); \(minute) minutes is not one."
+            }
+        }
+        if let minutes = change.retryWaitMinutes, !PushBudget.retryWaitChoices.contains(minutes) {
+            return "The retry wait is one of \(PushBudget.retryWaitChoices.map(String.init).joined(separator: ", ")) minutes."
+        }
+        return nil
     }
 
     // MARK: - Widget lease heartbeat

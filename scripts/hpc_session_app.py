@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""The part of `hpc-session` that talks to the running Leeds HPC Monitor.
+
+`hpc-session reconnect`, `hpc-session auto-connect` and the auto-connect
+lines of `hpc-session status` run this (with `python3 -I`). It never sees a
+password, starts no ssh and touches no socket: it only reads the status the
+app writes and hands the app one request through a file only you can read.
+
+Files, in the app's state folder (`~/Library/Application Support/
+LeedsHPCMonitor`, 0700, or $HPC_APP_STATE_DIR):
+
+  auto-connect-status.json  written by the app on every change and at least
+                            once a minute: its pid, the settings, whether
+                            automatic sign-in is armed, and each cluster's
+                            next step in the Sessions card's words. No
+                            username, host or path.
+  request.json              one request at a time, written here (0600,
+                            atomically). The app answers each id once.
+  response.json             the app's answer.
+
+With the app not running, `auto-connect` edits the preferences file
+(`$HPC_PROJECT_ROOT/.runtime/preferences.json`) atomically for its next
+launch instead; `reconnect` refuses (nothing could sign in).
+
+Exit status: 0 done (or already signed in); 75 refused, the app not running
+or not answering, or gave up waiting; 64 usage.
+"""
+
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import uuid
+
+EX_OK = 0
+EX_USAGE = 64
+EX_TEMPFAIL = 75
+
+CLUSTERS = ("aire", "calder")
+RETRY_WAITS = (5, 10, 15, 30, 60)
+PROGRAM = os.environ.get("HPC_SESSION_PROGRAM", "hpc-session")
+# The app rewrites its status at least every 60 s: older than this, it is
+# not running (crashed, or quit without a goodbye).
+STATUS_FRESH_FOR = 180
+ANSWER_TIMEOUT = float(os.environ.get("HPC_APP_ANSWER_TIMEOUT", "10"))
+POLL = float(os.environ.get("HPC_APP_POLL", "2"))
+
+
+def state_dir():
+    return os.environ.get("HPC_APP_STATE_DIR") or os.path.expanduser(
+        "~/Library/Application Support/LeedsHPCMonitor")
+
+
+def project_root():
+    return os.environ.get("HPC_PROJECT_ROOT") or os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))
+
+
+def preferences_path():
+    return os.path.join(project_root(), ".runtime", "preferences.json")
+
+
+def read_json(path):
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_atomic(path, data, mode=0o600):
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=directory)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def say(message):
+    print(message)
+
+
+def complain(message):
+    print("%s: %s" % (PROGRAM, message), file=sys.stderr)
+
+
+def load_status():
+    return read_json(os.path.join(state_dir(), "auto-connect-status.json"))
+
+
+def app_running(status):
+    if not status:
+        return False
+    pid = status.get("pid")
+    if not isinstance(pid, int) or pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        pass
+    except OSError:
+        return False
+    try:
+        updated = float(status.get("updatedEpoch", 0))
+    except (TypeError, ValueError):
+        return False
+    return time.time() - updated < STATUS_FRESH_FOR
+
+
+def send_request(kind, payload):
+    """Hands the app one request and waits for its answer; None when it
+    does not answer in time (the request is then withdrawn, so a later
+    launch never acts on it)."""
+    directory = state_dir()
+    if not os.path.isdir(directory):
+        return None
+    request_id = str(uuid.uuid4())
+    request = dict(payload, id=request_id, kind=kind, createdEpoch=time.time())
+    request_path = os.path.join(directory, "request.json")
+    response_path = os.path.join(directory, "response.json")
+    write_atomic(request_path, request)
+    deadline = time.time() + ANSWER_TIMEOUT
+    while time.time() < deadline:
+        response = read_json(response_path)
+        if response and response.get("id") == request_id:
+            return response
+        time.sleep(0.1)
+    current = read_json(request_path)
+    if current and current.get("id") == request_id:
+        try:
+            os.unlink(request_path)
+        except OSError:
+            pass
+    return None
+
+
+# --- settings ---------------------------------------------------------------
+
+def clock(minute):
+    return "%02d:%02d" % (minute // 60, minute % 60)
+
+
+def parse_clock(text):
+    match = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])", text)
+    if not match:
+        return None
+    return int(match.group(1)) * 60 + int(match.group(2))
+
+
+def describe_settings(settings, readiness=None):
+    on = lambda value: "on" if value else "off"
+    quiet = settings.get("quietHours") or {}
+    if quiet.get("isEnabled", True) and quiet.get("start") != quiet.get("end"):
+        quiet_text = "%s–%s" % (clock(int(quiet.get("start", 0))), clock(int(quiet.get("end", 480))))
+    else:
+        quiet_text = "off"
+    lines = [
+        "Sign in again after a drop: %s" % on(settings.get("reconnectAutomatically", True)),
+        "Also while I'm away:        %s" % on(settings.get("reconnectWhileAway", False)),
+        "Quiet hours:                %s" % quiet_text,
+        "Try again after:            %d min" % int(settings.get("retryWaitMinutes", 15)),
+        "Share with Terminal/Claude: %s" % on(settings.get("shareSessions", True)),
+    ]
+    if readiness is not None:
+        lines.append("Armed:                      %s" % readiness)
+    return "\n".join(lines)
+
+
+def parse_changes(args):
+    """The settings a command line asks for, or a usage error (str)."""
+    if args == ["on"]:
+        return {"reconnectAutomatically": True}
+    if args == ["off"]:
+        return {"reconnectAutomatically": False}
+    if len(args) == 2 and args[0] == "away" and args[1] in ("on", "off"):
+        if args[1] == "on":
+            # The sub-option needs the main switch, and sharing.
+            return {"reconnectAutomatically": True, "reconnectWhileAway": True, "shareSessions": True}
+        return {"reconnectWhileAway": False}
+    if args == ["quiet", "off"]:
+        return {"quietHours": {"isEnabled": False}}
+    if len(args) == 3 and args[0] == "quiet":
+        start, end = parse_clock(args[1]), parse_clock(args[2])
+        if start is None or end is None:
+            return "quiet hours are two times, HH:MM HH:MM (00:00 to 23:59)"
+        return {"quietHours": {"isEnabled": True, "start": start, "end": end}}
+    if len(args) == 2 and args[0] == "retry":
+        if not re.fullmatch(r"[0-9]+", args[1]) or int(args[1]) not in RETRY_WAITS:
+            return "retry takes one of %s (minutes)" % ", ".join(str(m) for m in RETRY_WAITS)
+        return {"retryWaitMinutes": int(args[1])}
+    return "usage: %s auto-connect [on|off | away on|off | quiet HH:MM HH:MM | quiet off | retry MINUTES]" % PROGRAM
+
+
+def merged(preferences, changes):
+    result = dict(preferences)
+    for key, value in changes.items():
+        if key == "quietHours":
+            quiet = dict(result.get("quietHours") or {"isEnabled": True, "start": 0, "end": 480})
+            quiet.update(value)
+            result[key] = quiet
+        else:
+            result[key] = value
+    return result
+
+
+def settings_view(preferences):
+    keys = ("reconnectAutomatically", "reconnectWhileAway", "quietHours", "retryWaitMinutes", "shareSessions")
+    defaults = {"reconnectAutomatically": True, "reconnectWhileAway": False,
+                "quietHours": {"isEnabled": True, "start": 0, "end": 480},
+                "retryWaitMinutes": 15, "shareSessions": True}
+    return {key: preferences.get(key, defaults[key]) for key in keys}
+
+
+def cmd_auto_connect(args):
+    status = load_status()
+    running = app_running(status)
+    if not args:
+        if running:
+            say(describe_settings(status.get("settings") or {}, status.get("readiness", "unknown")))
+        else:
+            say(describe_settings(settings_view(read_json(preferences_path()) or {}),
+                                  "unknown (Leeds HPC Monitor is not running)"))
+        return EX_OK
+    changes = parse_changes(args)
+    if isinstance(changes, str):
+        complain(changes)
+        return EX_USAGE
+    if running:
+        response = send_request("settings", {"settings": changes})
+        if response is None:
+            complain("Leeds HPC Monitor did not answer; nothing was changed.")
+            return EX_TEMPFAIL
+        if response.get("result") != "accepted":
+            complain(response.get("message", "the app refused the change"))
+            return EX_USAGE
+        say(describe_settings(response.get("settings") or {}, response.get("readiness", "unknown")))
+        return EX_OK
+    path = preferences_path()
+    if not os.path.isdir(os.path.dirname(path)):
+        complain("no preferences folder at %s: set HPC_PROJECT_ROOT to the app's checkout" % os.path.dirname(path))
+        return EX_USAGE
+    preferences = read_json(path)
+    if preferences is None and os.path.exists(path):
+        complain("%s is not readable JSON; nothing was changed" % path)
+        return EX_TEMPFAIL
+    updated = merged(preferences or {}, changes)
+    mode = 0o600
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        pass
+    write_atomic(path, updated, mode=mode)
+    say(describe_settings(settings_view(updated), "unknown (Leeds HPC Monitor is not running)"))
+    say("Leeds HPC Monitor is not running: saved for its next launch.")
+    return EX_OK
+
+
+# --- reconnect --------------------------------------------------------------
+
+def cmd_reconnect(args):
+    names = []
+    wait = None
+    for arg in args:
+        if arg == "--wait":
+            wait = 600
+        elif arg.startswith("--wait="):
+            value = arg[len("--wait="):]
+            if not re.fullmatch(r"[0-9]+", value):
+                complain("--wait takes seconds")
+                return EX_USAGE
+            wait = int(value)
+        elif arg in CLUSTERS:
+            if arg not in names:
+                names.append(arg)
+        else:
+            complain("not a cluster: %s (aire or calder)" % arg)
+            return EX_USAGE
+    status = load_status()
+    if not app_running(status):
+        complain("Leeds HPC Monitor is not running, so nothing can sign in. Start it, then run this again.")
+        return EX_TEMPFAIL
+    response = send_request("reconnect", {"clusters": names})
+    if response is None:
+        complain("Leeds HPC Monitor did not answer; nothing was asked of it.")
+        return EX_TEMPFAIL
+    message = response.get("message", "")
+    result = response.get("result")
+    if result == "refused":
+        complain(message or "refused")
+        return EX_TEMPFAIL
+    if message:
+        say(message)
+    if result != "accepted" or wait is None:
+        return EX_OK
+    targets = [name for name, verdict in (response.get("clusters") or {}).items() if verdict == "accepted"]
+    deadline = time.time() + wait
+    while True:
+        status = load_status()
+        if not app_running(status):
+            complain("Leeds HPC Monitor stopped while waiting.")
+            return EX_TEMPFAIL
+        clusters = status.get("clusters") or {}
+        if all((clusters.get(name) or {}).get("live") for name in targets):
+            say("Signed in: %s." % ", ".join(targets))
+            return EX_OK
+        if time.time() >= deadline:
+            states = "; ".join("%s: %s" % (name, (clusters.get(name) or {}).get("next") or "not signed in") for name in targets)
+            complain("gave up after %d s waiting (%s)." % (wait, states))
+            return EX_TEMPFAIL
+        time.sleep(POLL)
+
+
+# --- status lines -----------------------------------------------------------
+
+def cmd_status_lines(_args):
+    status = load_status()
+    if not app_running(status):
+        say("auto-connect: unknown (Leeds HPC Monitor is not running)")
+        return EX_OK
+    say("auto-connect: %s" % status.get("line", "unknown"))
+    for name, cluster in sorted((status.get("clusters") or {}).items()):
+        text = (cluster or {}).get("cli")
+        if text:
+            say("%-8s %s" % (name, text))
+    return EX_OK
+
+
+def main(argv):
+    if not argv:
+        complain("usage: hpc_session_app.py reconnect|auto-connect|status-lines ...")
+        return EX_USAGE
+    verb, args = argv[0], argv[1:]
+    if verb == "reconnect":
+        return cmd_reconnect(args)
+    if verb == "auto-connect":
+        return cmd_auto_connect(args)
+    if verb == "status-lines":
+        return cmd_status_lines(args)
+    complain("unknown command %s" % verb)
+    return EX_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

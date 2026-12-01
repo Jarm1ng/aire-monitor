@@ -838,16 +838,16 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// A plain sign-in reuses a healthy ControlMaster (no teardown, no Duo
     /// push); `forceReplace` — only the confirmed Reconnect and Renew all —
     /// replaces it, and `renewJumpHost` the shared rash master as well.
-    /// `automatic` (the app signing a dropped session in again by itself)
-    /// touches no master that still answers: a shared rash master is kept
-    /// even when it carries no traffic, and no earlier identity's master is
-    /// retired.
+    /// `unattended` (the app signing a dropped session in again by itself,
+    /// or for `hpc-session reconnect`) touches no master that still answers:
+    /// a shared rash master is kept even when it carries no traffic, and no
+    /// earlier identity's master is retired.
     func performLogin(
         password: String,
         configuration: SignInConfiguration,
         forceReplace: Bool = false,
         renewJumpHost: Bool = false,
-        automatic: Bool = false
+        unattended: Bool = false
     ) async -> LoginOutcome {
         lastLoginDuo = .none
         guard isLoginQueued, isEnabled, !isLoggingIn else {
@@ -941,7 +941,7 @@ final class ClusterSession: ObservableObject, Identifiable {
                 password: password,
                 forceReplace: forceReplace,
                 renewJumpHost: renewJumpHost,
-                keepLiveMasters: automatic,
+                keepLiveMasters: unattended,
                 onStatus: onStatus
             )
         }
@@ -979,10 +979,10 @@ final class ClusterSession: ObservableObject, Identifiable {
             // A sign-in under a different account or host must not leave the
             // previous identity's folder listing on screen.
             files.reconcileConnectionIdentity()
-            if !automatic {
-                // Nobody asked for an automatic sign-in: it never closes a
-                // master, even an earlier identity's (it checked that the
-                // dropped one was gone; any other is left to the user).
+            if !unattended {
+                // An unattended sign-in never closes a master, even an
+                // earlier identity's (it checked that the dropped one was
+                // gone; any other is left to the user).
                 retireEarlierIdentities(previousIdentity, current: loginSettings, replacedByForce: forceReplace)
             }
             watchMaster(loginSettings)

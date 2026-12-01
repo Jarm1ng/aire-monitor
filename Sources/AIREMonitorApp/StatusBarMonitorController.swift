@@ -173,6 +173,10 @@ final class StatusBarMonitorController: NSObject {
         case .renewAll:
             guard let confirmation = model.renewConfirmation() else { return }
             SessionActionAlert.run(confirmation, model: model)
+        case .signInNow:
+            model.signInNow()
+        case .allowKeychainAccess:
+            model.allowKeychainAccessNow()
         case .openDashboard:
             DashboardWindowPresenter.shared.show()
         case .openWidget:

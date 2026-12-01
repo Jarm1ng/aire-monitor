@@ -211,7 +211,7 @@ Connect on a cluster that is already live becomes the confirmed Reconnect. "Reco
 
 **Keychain.** There is one item for the university account: service `AIREMonitor.AIREPassword`, account `leeds:<username>`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Accounts written by single-cluster releases are read as a fallback: `explicit:<user>@<host>:direct` and `explicit:<user>@<host>:via:<jump>` for each cluster's current host, and the original `<user>@leeds`. Only after a sign-in in which a server actually checked the password (some leg printed `HPC-STATUS: password sent (…)`; `LoginResult.passwordVerified`), and with Remember enabled, is it saved under `leeds:<user>`, when it was typed or when nothing is stored there yet; the legacy entries are then deleted, and a typed password lifts the rejected flag. A sign-in that only reused open sessions never saves a typed password, and an automatic sign-in (which sent the saved password itself) saves nothing, so it never reads the Keychain a second time. `Forget` deletes both. Unticking Remember with a password saved asks whether to remove it too. Keychain access never runs on the main actor, and existence checks are debounced by 300 ms on username and jump-host edits.
 
-**Preferences.** The password-free `.runtime/preferences.json` stores username, route, jump host, Duo option, `rememberInKeychain`, sidebar selection, each cluster's `enabled` flag and `hostname`, the menu bar title, job-usage sampling, sharing (`shareSessions`), and automatic sign-in (`reconnectAutomatically`, `reconnectWhileAway`, `quietHours` as `{isEnabled, start, end}` in minutes after midnight), written 500 ms after the last change. Files from before a key existed decode with its default (automatic sign-in on, while away off, quiet hours 00:00 to 08:00). The password is never persisted; the project root lives in UserDefaults only.
+**Preferences.** The password-free `.runtime/preferences.json` stores username, route, jump host, Duo option, `rememberInKeychain`, sidebar selection, each cluster's `enabled` flag and `hostname`, the menu bar title, job-usage sampling, sharing (`shareSessions`), and automatic sign-in (`reconnectAutomatically`, `reconnectWhileAway`, `quietHours` as `{isEnabled, start, end}` in minutes after midnight, `retryWaitMinutes`: 5, 10, 15, 30 or 60), written 500 ms after the last change. Files from before a key existed decode with its default (automatic sign-in on, while away off, quiet hours 00:00 to 08:00). The password is never persisted; the project root lives in UserDefaults only.
 
 **Locks.** The route picker, username, Duo option, cluster toggles and hosts, jump host and project root are locked while any sign-in is queued or running, so nothing can repoint an in-flight ControlMaster or change the account a resolved password is sent to.
 
@@ -435,7 +435,7 @@ Every automatic attempt passes through one function, `AutoReconnectPolicy.maySta
 
 The modes:
 
-- **At the Mac** (the default). Only with keyboard or mouse input in the last two minutes and a usable network. At most three attempts per drop, 150 s apart, including one after an approved push whose sign-in failed (that cluster only). A rejected or expired password holds the cluster until the user signs in.
+- **At the Mac** (the default). Only with keyboard or mouse input from the hardware in the last two minutes (`.hidSystemState`: events another program posts do not count) and a usable network. At most three attempts per drop, 150 s apart, including one after an approved push whose sign-in failed (that cluster only). A rejected or expired password holds the cluster until the user signs in.
 - **Also while I'm away** (`reconnectWhileAway`, default off). No presence needed, so Terminal and Claude sessions on the shared sessions come back while the user is away; they approve the push on their phone. Then:
   - **Quiet hours** (default 00:00 to 08:00, both ends set to the minute on the Sessions card, may cross midnight, can be switched off; equal ends mean none). No automatic sign-in starts inside them, even with someone at the Mac. Times are wall-clock times in the Mac's current time zone, worked out with `Calendar`, so a DST day keeps its clock times; a drop then waits until they end.
   - **The push budget** above, with its 15- and 45-minute waits.
@@ -448,6 +448,48 @@ The modes:
   - **Quitting and crashes.** An automatic sign-in's helper start is written to `auto_connect.json` before the helper can send a push. Quitting while it runs counts it as one unanswered push; finding it still there at launch (the app crashed or lost power) does the same, and so does an attempt that never reports back (`sweepLostAttempts`, after 10 minutes). At the Mac each of these also stops automatic sign-in until the user signs in, exactly as a push reported unanswered does there. Quitting never counts as the user's cancel.
 - **Renew all** that stops early (a declined, cancelled or unanswered push) signs the clusters after it out without a drop (`ClusterSession.endedByInterruptedRenewal`): replacing the jump master took their sessions with it, and that was the user's doing. They wait for Connect, and none counts as a drop at the next launch.
 - After every successful sign-in, automatic or not, the chain runs a sharing pass at once (`scheduleSharingPass`), so `ssh aire` and `ssh calder` in Terminal and Claude sessions work again without waiting for a timer.
+
+### Coming back, armed, Sign In Now and `hpc-session`
+
+These pieces make the away mode usable without opening the window.
+
+- **The retry wait R** (`retryWaitMinutes`; the "Try again after" picker on the Sessions card, shown while signing in away is on). It takes 5, 10, 15, 30 or 60 minutes, default 15; any other stored value reads as 15. After a first unanswered push the next automatic push waits R, after a second 3R, and a third stops everything (`PushBudget.waits(retryWait:)`). Quiet hours still defer the end of a wait.
+- **Back at the Mac.** On every look (`considerAutomaticSignIn`, so at least every 30 s), `AppModel` reads the seconds since the last keyboard or mouse event from the hardware.
+  - The source is `UserPresence.secondsSinceLastHardwareInput()`, which uses `CGEventSource` `.hidSystemState`. `.combinedSessionState` would also count events another process posts into the login session.
+  - 5 minutes or more without input, then input: a return, once per return.
+  - While away, a return during a retry wait arms a one-shot waiver (`AutoReconnectPolicy.userReturned`). That needs one or two unanswered pushes, nothing stopped, the wait still running, outside quiet hours, and a dropped cluster pending. The next push is then due at once, and it counts like any other. Any push outcome or a reset clears the waiver, and the waiver is not saved.
+  - Presence for the at-the-Mac mode uses the same hardware source.
+- **Armed** (`AppModel.autoConnectReadiness`, `AutoConnectReadiness`): the mode on, a usable saved password (Remember on, an item, not flagged rejected), the Keychain readable without a prompt, and sharing on. Anything else is "not ready", with what is missing: "allow Keychain access once", "save your password in Keychain", "the saved password was rejected" or "turn sharing on". It reads "checking Keychain access" until both the saved-password lookup and the silent check have answered.
+  - **The silent check** (`KeychainPasswordStore.probe`, through `CredentialStore.silentRead`) is the very read an automatic sign-in makes without the prompt: user interaction switched off for the process while it runs (`SecKeychain{Get,Set}UserInteractionAllowed`, looked up at run time; nothing is read if the switch cannot be set), on the same lock and the same serial queue as every other Keychain call of the app, so none runs while the switch is off. The value read is dropped at once and never logged. The check runs:
+    - at launch;
+    - when the mode is switched on;
+    - after a password is saved, and after "Allow now" or any read that found the password;
+    - on wake.
+
+    A result of "needs the user" sets `keychainNeedsUser`, so no unattended read is tried until someone is there. "Readable" clears it and lets clusters held on the Keychain go.
+  - **Allow now** (the Sessions card's button, the menu's "Allow Keychain Access…" and the not-ready notification's "Allow Now"): one read with the prompt allowed, followed by a silent check. "Always Allow" arms the mode. "Allow" reads once only, and the card then says so ("Read once… choose Always Allow").
+  - **Not ready** shows on the Sessions card (an orange line, with "Allow now" when it is the Keychain), in the menu bar's away line ("Away sign-in is not ready: allow Keychain access once") and in `hpc-session status`. It also posts one notification per launch for each set of missing pieces ("Auto-connect is not ready"), with "Allow Now" when it is the Keychain.
+- **Sign In Now** (`AppModel.signInNow`, origin `.savedPasswordOnly`): every dropped cluster that is not live or signing in is signed in with the saved password only (never the typed field), as the user's own sign-in. It is allowed whatever automatic sign-in waits for, and it starts the budget over when it works. It is offered in three places:
+  - as the "Sign In Now" action on the drop notification, when nothing happens by itself and a usable password is saved;
+  - on "Automatic sign-in paused", posted once per stop while a dropped cluster waits on it (not for a cancel, which the user just made);
+  - as a menu item while automatic sign-in is paused.
+  The notification categories (`auto-connect.sign-in`, `auto-connect.keychain`) are registered at launch, and `JobNotificationService.onAction` hands the chosen action to `AppModel`.
+- **The local channel** (`AppStateChannel.swift`) lives in the folder of `app.lock`, `~/Library/Application Support/LeedsHPCMonitor/` (0700), or `$HPC_APP_STATE_DIR` for the command. Every file in it is 0600 and replaced atomically (temporary file plus rename), and nothing listens on the network:
+  - `auto-connect-status.json`, written by the app whenever it changes and at least once a minute, and removed when the app quits. It holds the app's pid, `updatedEpoch`, the settings, `armed`, `readiness`, the menu's away line, and for each cluster `live`, its next step in the card's words and its `hpc-session status` line. There is no username, host, path or socket in it.
+  - `request.json`, written by `hpc-session`: `{id, kind: "reconnect" | "settings", clusters | settings, createdEpoch}`. The app watches the folder (a `DispatchSource` vnode write on its descriptor). It answers each id once, removes the file, and never acts on a request older than 30 s.
+  - `response.json`: `{id, result: "accepted" | "already-up" | "refused" | "nothing-to-do", message, clusters, settings, readiness}`. `clusters` maps each target to `"accepted"`, `"already-up"` or `"unchecked"`.
+- **`hpc-session reconnect`** (`AppModel.answerReconnect`, origin `.requested`) is treated as Connect with the saved password: it is allowed in quiet hours, during a retry wait and while paused.
+  - **Targets:** the named clusters, or every enabled cluster that dropped and is not live.
+  - **Already signed in:** a target that is live, or whose master answers a local `-O check` (`ownMasterState`), is reported as already signed in and not touched. One whose old master cannot be told gone is not signed in either (verdict `unchecked`, "could not be checked"); when that leaves nothing to sign in, the request is refused.
+  - **Refusals** (`AutoReconnectPolicy.mayAcceptRequest`):
+    - no usable saved password;
+    - a Keychain that needs a prompt, or a read in flight;
+    - a sign-in running or queued;
+    - less than 2 minutes since the last accepted request;
+    - `requestsBlocked`.
+  - **How it signs in:** it reads the password without a prompt and signs in unattended (`HPC_KEEP_LIVE_MASTERS` on both legs, no identity retired).
+  - **How it counts** (`recordRequested`): its outcome counts like the user's own. A push of it that fails while automatic sign-in was already stopped sets `PushBudget.requestsBlocked`. That is saved, and it lasts until a sign-in succeeds or the user signs in. So at most one more push goes unanswered than automatic sign-in alone allows: 4 in a row. The policy tests and the request timelines check that bound.
+- **`hpc-session auto-connect`** (`answerSettings`): with the app running, the change is validated (quiet minutes 0 to 1439, R one of the choices), applied, saved at once and answered with the resulting settings. With the app not running, `scripts/hpc_session_app.py` rewrites `.runtime/preferences.json` atomically and keeps every other key and the file's mode. `away on` also turns on "Sign in again after a drop" and sharing.
 
 ## Runtime Layout
 
@@ -478,6 +520,8 @@ All paths are relative to the project root unless they start with `~`.
 ~/.ssh/ctl/<id>-<sha256(user@host:route)[:12]>.sock    cluster ControlMaster; route = "direct" or "via-<jump host>"
 ~/.ssh/ctl/jump-<sha256(user@jump host)[:12]>.sock     rash jump master, shared by every cluster
 ~/Library/Application Support/LeedsHPCMonitor/app.lock  single-instance lock
+~/Library/Application Support/LeedsHPCMonitor/auto-connect-status.json   for hpc-session: settings, armed, next steps (0600)
+~/Library/Application Support/LeedsHPCMonitor/request.json, response.json one hpc-session request and its answer (0600)
 ```
 
 **`app_state.json`** (HPCCore `ClusterAppState`) is the app/widget contract: `updatedAt` (ISO 8601 in UTC, no fractional seconds), `enabled`, `paused`, `live` (enabled and signed in) and `refreshInterval` (the current interval, backoff included). The app writes it atomically at session start, on every enabled, paused or live change, after every refresh attempt and on the 30 s heartbeat. At quit it is deleted for enabled, unpaused clusters and kept, with `live: false`, for paused or switched-off ones. The widget treats a record as current for max(90 s, 3 × `refreshInterval`) and honours `paused` and `enabled: false` at any age.
@@ -629,7 +673,7 @@ Per cluster, in catalog order:
 - **Slurm not answering**: a note and the counts row marked "(not current)"; no jobs, GPU or storage rows.
 - **Checking or collecting the first snapshot**: the header alone, never a Connect.
 - **Waiting or signing in**: the progress note ("Waiting for Duo approval on your phone") and Cancel.
-- **Away sign-in** (only while signing in again while away is on): one line above the footer, also in the status item's tooltip, so the mode can be checked without opening the window: "Away sign-in on · quiet hours 00:00–08:00", "Away sign-in: Calder signs in again at 08:00 (quiet hours)", or "Away sign-in waits for you: push declined" (`MenuBarAwaySignIn`).
+- **Away sign-in** (only while signing in again while away is on): one line above the footer, also in the status item's tooltip, so the mode can be checked without opening the window: "Away sign-in on · quiet hours 00:00–08:00", "Away sign-in: Calder signs in again at 08:00 (quiet hours)", "Away sign-in waits for you: push declined", or "Away sign-in is not ready: allow Keychain access once" (`MenuBarAwaySignIn`). Below it, while automatic sign-in is paused, **Sign In Now** (every dropped cluster, with the saved password), and while the saved password cannot be read without a prompt, **Allow Keychain Access…**.
 - **Dropped**: "Dropped 14:05", the shared `SessionDropNote` with the real next step ("Lasted 11 h 52 min · Duo push not answered, next try 14:35", "… · signs in again at 08:00 (quiet hours)", "… · waiting for you: push declined"), and Connect.
 - **Sign-in failed**: the error's first line and Connect.
 - **Not connected**: Connect.
@@ -700,10 +744,11 @@ Categories: `refresh` (attempts, outcomes, storage requested or skipped, backoff
 ## Tests and Tooling
 
 ```bash
-scripts/test_all.sh [swift] [collector] [login]          # every suite, with a PASS/FAIL summary
+scripts/test_all.sh [swift] [collector] [login] [cli]    # every suite, with a PASS/FAIL summary
 Tests/AIREMonitorAppTests/run_tests.sh [--filter <name>]  # Swift tests
 python3 scripts/tests/test_snapshot.py                   # collector unit tests
 python3 scripts/tests/test_login_flow.py                 # login scripts against a fake ssh
+python3 scripts/tests/test_hpc_session.py                # hpc-session reconnect / auto-connect against a fake app
 scripts/render_previews.sh [output-dir] [data-dir]       # offscreen PNG renders
 ```
 
@@ -728,7 +773,8 @@ scripts/render_previews.sh [output-dir] [data-dir]       # offscreen PNG renders
 | `ClusterCacheWriter.swift`, `SnapshotCache.swift` | runtime files: background writer, snapshot, history, job baseline, lease, preferences, migration |
 | `ClusterProfile.swift`, `KeychainPasswordStore.swift`, `Logging.swift` | profiles and catalog; the Keychain item; unified-log categories |
 | `JobStateDiff.swift`, `JobNotifications.swift` | job events, notifications, GPU-free alert, session-dropped alert |
-| `SessionSharing.swift`, `SessionContinuity.swift`, `AutoReconnect.swift`, `SessionsCard.swift` | sharing the masters with `~/.ssh` aliases; wake/network handling, the master exit watcher and drop wording; the automatic sign-in policy (`AutoReconnectPolicy`, `PushBudget`, `QuietHours`, `DuoPush`, `ReconnectNext`); the Sessions card |
+| `SessionSharing.swift`, `SessionContinuity.swift`, `AutoReconnect.swift`, `SessionsCard.swift` | sharing the masters with `~/.ssh` aliases; wake/network handling, the master exit watcher, hardware presence and drop wording; the automatic sign-in policy (`AutoReconnectPolicy`, `PushBudget`, `QuietHours`, `DuoPush`, `ReconnectNext`, `AutoConnectReadiness`); the Sessions card |
+| `AppStateChannel.swift` | the local channel to `hpc-session`: the status file, one request and its answer |
 | `JobUsageViews.swift`, `Sources/HPCCore/JobUsage.swift` | per-job resource use: Resource use cards, the job sheet's section; the decoded rows, summaries and trend |
 | `ContentView.swift`, `Sidebar.swift`, `ClusterViews.swift`, `ShellStatusStrip.swift`, `Components.swift`, `Theme.swift` | window, sidebar, session menu and confirmations, status strip, shared components |
 | `OverviewDashboard.swift`, `OverviewModel.swift` | overview |
@@ -741,7 +787,7 @@ scripts/render_previews.sh [output-dir] [data-dir]       # offscreen PNG renders
 | `scripts/install_app.sh` | install, update or remove `Leeds HPC Monitor.app` in `/Applications` (or `HPC_INSTALL_DIR`, `~/Applications`) |
 | `scripts/hpc_ssh_login.expect`, `hpc_start_target_master.zsh`, `hpc_stop_master.zsh`, `hpc_ssh_askpass.sh`, `hpc_ssh_common.zsh` | jump leg, target master, sign-out, askpass, and the shared ssh option sets and kill rules (sourced, never executed) |
 | `scripts/hpc_snapshot.py` | the collector |
-| `scripts/hpc-session` | command line for other programs: `status`, `check`, `wait`, `run`, `shell` over the shared sessions |
+| `scripts/hpc-session`, `scripts/hpc_session_app.py` | command line for other programs: `status`, `check`, `wait`, `run`, `shell` over the shared sessions; `reconnect` and `auto-connect` through the app's local channel (`AppStateChannel.swift`), never ssh |
 | `scripts/test_all.sh`, `render_previews.sh`, `scripts/tests/` | test runner, renders, Python suites and the fake ssh |
 | `scripts/render_readme_images.sh`, `docs/images/` | the README screenshots, drawn from fixtures and demo data (`ReadmeScreenshotTests`), scaled and compressed |
 | `Tests/AIREMonitorAppTests/`, `Tests/Fixtures/` | Swift tests and their runner, collector contract fixtures |

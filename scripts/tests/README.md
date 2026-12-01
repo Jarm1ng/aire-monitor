@@ -79,12 +79,23 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
   runs a subset (S10 needs the shared jump master S1 and S3 build, so run it
   as `S1 S3 S10`).
 
+- `test_hpc_session.py` — drives the real `scripts/hpc-session reconnect`,
+  `auto-connect` and the auto-connect lines of `status` against a fake app (a
+  thread that writes the status file and answers requests in a temporary
+  `HPC_APP_STATE_DIR`), with a temporary `HPC_PROJECT_ROOT` and a fake `ssh`
+  first on PATH that must never run: exit codes (0, 64, 75), `--wait`, a
+  stale or missing app, a request the app does not answer (withdrawn),
+  settings through the app or, with the app not running, written atomically
+  to `preferences.json` with every other key and the file mode kept. About
+  12 s.
+
 ## Running
 
 ```sh
 python3 scripts/tests/test_login_flow.py    # the login harness alone
+python3 scripts/tests/test_hpc_session.py   # the hpc-session commands alone
 python3 scripts/tests/test_snapshot.py      # the collector tests alone
-scripts/test_all.sh                         # every suite: swift, collector, login
+scripts/test_all.sh                         # every suite: swift, collector, login, cli
 ```
 
 The login harness takes about a minute. It prints a PASS/FAIL table and exits

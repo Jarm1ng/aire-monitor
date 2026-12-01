@@ -520,6 +520,9 @@ struct AppPreferences: Codable, Equatable {
     var reconnectWhileAway: Bool = false
     /// While signing in away: no automatic sign-in in this daily window.
     var quietHours: QuietHours = .standard
+    /// While signing in away: R, the wait after a first unanswered push
+    /// (3R after a second), in minutes; one of `PushBudget.retryWaitChoices`.
+    var retryWaitMinutes: Int = PushBudget.defaultRetryWaitMinutes
     /// Sample running jobs' GPU, CPU and memory use on their nodes.
     var sampleJobUsage: Bool = true
     /// What the menu bar item shows next to its icon.
@@ -541,6 +544,7 @@ struct AppPreferences: Codable, Equatable {
         case reconnectAutomatically
         case reconnectWhileAway
         case quietHours
+        case retryWaitMinutes
         case sampleJobUsage
         case menuBarTitleMode
         case clusters
@@ -560,6 +564,9 @@ struct AppPreferences: Codable, Equatable {
         reconnectAutomatically = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectAutomatically)) ?? true
         reconnectWhileAway = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectWhileAway)) ?? false
         quietHours = (try? container.decodeIfPresent(QuietHours.self, forKey: .quietHours)) ?? .standard
+        retryWaitMinutes = PushBudget.validRetryWaitMinutes(
+            (try? container.decodeIfPresent(Int.self, forKey: .retryWaitMinutes)) ?? PushBudget.defaultRetryWaitMinutes
+        )
         sampleJobUsage = (try? container.decodeIfPresent(Bool.self, forKey: .sampleJobUsage)) ?? true
         menuBarTitleMode = (try? container.decodeIfPresent(StatusTitleMode.self, forKey: .menuBarTitleMode)) ?? .runningJobs
         clusters = try container.decodeIfPresent([String: ClusterPreference].self, forKey: .clusters) ?? [:]

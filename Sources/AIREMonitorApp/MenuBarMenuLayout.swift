@@ -21,6 +21,11 @@ enum MenuCommand: Equatable {
     case resume(ClusterID)
     case turnOn(ClusterID)
     case renewAll
+    /// Every dropped cluster, with the saved password (automatic sign-in is
+    /// paused).
+    case signInNow
+    /// Read the saved password once with the Keychain prompt allowed.
+    case allowKeychainAccess
     case openDashboard
     case openWidget
     case setTitleMode(StatusTitleMode)
@@ -253,6 +258,22 @@ enum MenuBarMenuLayout {
         }
         if let away = digest.awaySignIn {
             entries.append(.note(id: "away.note", MenuNote(text: away.text, tone: away.tone)))
+        }
+        if digest.offersSignInNow {
+            entries.append(.item(MenuItemModel(
+                id: "away.signInNow",
+                title: "Sign In Now",
+                toolTip: "Sign every dropped cluster in again with the saved password: one Duo push each, to approve on your phone.",
+                command: .signInNow
+            )))
+        }
+        if digest.offersKeychainAllow {
+            entries.append(.item(MenuItemModel(
+                id: "away.allowKeychain",
+                title: "Allow Keychain Access…",
+                toolTip: "Read the saved password once, with macOS asking; choose Always Allow so it can be read while you're away.",
+                command: .allowKeychainAccess
+            )))
         }
         if let oldest = digest.oldestLiveSince, now.timeIntervalSince(oldest) >= SessionAge.renewSuggestedAfter {
             entries.append(.note(id: "renew.note", MenuNote(

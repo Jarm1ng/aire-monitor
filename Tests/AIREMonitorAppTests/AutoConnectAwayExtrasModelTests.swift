@@ -1,0 +1,292 @@
+import HPCCore
+import Foundation
+import Testing
+@testable import AIREMonitorApp
+
+// Phase 2b through the coordinator: the retry wait, coming back to the Mac,
+// "armed" and "Allow now", "Sign In Now", the paused and not-ready
+// notifications, and `hpc-session reconnect` / `auto-connect` through the
+// local channel (a temporary folder, never the real Application Support).
+
+private let london: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/London")!
+    calendar.locale = Locale(identifier: "en_GB")
+    return calendar
+}()
+
+private func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+    london.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+}
+
+/// A folder standing in for ~/Library/Application Support/LeedsHPCMonitor.
+private func stateFolder() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-app-state-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+/// Writes a request the way `hpc-session` does and waits for the answer.
+@MainActor
+private func ask(_ h: ReconnectHarness, folder: URL, _ request: [String: Any]) async throws -> [String: Any] {
+    let id = UUID().uuidString
+    var body = request
+    body["id"] = id
+    body["createdEpoch"] = h.clock.now.timeIntervalSince1970
+    let data = try JSONSerialization.data(withJSONObject: body)
+    let temp = folder.appendingPathComponent(".tmp-request")
+    try data.write(to: temp)
+    // Atomically, as the command does: the app never reads half a request.
+    #expect(rename(temp.path, folder.appendingPathComponent("request.json").path) == 0)
+    var answer: [String: Any]?
+    try await waitUntil("the app's answer", timeout: .seconds(10)) {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("response.json")),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["id"] as? String == id else {
+            return false
+        }
+        answer = json
+        return true
+    }
+    return answer ?? [:]
+}
+
+@MainActor
+@Suite("Away extras (coordinator)", .serialized)
+struct AutoConnectAwayExtrasModelTests {
+    @Test("hpc-session reconnect signs a dropped cluster in with the saved password, unattended, and says so")
+    func reconnectAccepted() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Quiet hours: nothing automatic, yet a request is a Connect.
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        h.model.password = "typed-but-never-sent"
+        let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+        #expect(answer["result"] as? String == "accepted")
+        #expect((answer["message"] as? String)?.contains("approve the Duo push on your phone") == true)
+        try await waitUntil("signed in") { h.session(.calder).isLoggedIn && h.backend(.calder).loginCalls.count == 1 }
+        #expect(h.backend(.calder).loginCalls.first?.password == ReconnectHarness.saved)
+        #expect(h.backend(.calder).keepLiveMastersCalls == [true], "unattended: never closes a master that is not proven gone")
+        #expect(h.credentials.promptAllowed.last == false, "read without a prompt")
+        // The status file: settings, readiness, each cluster, nothing private.
+        h.model.publishAutoConnectStatus()
+        let status = try String(contentsOf: folder.appendingPathComponent("auto-connect-status.json"), encoding: .utf8)
+        #expect(status.contains("\"armed\" : true"))
+        #expect(!status.contains(testUsername))
+        #expect(!status.contains("leeds.ac.uk"))
+        #expect(!status.contains("/"), "no path of any kind")
+        let attributes = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("auto-connect-status.json").path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        let folderAttributes = try FileManager.default.attributesOfItem(atPath: folder.path)
+        #expect((folderAttributes[.posixPermissions] as? NSNumber)?.intValue == 0o700, "only the user may write a request")
+    }
+
+    @Test("hpc-session reconnect: a live cluster is already signed in; requests too soon, during a sign-in or without silent Keychain access are refused")
+    func reconnectRefusals() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        let live = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["aire"]])
+        #expect(live["result"] as? String == "already-up")
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        let nothing = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+        #expect(nothing["result"] as? String == "nothing-to-do")
+        // Accepted once, then refused for two minutes.
+        try await h.drop(.calder)
+        h.backend(.calder).holdLogins(true)
+        let first = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(first["result"] as? String == "accepted")
+        try await waitUntil("Calder pushing") { h.backend(.calder).loginCalls.count == 1 }
+        let busy = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(busy["result"] as? String == "refused")
+        #expect((busy["message"] as? String)?.contains("already running") == true)
+        h.backend(.calder).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("not approved"), duo: .unanswered)))
+        h.backend(.calder).releaseLogins()
+        try await h.waitForChain()
+        let soon = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(soon["result"] as? String == "refused")
+        #expect((soon["message"] as? String)?.contains("less than 2 minutes ago") == true)
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1, "the requested push counts")
+        // Without silent Keychain access: refused, and nothing is read with a prompt.
+        h.clock.advance(180)
+        h.credentials.failNonInteractiveReads(with: .needsUser)
+        h.model.probeKeychainSilently()
+        try await waitUntil("not armed") { h.model.autoConnectReadiness.missing == [.keychainAccess] }
+        let reads = h.credentials.promptAllowed.count
+        let locked = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(locked["result"] as? String == "refused")
+        #expect((locked["message"] as? String)?.contains("Allow now") == true)
+        #expect(h.credentials.promptAllowed.count == reads)
+    }
+
+    @Test("hpc-session reconnect never signs in over an old master that cannot be told gone, and says so")
+    func reconnectUnchecked() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Quiet hours: nothing automatic runs alongside the request.
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        h.backend(.calder).setMasterState(.unknown("config: line 3: Bad configuration option: controlpersistt"))
+        let reads = h.credentials.reads.count
+        let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(answer["result"] as? String == "refused")
+        #expect((answer["message"] as? String)?.contains("could not be checked") == true)
+        #expect((answer["clusters"] as? [String: String])?["calder"] == "unchecked")
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        #expect(h.credentials.reads.count == reads, "the saved password is not read for a master that may be live")
+        // Proven gone: the same request is accepted (the refusal started no
+        // two-minute wait).
+        h.backend(.calder).setMasterState(.gone)
+        let again = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(again["result"] as? String == "accepted")
+        try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
+    }
+
+    @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
+    func settingsRequest() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        h.model.shareSessions = false
+        try await h.start()
+        let answer = try await ask(h, folder: folder, ["kind": "settings", "settings": [
+            "reconnectAutomatically": true, "reconnectWhileAway": true, "shareSessions": true,
+            "quietHours": ["isEnabled": true, "start": 23 * 60, "end": 7 * 60], "retryWaitMinutes": 30
+        ]])
+        #expect(answer["result"] as? String == "accepted")
+        #expect(h.model.isAwayModeOn)
+        #expect(h.model.shareSessions)
+        #expect(h.model.quietHours == QuietHours(isEnabled: true, start: 23 * 60, end: 7 * 60))
+        #expect(h.model.retryWaitMinutes == 30)
+        let saved = PreferencesStore(projectRoot: h.root.path).load()
+        #expect(saved.reconnectWhileAway && saved.retryWaitMinutes == 30 && saved.quietHours.start == 23 * 60)
+        let settings = try #require(answer["settings"] as? [String: Any])
+        #expect(settings["retryWaitMinutes"] as? Int == 30)
+        let bad = try await ask(h, folder: folder, ["kind": "settings", "settings": ["retryWaitMinutes": 7]])
+        #expect(bad["result"] as? String == "refused")
+        #expect(h.model.retryWaitMinutes == 30)
+        let night = try await ask(h, folder: folder, ["kind": "settings", "settings": ["quietHours": ["start": 1440]]])
+        #expect(night["result"] as? String == "refused")
+    }
+
+    @Test("A stale request (written while the app was not running) is never acted on")
+    func staleRequest() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let request: [String: Any] = [
+            "id": "old", "kind": "settings", "settings": ["retryWaitMinutes": 60],
+            "createdEpoch": at(2026, 12, 1, 9, 0).timeIntervalSince1970
+        ]
+        try JSONSerialization.data(withJSONObject: request).write(to: folder.appendingPathComponent("request.json"))
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        await settle()
+        #expect(h.model.retryWaitMinutes == 15)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("response.json").path))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("request.json").path))
+    }
+
+    @Test("Not armed after a rebuild: one notification with Allow Now; Allow without Always Allow leaves a hint; Always Allow arms it")
+    func readinessAndAllow() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.credentials.failNonInteractiveReads(with: .needsUser)
+        try await h.start()
+        try await waitUntil("not ready") { h.model.autoConnectReadiness == .notReady([.keychainAccess]) }
+        try await waitUntil("announced") { h.poster.posted.contains { $0.title == "Auto-connect is not ready" } }
+        let note = try #require(h.poster.posted.first { $0.title == "Auto-connect is not ready" })
+        #expect(note.category == JobNotificationService.keychainCategory)
+        #expect(h.poster.categories.contains { $0.actions.contains { $0.title == "Allow Now" } })
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.poster.posted.filter { $0.title == "Auto-connect is not ready" }.count == 1, "once per launch")
+        #expect(MenuBarDigest(model: h.model).offersKeychainAllow)
+        #expect(h.credentials.promptAllowed.allSatisfy { !$0 }, "nothing ever asked with nobody there")
+        // "Allow" (once): read with the prompt, but still not silently.
+        h.model.allowKeychainAccessNow()
+        try await waitUntil("hint") { h.model.keychainAllowHint != nil }
+        #expect(h.credentials.promptAllowed.contains(true))
+        #expect(h.model.autoConnectReadiness == .notReady([.keychainAccess]))
+        // "Always Allow".
+        h.credentials.failNonInteractiveReads(with: nil)
+        h.model.allowKeychainAccessNow()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        #expect(h.model.keychainAllowHint == nil)
+        #expect(!MenuBarDigest(model: h.model).offersKeychainAllow)
+    }
+
+    @Test("Paused: one notification with Sign In Now; the menu offers it too; Sign In Now uses the saved password only")
+    func pausedAndSignInNow() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("declined"), duo: .declined)))
+        try await h.drop(.aire)
+        try await h.waitForChain()
+        try await waitUntil("paused") { h.poster.posted.contains { $0.title == "Automatic sign-in paused" } }
+        let paused = try #require(h.poster.posted.first { $0.title == "Automatic sign-in paused" })
+        #expect(paused.subtitle == "Push declined")
+        #expect(paused.category == JobNotificationService.signInCategory)
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.poster.posted.filter { $0.title == "Automatic sign-in paused" }.count == 1)
+        let digest = MenuBarDigest(model: h.model)
+        #expect(digest.offersSignInNow)
+        #expect(MenuBarMenuLayout.build(digest: digest, now: h.clock.now).contains { $0.id == "away.signInNow" })
+        // The notification's button: the saved password, never the field.
+        h.model.password = "typed-but-never-sent"
+        h.model.notificationService.onAction?(JobNotificationService.signInNowAction)
+        try await waitUntil("signed in") { h.session(.aire).isLoggedIn && h.backend(.aire).loginCalls.count == 2 }
+        #expect(h.backend(.aire).loginCalls.last?.password == ReconnectHarness.saved)
+        #expect(h.model.autoReconnect.budget == PushBudget(), "the user's own sign-in starts automatic sign-in over")
+    }
+
+    @Test("Back at the Mac during a retry wait: the next push goes at once (hardware input after 5 minutes without)")
+    func backAtTheMac() async throws {
+        let start = at(2026, 12, 1, 10, 0)
+        let h = try ReconnectHarness(away: true, start: start)
+        defer { h.stop() }
+        try await h.start()
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("not approved"), duo: .unanswered)))
+        h.idle.value = 600
+        try await h.drop(.aire)
+        try await h.waitForChain()
+        #expect(h.backend(.aire).loginCalls.count == 1)
+        h.clock.advance(120)
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.backend(.aire).loginCalls.count == 1, "still waiting out R")
+        h.idle.value = 2
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("pushed on return") { h.backend(.aire).loginCalls.count == 2 && h.session(.aire).isLoggedIn }
+    }
+
+    @Test("The retry wait chosen on the card spaces the pushes")
+    func retryWaitSpacing() async throws {
+        let start = at(2026, 12, 1, 10, 0)
+        let h = try ReconnectHarness(away: true, start: start)
+        defer { h.stop() }
+        h.model.retryWaitMinutes = 5
+        try await h.start()
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("not approved"), duo: .unanswered)))
+        try await h.drop(.aire)
+        try await h.waitForChain()
+        #expect(h.model.reconnectNext(for: .aire) == .nextTry(start.addingTimeInterval(5 * 60), .pushUnanswered))
+        h.clock.advance(5 * 60 + 1)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("second push after R") { h.backend(.aire).loginCalls.count == 2 }
+    }
+}

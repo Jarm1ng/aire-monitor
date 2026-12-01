@@ -149,6 +149,24 @@ enum KeychainPasswordStore {
         return SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
     }
 
+    /// Whether the saved password can be read with nobody there to answer a
+    /// prompt — what "armed" needs. It is the very read an automatic sign-in
+    /// makes without the prompt (`load(allowingUI: false)`: user interaction
+    /// switched off for the process, so no prompt can appear). The password
+    /// read is dropped at once and never logged or kept.
+    static func probe(account: String, service: String = KeychainPasswordStore.service) -> KeychainSilentRead {
+        switch load(account: account, allowingUI: false, service: service) {
+        case .success(.some):
+            return .readable
+        case .success(nil):
+            return .notFound
+        case .failure(.needsUser), .failure(.accessDenied):
+            return .needsUser
+        case .failure(let error):
+            return .failed(error.localizedDescription)
+        }
+    }
+
     /// Every Keychain call of the app, one at a time.
     private static let serial = DispatchSemaphore(value: 1)
 
@@ -200,6 +218,16 @@ enum KeychainPasswordStore {
     }
 }
 
+/// What a silent read of the saved password found (never the password).
+enum KeychainSilentRead: Equatable, Sendable {
+    case readable
+    /// Reading it would need the access prompt (after a rebuild, say, or
+    /// after "Allow" rather than "Always Allow").
+    case needsUser
+    case notFound
+    case failed(String)
+}
+
 enum KeychainError: LocalizedError, Equatable {
     /// The user denied or cancelled the access prompt, or the Keychain is
     /// locked and cannot ask.
@@ -244,11 +272,26 @@ protocol CredentialStore: Sendable {
     func save(_ password: String, for account: String) throws
     func delete(account: String) throws
     func exists(account: String) -> Bool
+    /// Whether the password could be read with nobody there (no prompt).
+    func silentRead(for account: String) -> KeychainSilentRead
 }
 
 extension CredentialStore {
     func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError> {
         password(for: account)
+    }
+
+    func silentRead(for account: String) -> KeychainSilentRead {
+        switch password(for: account, allowingUI: false) {
+        case .success(.some):
+            return .readable
+        case .success(nil):
+            return .notFound
+        case .failure(.needsUser), .failure(.accessDenied):
+            return .needsUser
+        case .failure(let error):
+            return .failed(error.localizedDescription)
+        }
     }
 }
 
@@ -271,5 +314,9 @@ struct KeychainCredentialStore: CredentialStore {
 
     func exists(account: String) -> Bool {
         KeychainPasswordStore.exists(account: account)
+    }
+
+    func silentRead(for account: String) -> KeychainSilentRead {
+        KeychainPasswordStore.probe(account: account)
     }
 }

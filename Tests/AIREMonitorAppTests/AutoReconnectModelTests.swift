@@ -74,6 +74,21 @@ final class PresenceFlag: @unchecked Sendable {
     }
 }
 
+/// Seconds since the last hardware input, as the test says.
+final class IdleSeconds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds: TimeInterval = 0
+
+    var value: TimeInterval {
+        get {
+            lock.withLock { seconds }
+        }
+        set {
+            lock.withLock { seconds = newValue }
+        }
+    }
+}
+
 @MainActor
 final class ReconnectHarness {
     static let saved = "saved-password"
@@ -86,6 +101,7 @@ final class ReconnectHarness {
     let poster = FakeNotificationPoster()
     let clock: TestClock
     let presence = PresenceFlag()
+    let idle = IdleSeconds()
     let sharing = RecordingSharing()
     private(set) var backends: [ClusterID: FakeBackend] = [:]
     private(set) var schedulers: [ClusterID: ManualScheduler] = [:]
@@ -99,7 +115,8 @@ final class ReconnectHarness {
         state: AutoConnectState = AutoConnectState(),
         start: Date,
         route: ConnectionRoute = .directVPN,
-        live: Bool = true
+        live: Bool = true,
+        appStateDirectory: URL? = nil
     ) throws {
         self.root = try root ?? TemporaryProjectRoot()
         ownsRoot = root == nil
@@ -136,6 +153,7 @@ final class ReconnectHarness {
         preferences.reconnectAutomatically = true
         preferences.reconnectWhileAway = away
         let presence = self.presence
+        let idle = self.idle
         model = AppModel(
             sessions: sessions,
             preferences: preferences,
@@ -147,7 +165,9 @@ final class ReconnectHarness {
             autoConnectState: state,
             clock: { clock.now },
             isUserPresent: { presence.value },
-            calendar: { london }
+            hardwareIdleSeconds: { idle.value },
+            calendar: { london },
+            appStateDirectory: appStateDirectory
         )
     }
 
@@ -634,7 +654,9 @@ struct AutoReconnectModelTests {
         h.presence.value = true
         h.model.considerAutomaticSignIn()
         try await waitUntil("signed in with the user there") { h.backend(.aire).loginCalls.count == 1 }
-        #expect(h.credentials.promptAllowed.last == true)
+        // That read could ask (a silent check of whether it would still need
+        // to follows it).
+        #expect(h.credentials.promptAllowed.contains(true))
     }
 
     @Test("A Keychain prompt nobody answers never holds up a sign-in the user starts")
@@ -1080,9 +1102,13 @@ struct AutoReconnectReviewTests {
         h.credentials.failNonInteractiveReads(with: .needsUser)
         try await h.drop(.aire)
         try await waitUntil("waiting for Keychain access") { h.model.keychainNeedsUser }
+        // Typing the password saves it again, from this build: readable
+        // without a prompt from now on, as the silent check that follows
+        // the save confirms.
+        h.credentials.failNonInteractiveReads(with: nil)
         h.model.password = "typed"
         h.model.connect(.aire)
         try await waitUntil("signed in") { h.session(.aire).isLoggedIn }
-        #expect(!h.model.keychainNeedsUser)
+        try await waitUntil("flag cleared and confirmed") { !h.model.keychainNeedsUser && h.model.keychainProbe == .readable }
     }
 }

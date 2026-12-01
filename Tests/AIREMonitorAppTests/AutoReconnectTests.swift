@@ -1074,13 +1074,28 @@ private struct LCG {
 
 /// One Duo push the simulated phone saw.
 private struct SimPush {
+    enum Kind: Equatable {
+        /// The app by itself.
+        case automatic
+        /// The user's own Connect.
+        case manual
+        /// `hpc-session reconnect`, accepted at `acceptedAt`.
+        case requested(acceptedAt: Date)
+    }
+
     let start: Date
     let end: Date
     let answer: DuoPush
-    /// Started by the app (not by the user's own Connect).
-    var automatic = true
+    var kind: Kind = .automatic
     var mode: AutoReconnectPolicy.Mode = .alsoWhileAway
     var userPresent = false
+
+    var isAutomatic: Bool {
+        if case .automatic = kind {
+            return true
+        }
+        return false
+    }
 }
 
 /// What changes the world from outside the policy.
@@ -1102,6 +1117,10 @@ private enum SimEvent {
     case userAtMac(Bool)
     /// Cancel sign-in.
     case cancel
+    /// `hpc-session reconnect` for these clusters.
+    case request([ClusterID])
+    /// Keyboard or mouse input after a long absence.
+    case userReturns
 }
 
 /// Two clusters, one route, a phone that approves, declines or ignores
@@ -1120,6 +1139,8 @@ private struct Timeline {
     var now: Date
     var mode: AutoReconnectPolicy.Mode = .alsoWhileAway
     var userPresent = false
+    /// R, the retry wait.
+    var retryWait = PushBudget.defaultRetryWait
     var live: Set<ClusterID> = [.aire, .calder]
     var droppedAt: [ClusterID: Date] = [:]
     var jumpAlive = true
@@ -1131,14 +1152,19 @@ private struct Timeline {
     var resets: [(Date, manual: Bool)] = []
     /// When the user cancelled.
     var cancels: [Date] = []
+    /// When a return let the next push skip its wait.
+    var returns: [Date] = []
     var quietDeferrals = 0
     var budgetWaits = 0
     var modeSwitches = 0
+    var acceptedRequests = 0
+    var refusedRequests = 0
 
     var context: AutoReconnectPolicy.Context {
         AutoReconnectPolicy.Context(
             now: now, mode: mode, quietHours: quiet, calendar: london,
-            isUserPresent: userPresent, isNetworkAvailable: networkUp
+            isUserPresent: userPresent, isNetworkAvailable: networkUp,
+            retryWait: retryWait
         )
     }
 
@@ -1223,7 +1249,7 @@ private struct Timeline {
                 return
             }
             let length: TimeInterval = answer == .unanswered ? 180 : 10
-            pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, automatic: false, mode: mode, userPresent: userPresent))
+            pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, kind: .manual, mode: mode, userPresent: userPresent))
             now = now.addingTimeInterval(length)
             policy.record(answer == .declined ? .duoNotApproved : .timedOut, for: id, automatic: false, at: now, duo: answer, mode: mode)
         case .awayMode(let on):
@@ -1237,6 +1263,41 @@ private struct Timeline {
         case .cancel:
             policy.userCancelledEverything(at: now)
             cancels.append(now)
+        case .request(let ids):
+            guard policy.mayAcceptRequest(in: context) == nil else {
+                refusedRequests += 1
+                return
+            }
+            acceptedRequests += 1
+            let acceptedAt = now
+            let whileStopped = policy.requestAccepted(at: now)
+            // No names: every dropped cluster, as the app does.
+            let targets = ids.isEmpty ? clusters.filter { policy.plan(of: $0) != nil } : ids
+            for id in targets where !live.contains(id) {
+                var legs: [DuoPush] = []
+                if route == .rashJump, !jumpAlive {
+                    let rash = push(kind: .requested(acceptedAt: acceptedAt))
+                    legs.append(rash)
+                    guard rash == .approved else {
+                        policy.recordRequested(.duoNotApproved, for: id, at: now, duo: DuoPush.combined(legs), mode: mode, whileStopped: whileStopped)
+                        return
+                    }
+                    jumpAlive = true
+                }
+                let answer = push(kind: .requested(acceptedAt: acceptedAt))
+                legs.append(answer)
+                guard answer == .approved else {
+                    policy.recordRequested(.duoNotApproved, for: id, at: now, duo: DuoPush.combined(legs), mode: mode, whileStopped: whileStopped)
+                    return
+                }
+                live.insert(id)
+                policy.recordRequested(.succeeded(passwordVerified: true), for: id, at: now, duo: .approved, mode: mode, whileStopped: whileStopped)
+                resets.append((now, manual: true))
+            }
+        case .userReturns:
+            if policy.userReturned(in: context) {
+                returns.append(now)
+            }
         }
     }
 
@@ -1248,10 +1309,10 @@ private struct Timeline {
         return roll < approvePercent + declinePercent ? .declined : .unanswered
     }
 
-    private mutating func push() -> DuoPush {
+    private mutating func push(kind: SimPush.Kind = .automatic) -> DuoPush {
         let answer = phone()
         let length: TimeInterval = answer == .unanswered ? 180 : (answer == .approved ? 20 : 10)
-        pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, mode: mode, userPresent: userPresent))
+        pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, kind: kind, mode: mode, userPresent: userPresent))
         now = now.addingTimeInterval(length)
         return answer
     }
@@ -1303,46 +1364,68 @@ private struct Timeline {
         }
     }
 
-    /// Every automatic push against the budget's rules, whichever mode was
-    /// on: one push at a time; none in quiet hours while away, none without
-    /// someone at the Mac otherwise; none after a decline, a cancel, a push
-    /// nobody answered at the Mac, or three unanswered in a row (manual
-    /// pushes included), until a sign-in resets the count; and the 15/45
-    /// minute waits after the first and second unanswered. Returns the
-    /// problems found.
+    /// Every push against the budget's rules, whichever mode was on.
+    /// - Automatic pushes: one at a time; none in quiet hours while away,
+    ///   none without someone at the Mac otherwise; none after a decline, a
+    ///   cancel, a push nobody answered at the Mac, or three unanswered in a
+    ///   row (anyone's), until a sign-in resets the count; and the R / 3R
+    ///   waits after the first and second unanswered, unless the user came
+    ///   back meanwhile (once per return).
+    /// - Requested pushes (`hpc-session reconnect`): accepted at least 120 s
+    ///   apart, and none after one failed while automatic sign-in was
+    ///   stopped, until a reset.
+    /// - At most `limit + 1` (4) unanswered automatic or requested pushes in
+    ///   a row.
+    /// Returns the problems found.
     func violations() -> [String] {
         var problems: [String] = []
-        var unansweredInARow = 0
-        var lastUnansweredEnd: Date?
+        var strikes = 0
+        var lastStrikeEnd: Date?
         var stopped = false
         var cancelled = false
+        var returned = false
+        var unansweredInARow = 0
+        var requestFailedWhileStopped = false
+        var lastAccepted: Date?
         var resets = self.resets.sorted { $0.0 < $1.0 }
         var cancels = self.cancels.sorted()
+        var returns = self.returns.sorted()
         var previousEnd: Date?
+        let waits = PushBudget.waits(retryWait: retryWait)
         for push in pushes {
-            // Resets and cancels that happened before this push, in order.
+            // Resets, cancels and returns before this push, in order.
             while true {
                 let reset = resets.first.flatMap { $0.0 <= push.start ? $0 : nil }
                 let cancel = cancels.first.flatMap { $0 <= push.start ? $0 : nil }
-                if let reset, cancel == nil || reset.0 <= cancel! {
+                let back = returns.first.flatMap { $0 <= push.start ? $0 : nil }
+                let earliest = [reset?.0, cancel, back].compactMap { $0 }.min()
+                guard let earliest else {
+                    break
+                }
+                if let reset, reset.0 == earliest {
                     resets.removeFirst()
-                    unansweredInARow = 0
-                    lastUnansweredEnd = nil
+                    strikes = 0
+                    lastStrikeEnd = nil
                     stopped = false
+                    returned = false
+                    unansweredInARow = 0
+                    requestFailedWhileStopped = false
                     if reset.manual {
                         cancelled = false
                     }
-                } else if cancel != nil {
+                } else if let cancel, cancel == earliest {
                     cancels.removeFirst()
                     cancelled = true
                 } else {
-                    break
+                    returns.removeFirst()
+                    returned = true
                 }
             }
             if let previousEnd, push.start < previousEnd {
                 problems.append("push at \(push.start) overlaps the one before")
             }
-            if push.automatic {
+            switch push.kind {
+            case .automatic:
                 switch push.mode {
                 case .alsoWhileAway:
                     if quiet.contains(push.start, calendar: london) {
@@ -1356,22 +1439,48 @@ private struct Timeline {
                 if stopped || cancelled {
                     problems.append("push at \(push.start) after the budget stopped")
                 }
-                if let lastUnansweredEnd, unansweredInARow > 0, unansweredInARow < PushBudget.limit {
-                    let wait = PushBudget.waits[unansweredInARow - 1]
-                    if push.start < lastUnansweredEnd.addingTimeInterval(wait) {
-                        problems.append("push at \(push.start) only \(Int(push.start.timeIntervalSince(lastUnansweredEnd))) s after unanswered push \(unansweredInARow)")
+                if let lastStrikeEnd, strikes > 0, strikes < PushBudget.limit, !returned {
+                    let wait = waits[strikes - 1]
+                    if push.start < lastStrikeEnd.addingTimeInterval(wait) {
+                        problems.append("push at \(push.start) only \(Int(push.start.timeIntervalSince(lastStrikeEnd))) s after unanswered push \(strikes)")
                     }
                 }
+                returned = false
+            case .requested(let acceptedAt):
+                if requestFailedWhileStopped {
+                    problems.append("requested push at \(push.start) after a requested push failed while stopped")
+                }
+                if let lastAccepted, acceptedAt != lastAccepted, acceptedAt < lastAccepted.addingTimeInterval(AutoReconnectPolicy.requestSpacing) {
+                    problems.append("request accepted at \(acceptedAt) only \(Int(acceptedAt.timeIntervalSince(lastAccepted))) s after the one before")
+                }
+                lastAccepted = acceptedAt
+            case .manual:
+                break
             }
+            let wasStopped = stopped || cancelled
             switch push.answer {
             case .unanswered:
-                unansweredInARow += 1
-                lastUnansweredEnd = push.end
-                if unansweredInARow >= PushBudget.limit || push.mode == .whilePresent {
+                strikes += 1
+                lastStrikeEnd = push.end
+                returned = false
+                if !(push.kind == .manual) {
+                    unansweredInARow += 1
+                    if unansweredInARow > PushBudget.limit + 1 {
+                        problems.append("push at \(push.start) is unanswered number \(unansweredInARow) in a row")
+                    }
+                }
+                if strikes >= PushBudget.limit || push.mode == .whilePresent {
                     stopped = true
+                }
+                if case .requested = push.kind, wasStopped {
+                    requestFailedWhileStopped = true
                 }
             case .declined:
                 stopped = true
+                returned = false
+                if case .requested = push.kind, wasStopped {
+                    requestFailedWhileStopped = true
+                }
             default:
                 break
             }
@@ -1463,6 +1572,7 @@ struct AutoReconnectTimelineTests {
             declinePercent: UInt64(rng.int(0...25)),
             now: start
         )
+        timeline.retryWait = TimeInterval(PushBudget.retryWaitChoices[rng.int(0...(PushBudget.retryWaitChoices.count - 1))] * 60)
         timeline.run(until: start.addingTimeInterval(7 * 24 * 3600))
         #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
     }
@@ -1502,6 +1612,77 @@ struct AutoReconnectTimelineTests {
         timeline.userPresent = rng.chance(50)
         timeline.run(until: start.addingTimeInterval(5 * 24 * 3600))
         #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
+    }
+
+    @Test("Random weeks with hpc-session reconnect and returns to the Mac: at most four unanswered pushes in a row", arguments: Array(1...24))
+    func randomWithRequests(seed: Int) {
+        var rng = LCG(state: UInt64(seed) &* 69069 &+ 1)
+        let start = at(2026, 11, 30, rng.int(0...23), rng.int(0...59))
+        var events: [(Date, SimEvent)] = [(start.addingTimeInterval(60), .drop([.aire, .calder], jumpToo: true))]
+        var time = start
+        for _ in 0..<rng.int(20...40) {
+            time = time.addingTimeInterval(TimeInterval(rng.int(1...90) * 60))
+            switch rng.next() % 8 {
+            case 0:
+                events.append((time, .drop([.aire, .calder], jumpToo: rng.chance(50))))
+            case 1, 2, 3:
+                // A Claude session asked, often in bursts.
+                events.append((time, .request(rng.chance(50) ? [] : [rng.chance(50) ? .aire : .calder])))
+                events.append((time.addingTimeInterval(TimeInterval(rng.int(10...300))), .request([])))
+            case 4:
+                events.append((time, .userReturns))
+            case 5:
+                events.append((time, .awayMode(rng.chance(70))))
+            case 6:
+                events.append((time, .relaunch))
+            default:
+                events.append((time, .manualSignIn(rng.chance(50) ? .aire : .calder)))
+            }
+        }
+        var timeline = Timeline(
+            route: rng.chance(50) ? .rashJump : .directVPN,
+            quiet: QuietHours(isEnabled: rng.chance(70), start: rng.int(0...(24 * 60 - 1)), end: rng.int(0...(24 * 60 - 1))),
+            events: events,
+            rng: rng,
+            // Mostly nobody answers: the worst case for the bound.
+            approvePercent: UInt64(rng.int(0...20)),
+            declinePercent: UInt64(rng.int(0...10)),
+            now: start
+        )
+        timeline.retryWait = TimeInterval(PushBudget.retryWaitChoices[rng.int(0...(PushBudget.retryWaitChoices.count - 1))] * 60)
+        timeline.run(until: start.addingTimeInterval(4 * 24 * 3600))
+        #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
+    }
+
+    @Test("The request weeks exercise accepted and refused requests, returns, and a full stop followed by one more push")
+    func requestCoverage() {
+        var accepted = 0, refused = 0, returns = 0, fourthPushes = 0
+        for seed in 1...24 {
+            var rng = LCG(state: UInt64(seed) &* 69069 &+ 1)
+            let start = at(2026, 11, 30, 10, 0)
+            var events: [(Date, SimEvent)] = [(start.addingTimeInterval(60), .drop([.aire, .calder], jumpToo: true))]
+            for minute in stride(from: 5, through: 600, by: rng.int(3...11)) {
+                events.append((start.addingTimeInterval(TimeInterval(minute * 60)), minute % 4 == 0 ? .userReturns : .request([])))
+            }
+            var timeline = Timeline(
+                route: .directVPN, quiet: QuietHours(isEnabled: false, start: 0, end: 0), events: events,
+                rng: rng, approvePercent: 0, declinePercent: 0, now: start
+            )
+            timeline.run(until: start.addingTimeInterval(12 * 3600))
+            #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
+            accepted += timeline.acceptedRequests
+            refused += timeline.refusedRequests
+            returns += timeline.returns.count
+            // Nobody answers: exactly limit + 1 pushes, then nothing more.
+            if timeline.pushes.count == PushBudget.limit + 1 {
+                fourthPushes += 1
+            }
+            #expect(timeline.pushes.count <= PushBudget.limit + 1, "seed \(seed): \(timeline.pushes.count) pushes")
+        }
+        #expect(accepted > 0)
+        #expect(refused > 0)
+        #expect(returns > 0)
+        #expect(fourthPushes > 0)
     }
 
     @Test("The random weeks exercise what they claim to: pushes, stops, budget waits and quiet hours")
@@ -1572,5 +1753,208 @@ struct MenuBarAwaySignInTests {
         #expect(summary.tooltip.contains(away.text))
         let plain = MenuBarMenuLayout.build(digest: MenuBarDigest(clusters: []), now: now)
         #expect(!plain.contains { $0.id == "away.note" })
+    }
+}
+
+@Suite("Away extras: the retry wait, coming back, hpc-session reconnect, armed")
+struct AutoReconnectAwayExtrasTests {
+    private let t0 = at(2026, 12, 1, 10, 0)
+
+    private func unanswered(_ policy: inout AutoReconnectPolicy, _ id: ClusterID = .aire, at date: Date) {
+        policy.attemptStarted(id, at: date)
+        policy.record(.duoNotApproved, for: id, automatic: true, at: date, duo: .unanswered, mode: .alsoWhileAway)
+    }
+
+    @Test("The retry wait R: R after a first unanswered push, 3R after a second; anything else stored reads as 15")
+    func retryWait() throws {
+        for minutes in PushBudget.retryWaitChoices {
+            let r = TimeInterval(minutes * 60)
+            var policy = AutoReconnectPolicy()
+            policy.sessionDropped(.aire, at: t0)
+            unanswered(&policy, at: t0)
+            var context = away(t0)
+            context.retryWait = r
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: context) == .blocked(.pushBudget, until: t0.addingTimeInterval(r)), "\(minutes)")
+            let t1 = t0.addingTimeInterval(r)
+            unanswered(&policy, at: t1)
+            context.now = t1
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: context) == .blocked(.pushBudget, until: t1.addingTimeInterval(3 * r)), "\(minutes)")
+        }
+        #expect(PushBudget.validRetryWaitMinutes(7) == 15)
+        #expect(PushBudget.validRetryWaitMinutes(60) == 60)
+        let odd = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"retryWaitMinutes":7}"#.utf8))
+        #expect(odd.retryWaitMinutes == 15)
+        let thirty = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"retryWaitMinutes":30}"#.utf8))
+        #expect(thirty.retryWaitMinutes == 30)
+        #expect(AppPreferences().retryWaitMinutes == 15)
+    }
+
+    @Test("Back at the Mac during a retry wait: the next push is due at once, once per return; it still counts")
+    func returnWaiver() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        unanswered(&policy, at: t0)
+        let back = t0.addingTimeInterval(5 * 60)
+        let returned1 = policy.userReturned(in: away(back))
+
+        #expect(returned1)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back)) == .allowed)
+        let returned2 = policy.userReturned(in: away(back))
+
+        #expect(!returned2, "once per return")
+        unanswered(&policy, at: back)
+        #expect(!policy.returnWaiver, "the push it let through used it")
+        #expect(policy.budget.unansweredInARow == 2)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back)) == .blocked(.pushBudget, until: back.addingTimeInterval(45 * 60)))
+    }
+
+    @Test("A return changes nothing outside a retry wait: at the Mac, nothing unanswered, stopped, or in quiet hours")
+    func returnWaiverConditions() {
+        var noStrike = AutoReconnectPolicy()
+        noStrike.sessionDropped(.aire, at: t0)
+        let returned3 = noStrike.userReturned(in: away(t0))
+
+        #expect(!returned3)
+        var presentMode = AutoReconnectPolicy()
+        presentMode.sessionDropped(.aire, at: t0)
+        presentMode.attemptStarted(.aire, at: t0)
+        presentMode.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .alsoWhileAway)
+        let presentReturn = presentMode.userReturned(in: present(t0.addingTimeInterval(60)))
+        #expect(!presentReturn)
+        var stopped = AutoReconnectPolicy()
+        stopped.sessionDropped(.aire, at: t0)
+        stopped.attemptStarted(.aire, at: t0)
+        stopped.record(.duoNotApproved, for: .aire, automatic: true, at: t0, duo: .declined, mode: .alsoWhileAway)
+        let stoppedReturn = stopped.userReturned(in: away(t0.addingTimeInterval(60)))
+        #expect(!stoppedReturn)
+        let night = at(2026, 12, 2, 1, 0)
+        var quiet = AutoReconnectPolicy()
+        quiet.sessionDropped(.aire, at: night)
+        unanswered(&quiet, at: night)
+        let quietReturn = quiet.userReturned(in: away(night.addingTimeInterval(60)))
+        #expect(!quietReturn)
+    }
+
+    @Test("Table: when hpc-session reconnect is refused")
+    func requestGate() {
+        var policy = AutoReconnectPolicy()
+        let ok = away(t0)
+        #expect(policy.mayAcceptRequest(in: ok) == nil)
+        var missing = ok
+        missing.savedPassword = .missing
+        #expect(policy.mayAcceptRequest(in: missing) == .noSavedPassword)
+        var rejected = ok
+        rejected.savedPassword = .rejected
+        #expect(policy.mayAcceptRequest(in: rejected) == .passwordRejected)
+        for keychain in [away(t0, keychain: true), away(t0, readInFlight: true)] {
+            #expect(policy.mayAcceptRequest(in: keychain) == .keychain)
+        }
+        var unreadable = ok
+        unreadable.isKeychainSilentlyReadable = false
+        #expect(policy.mayAcceptRequest(in: unreadable) == .keychain)
+        #expect(policy.mayAcceptRequest(in: away(t0, busy: true)) == .signingIn)
+        // Quiet hours, a stop and a retry wait do not hold it back: it is
+        // a Connect.
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0))) == nil)
+        policy.sessionDropped(.aire, at: t0)
+        unanswered(&policy, at: t0)
+        #expect(policy.mayAcceptRequest(in: ok) == nil)
+        // At most one every two minutes.
+        _ = policy.requestAccepted(at: t0)
+        #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
+        #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(120))) == nil)
+    }
+
+    @Test("Worst case: three automatic pushes unanswered, then one requested push unanswered while stopped, then no more requests until a sign-in")
+    func requestBound() throws {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        var now = t0
+        let waits: [TimeInterval] = [0, 15 * 60, 45 * 60]
+        for wait in waits {
+            now = now.addingTimeInterval(wait)
+            unanswered(&policy, at: now)
+        }
+        #expect(policy.budget.stop == .unanswered)
+        // Push 4: a request, treated as Connect.
+        now = now.addingTimeInterval(60)
+        #expect(policy.mayAcceptRequest(in: away(now)) == nil)
+        let whileStopped = policy.requestAccepted(at: now)
+        #expect(whileStopped)
+        policy.recordRequested(.timedOut, for: .aire, at: now, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
+        #expect(policy.budget.requestsBlocked)
+        #expect(policy.mayAcceptRequest(in: away(now.addingTimeInterval(3600))) == .blocked)
+        // It survives a relaunch.
+        let relaunched = AutoReconnectPolicy(budget: try JSONDecoder().decode(PushBudget.self, from: JSONEncoder().encode(policy.budget)))
+        #expect(relaunched.mayAcceptRequest(in: away(now.addingTimeInterval(3600))) == .blocked)
+        // The user signs in: requests work again.
+        policy.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: now)
+        #expect(policy.mayAcceptRequest(in: away(now.addingTimeInterval(3600))) == nil)
+    }
+
+    @Test("A requested push that fails while automatic sign-in still runs is just a strike")
+    func requestStrike() {
+        var policy = AutoReconnectPolicy()
+        let whileStopped = policy.requestAccepted(at: t0)
+        #expect(!whileStopped)
+        policy.recordRequested(.timedOut, for: .aire, at: t0, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
+        #expect(policy.budget.unansweredInARow == 1)
+        #expect(!policy.budget.requestsBlocked)
+        // Declined: a stop, as for the user's own push.
+        var declined = AutoReconnectPolicy()
+        declined.recordRequested(.duoNotApproved, for: .aire, at: t0, duo: .declined, mode: .alsoWhileAway, whileStopped: false)
+        #expect(declined.budget.stop == .declined)
+        #expect(!declined.budget.requestsBlocked)
+        // A success resets the count, as the user's own does.
+        policy.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0, duo: .approved, mode: .alsoWhileAway, whileStopped: false)
+        #expect(policy.budget == PushBudget())
+    }
+
+    @Test("Armed: the mode on, a usable saved password, the Keychain readable without a prompt, sharing on")
+    func readiness() {
+        func make(
+            away: Bool = true,
+            password: AutoReconnectPolicy.Context.SavedPassword = .usable,
+            keychain: KeychainSilentRead? = .readable,
+            needsUser: Bool = false,
+            sharing: Bool = true
+        ) -> AutoConnectReadiness {
+            .make(awayModeOn: away, savedPassword: password, keychain: keychain, keychainNeedsUser: needsUser, sharing: sharing)
+        }
+        #expect(make() == .armed)
+        #expect(make().text == "armed")
+        #expect(make(away: false) == .off)
+        #expect(make(password: .missing) == .notReady([.noSavedPassword]))
+        #expect(make(password: .rejected) == .notReady([.passwordRejected]))
+        #expect(make(keychain: nil) == .notReady([.checkingKeychain]))
+        #expect(make(keychain: .needsUser) == .notReady([.keychainAccess]))
+        #expect(make(keychain: .needsUser).text == "not ready: allow Keychain access once")
+        #expect(make(needsUser: true) == .notReady([.keychainAccess]))
+        #expect(make(keychain: .notFound) == .notReady([.noSavedPassword]))
+        #expect(make(sharing: false) == .notReady([.sharingOff]))
+        #expect(make(keychain: .needsUser, sharing: false).text == "not ready: allow Keychain access once, turn sharing on")
+    }
+
+    @Test("The menu's away line says what is missing before anything else")
+    @MainActor
+    func awayLineNotReady() {
+        let now = at(2026, 12, 1, 23, 50)
+        let line = MenuBarAwaySignIn(
+            budget: PushBudget(), quietHours: .standard, readiness: .notReady([.keychainAccess]),
+            waiting: [], now: now, calendar: londonEnGB
+        )
+        #expect(line.text == "Away sign-in is not ready: allow Keychain access once")
+        #expect(line.tone == .warning)
+        let checking = MenuBarAwaySignIn(budget: PushBudget(), quietHours: .standard, readiness: .notReady([.checkingKeychain]), waiting: [], now: now, calendar: londonEnGB)
+        #expect(checking.text == "Away sign-in on · quiet hours 00:00–08:00", "a check still running is no warning")
+    }
+
+    @Test("The Sessions card's budget line follows R")
+    @MainActor
+    func budgetNoteWithR() {
+        var budget = PushBudget()
+        budget.pushUnanswered(at: t0)
+        let note = SessionsCard.budgetNote(budget, retryWait: 5 * 60, now: t0, calendar: londonEnGB)
+        #expect(note == "1 Duo push went unanswered: no automatic push before 10:05.")
     }
 }

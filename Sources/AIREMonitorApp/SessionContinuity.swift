@@ -24,15 +24,19 @@ import Network
 /// Seconds since the last keyboard, mouse or trackpad input in this login
 /// session. Needs no permission.
 enum UserPresence {
-    static func secondsSinceLastInput() -> TimeInterval {
+    /// Seconds since the last keyboard or mouse event from the hardware
+    /// (`.hidSystemState`). `.combinedSessionState` would also count events
+    /// another process posts into the login session (automation, remote
+    /// control), which must never make the Mac look used.
+    static func secondsSinceLastHardwareInput() -> TimeInterval {
         guard let anyInput = CGEventType(rawValue: UInt32.max) else {
             return .infinity
         }
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        return CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput)
     }
 
     static func isActive(within window: TimeInterval = AutoReconnectPolicy.presenceWindow) -> Bool {
-        secondsSinceLastInput() <= window
+        secondsSinceLastHardwareInput() <= window
     }
 }
 

@@ -15,14 +15,37 @@
 #                                           seconds first (default 0)
 #   hpc-session shell <name>                interactive login shell over the session
 #
+#   hpc-session reconnect [aire|calder ...] [--wait[=S]]
+#                                           ask the running app to sign the named
+#                                           (default: every dropped) clusters in
+#                                           again with its saved password: SENDS A
+#                                           DUO PUSH to approve on your phone. Run
+#                                           it when you are asked to, never just
+#                                           because an ssh failed. --wait waits up
+#                                           to S seconds (default 600) for the
+#                                           session to come up
+#   hpc-session auto-connect [on|off | away on|off | quiet HH:MM HH:MM |
+#                             quiet off | retry MINUTES]
+#                                           show or change "Sign in again after a
+#                                           drop" and its away mode (applied by the
+#                                           running app; saved for its next launch
+#                                           when it is not running)
+#
 # <name> is a session the app shares: aire, calder, or rash (on the rash
 # route). Each is the app's stable link ~/.ssh/ctl/<name>.sock, kept by the
 # app while "Share with Terminal and Claude sessions" is on.
 #
+# reconnect and auto-connect never see a password, start no ssh and touch no
+# socket: they hand the running app one request through a file only you can
+# read (~/Library/Application Support/LeedsHPCMonitor, see
+# scripts/hpc_session_app.py), and the app decides within its own limits.
+#
 # Exit status: run passes the remote command's status through; 75
 # (EX_TEMPFAIL) means the session is down or dropped — sign in again from
-# Leeds HPC Monitor (Connect, one Duo approval) and retry; 64 is a usage
-# error; 255 is an ssh failure with the session still up.
+# Leeds HPC Monitor (Connect, one Duo approval) and retry — or, for
+# reconnect, that the app refused, is not running, or the session did not
+# come up in time; 64 is a usage error; 255 is an ssh failure with the
+# session still up.
 emulate -L zsh
 setopt no_unset pipe_fail
 
@@ -33,8 +56,15 @@ MANIFEST="$LINK_DIR/shared-sessions.json"
 PROGRAM="${0:t}"
 
 usage() {
-  print -u2 "usage: $PROGRAM status | check <name> | wait <name> [--timeout S] | run <name> [--wait S] -- <command...> | shell <name>"
+  print -u2 "usage: $PROGRAM status | check <name> | wait <name> [--timeout S] | run <name> [--wait S] -- <command...> | shell <name> | reconnect [name...] [--wait[=S]] | auto-connect [...]"
   exit $EX_USAGE
+}
+
+# The part that talks to the running app (no ssh, no socket). Its path is
+# taken here, at the top level: inside a function $0 names the function.
+readonly APP_HELPER="${0:A:h}/hpc_session_app.py"
+app_helper() {
+  HPC_SESSION_PROGRAM="$PROGRAM" /usr/bin/python3 -I "$APP_HELPER" "$@"
 }
 
 # Exits (from the main shell, never a command substitution) on a name
@@ -152,6 +182,9 @@ if not data.get("sharing", True):
     print("sharing is off in Leeds HPC Monitor")
 PY
   fi
+  # Automatic sign-in, in the Sessions card's words, from the status the
+  # app writes (nothing when it is not running).
+  app_helper status-lines 2>/dev/null || true
 }
 
 [[ $# -ge 1 ]] || usage
@@ -214,6 +247,10 @@ case "$command" in
     sock="$(socket_for "$1")"
     is_up "$sock" || { down_message "$1"; exit $EX_TEMPFAIL; }
     exec ssh -t ${(f)"$(ssh_options "$sock")"} "hpc-session"
+    ;;
+  reconnect|auto-connect)
+    app_helper "$command" "$@"
+    exit $?
     ;;
   -h|--help|help)
     # The header comment, whatever its length.
