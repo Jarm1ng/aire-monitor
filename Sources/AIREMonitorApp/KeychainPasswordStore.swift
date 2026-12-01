@@ -26,14 +26,22 @@ enum KeychainPasswordStore {
 
     /// `.success(nil)` only when no item exists; a denied or cancelled
     /// access prompt is `.failure(.accessDenied)`.
-    static func load(account: String) -> Result<String?, KeychainError> {
-        let query: [String: Any] = [
+    ///
+    /// `allowingUI: false` (an automatic sign-in while nobody may be at the
+    /// Mac) asks macOS not to show its access prompt: when the item's access
+    /// list would need one, the read fails at once with `.needsUser` instead
+    /// of waiting for an answer nobody gives.
+    static func load(account: String, allowingUI: Bool = true) -> Result<String?, KeychainError> {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
+        if !allowingUI {
+            query[kSecUseAuthenticationUI as String] = noAuthenticationUI
+        }
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -45,12 +53,20 @@ enum KeychainPasswordStore {
             return .success(password)
         case errSecItemNotFound:
             return .success(nil)
+        case errSecInteractionNotAllowed where !allowingUI:
+            return .failure(.needsUser)
         case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
             return .failure(.accessDenied(status))
         default:
             return .failure(.status(status))
         }
     }
+
+    /// `kSecUseAuthenticationUIFail`: deprecated in favour of an LAContext,
+    /// which governs data-protection items only; these are file-keychain
+    /// items, whose access prompt this value still suppresses. Read through
+    /// the string value so the build carries no deprecation warning.
+    private static let noAuthenticationUI = "u_AuthUIF"
 
     static func save(_ password: String, account: String) throws {
         let data = Data(password.utf8)
@@ -119,6 +135,9 @@ enum KeychainError: LocalizedError, Equatable {
     /// The user denied or cancelled the access prompt, or the Keychain is
     /// locked and cannot ask.
     case accessDenied(OSStatus)
+    /// A read that was not allowed to ask would have had to: macOS wants the
+    /// user to allow access first (after a rebuild, say).
+    case needsUser
     /// The item exists but its data is not UTF-8 text.
     case undecodable
     case status(OSStatus)
@@ -136,6 +155,8 @@ enum KeychainError: LocalizedError, Equatable {
         switch self {
         case .accessDenied:
             return "Keychain access was denied."
+        case .needsUser:
+            return "macOS needs your permission to read the saved password."
         case .undecodable:
             return "The saved Keychain item could not be read as text."
         case .status(let status):
@@ -149,14 +170,26 @@ enum KeychainError: LocalizedError, Equatable {
 /// tests (which must never touch the user's real Keychain).
 protocol CredentialStore: Sendable {
     func password(for account: String) -> Result<String?, KeychainError>
+    /// The same read, without the access prompt when `allowingUI` is false.
+    func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError>
     func save(_ password: String, for account: String) throws
     func delete(account: String) throws
     func exists(account: String) -> Bool
 }
 
+extension CredentialStore {
+    func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError> {
+        password(for: account)
+    }
+}
+
 struct KeychainCredentialStore: CredentialStore {
     func password(for account: String) -> Result<String?, KeychainError> {
         KeychainPasswordStore.load(account: account)
+    }
+
+    func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError> {
+        KeychainPasswordStore.load(account: account, allowingUI: allowingUI)
     }
 
     func save(_ password: String, for account: String) throws {

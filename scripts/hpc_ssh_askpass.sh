@@ -33,6 +33,10 @@
 #   duo-denied       Duo asked again after "Login request denied."
 #   duo-timeout      Duo asked again after the push timed out
 #   duo-retry        Duo asked again for another reason
+#   unknown-prompt   a prompt of no known kind was refused. ssh then sends
+#                    the server an EMPTY answer, and if the prompt was a
+#                    Duo menu in unfamiliar words, pam_duo may take that as
+#                    "push" — so a push can no longer be ruled out
 #
 # One push per login: pam_duo re-prompts after a declined or expired push
 # (its `prompts` option defaults to 3), and answering again would send the
@@ -162,6 +166,7 @@ case "$lower_prompt" in
     *)
         # Unknown prompt (changed host key, legal banner, ...): refuse.
         log_prompt refused-unknown
+        record_event unknown-prompt
         exit 1
         ;;
 esac

@@ -358,10 +358,11 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
 
     /// "AIRE session dropped": a live session was lost without the user
     /// asking (sleep, a network change, the VPN ending).
-    func notifySessionDropped(cluster: ClusterProfile, lasted: TimeInterval?, signingInAgain: Bool) {
+    func notifySessionDropped(cluster: ClusterProfile, lasted: TimeInterval?, next: ReconnectNext, whileAppClosed: Bool = false) {
         guard let poster else {
             return
         }
+        let when = now()
         Task {
             guard await postingAllowed(poster) else {
                 return
@@ -369,25 +370,40 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
             poster.post(Self.sessionDroppedNotification(
                 cluster: cluster,
                 lasted: lasted,
-                signingInAgain: signingInAgain,
-                timestamp: Self.iso8601.string(from: now())
+                next: next,
+                whileAppClosed: whileAppClosed,
+                now: when,
+                timestamp: Self.iso8601.string(from: when)
             ))
         }
     }
 
+    /// The drop alert: what ended, and the real next step — the same
+    /// phrase the Sessions card and the menu show (`ReconnectNext`).
     nonisolated static func sessionDroppedNotification(
         cluster: ClusterProfile,
         lasted: TimeInterval?,
-        signingInAgain: Bool,
+        next: ReconnectNext,
+        whileAppClosed: Bool = false,
+        now: Date = Date(),
         timestamp: String
     ) -> LocalNotification {
         let lastedText = lasted.map { " after \(SessionAge.text($0))" } ?? ""
+        let phrase = next.text(now: now)
+        let sentence = phrase.prefix(1).uppercased() + phrase.dropFirst()
+        let body: String
+        switch next {
+        case .signInToContinue, .signingIn, .waiting(.attemptsUsedUp):
+            body = "Commands over it stop until you sign in again (Connect in Leeds HPC Monitor)."
+        case .waiting:
+            body = sentence + ". Connect in Leeds HPC Monitor to sign in again."
+        default:
+            body = sentence + "."
+        }
         return LocalNotification(
             title: "\(cluster.displayName) session dropped",
-            subtitle: "The SSH session ended\(lastedText)",
-            body: signingInAgain
-                ? "Signing in again — approve the Duo push on your phone."
-                : "Commands over it stop until you sign in again (Connect in Leeds HPC Monitor).",
+            subtitle: whileAppClosed ? "The SSH session ended while the app was not running" : "The SSH session ended\(lastedText)",
+            body: body,
             identifier: "\(cluster.id.rawValue)-session-dropped-\(timestamp)",
             thread: "\(cluster.id.rawValue)-session"
         )

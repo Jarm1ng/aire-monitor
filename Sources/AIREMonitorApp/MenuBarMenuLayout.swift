@@ -251,6 +251,9 @@ enum MenuBarMenuLayout {
         if let message = digest.appErrorMessage {
             entries.append(.note(id: "app.error", MenuNote(text: firstLine(message), tone: .critical)))
         }
+        if let away = digest.awaySignIn {
+            entries.append(.note(id: "away.note", MenuNote(text: away.text, tone: away.tone)))
+        }
         if let oldest = digest.oldestLiveSince, now.timeIntervalSince(oldest) >= SessionAge.renewSuggestedAfter {
             entries.append(.note(id: "renew.note", MenuNote(
                 text: "Signed in \(SessionAge.text(now.timeIntervalSince(oldest))) ago — sessions have ended about 12 h after the VPN began",
@@ -313,7 +316,7 @@ enum MenuBarMenuLayout {
 
         if let drop = cluster.drop {
             var entries = [
-                header("Dropped \(drop.note.when)", .critical, spoken: "session dropped at \(drop.note.when)"),
+                header("Dropped \(drop.note.when)", .critical, spoken: "session dropped \(drop.note.atText)"),
                 .note(id: "\(key).note", MenuNote(text: drop.note.menuText))
             ]
             // A sign-in attempted since the drop that failed says why.

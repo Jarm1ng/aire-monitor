@@ -62,7 +62,9 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
   `MonitorService` does (expect jump leg with `HPC_SKIP_TARGET=1`, then
   `hpc_start_target_master.zsh`; `hpc_stop_master.zsh` to sign out; password
   on stdin; one control socket per cluster *and route*) and checks scenarios
-  S1–S16. `python3 scripts/tests/test_login_flow.py S10 S11` runs a subset.
+  S1–S16 and S18–S20. `python3 scripts/tests/test_login_flow.py S13 S19`
+  runs a subset (S10 needs the shared jump master S1 and S3 build, so run it
+  as `S1 S3 S10`).
 
 ## Running
 
@@ -100,7 +102,18 @@ these are a contract (each script's header lists all of its codes):
 | 5 | starter, plain sign-in | a master answers on the cluster's socket, but the read-only check command did not come back through it within 15 s. It was **left running**: nothing on it closed, no password was sent, no Duo push. It may be slow (an overloaded login node, a stalled home filesystem) rather than dead, and still carry terminals. | "did not answer in time, so it was left running": choose **Reconnect…** (confirmed, says how many terminals close; `HPC_FORCE_RELOGIN=1`) to replace it, or wait — a dead link closes itself within about five minutes (ServerAlive 30 s x 10) and Connect then signs in normally |
 
 The expect helper passes the starter's codes through when it delegates the
-target leg (`HPC_SKIP_TARGET` unset). On a successful sign-in, each leg that
+target leg (`HPC_SKIP_TARGET` unset).
+
+A 15 does not say whether the push was declined or went unanswered, and the
+app's push budget for unattended sign-ins treats the two differently. So
+with `HPC_REPORT_DUO=1` (only the app sets it) each leg's last stdout line
+before it exits is `HPC-DUO: <outcome> (<label>)`: `none` (no Duo prompt was
+answered, so no push was requested), `approved`, `declined`, `unanswered`
+(expired, or the wait ended first: `HPC_TIMEOUT`, a closed connection) or
+`unknown` (a push was or may have been requested; the app treats it like a
+decline). Without the variable the scripts print exactly what they printed
+before the line existed, and the exit codes never depend on it, so an older
+app running newer scripts sees no difference. On a successful sign-in, each leg that
 actually sent the password prints `HPC-STATUS: password sent (<label>)`; a
 leg that reused its master prints `reusing …` instead. The app saves a typed
 password to the Keychain (and lifts a "rejected" flag) only when some leg
@@ -126,3 +139,6 @@ sent it, never after a sign-in that merely reused open sessions.
 | S14 | A password with spaces, quotes, a backslash, `$HOME`, backticks, a tab and UTF-8 logs in on both legs. |
 | S15 | `hpc_stop_master.zsh` stops exactly one route's master, its socket and pid file, and an old release's keepalive for that path; keeps the other route's master, pid record and keepalive, Calder, and the jump master; reports "nothing running" on a second call; refuses the jump socket; stops an authenticating ssh (Disconnect during sign-in); and with `HPC_STOP_JUMP_IF_UNUSED=1` stops the shared jump master only once no tunnel rides on it — with every master titled as real `-N` masters are (their own argv, never `[mux]`), so the jump master's own argv, which names the jump socket, never counts as its own rider (the helper leaves out exactly the pid `-O check` reports). A login also ends its own path's old keepalive. |
 | S16 | Every ssh the scripts ran: no master with a remote command, every ProxyCommand hardened (BatchMode, no key/GSSAPI/password/kbd-int, ConnectTimeout, `ControlMaster=no`), nothing with `ControlMaster=auto`; the collector still sets `ControlMaster=no` and `BatchMode=yes`. |
+| S18 | Renew all on the rash route: with `HPC_RENEW_JUMP_HOST=1` the first cluster's jump leg replaces a **healthy** jump master (it says so, the old jump pid dies, exactly one rash push), and the clusters then sign in again through the new one (one push each, no further rash push); without the flag a healthy jump master is reused. |
+| S19 | With `HPC_REPORT_DUO=1`, both legs end with exactly one `HPC-DUO:` line: `declined` for a denied push, `unanswered` for an expired push, a connection closed mid-wait and a push nobody answers before `HPC_TIMEOUT`, `unknown` when pam_duo asks once and only "Permission denied" comes back, `none` for a silent server, a wrong password and a reused master, `approved` for a fresh sign-in; on both legs, one push each time it says a push was requested and none otherwise. Without the variable there is no such line and the exit codes are the same. askpass records `unknown-prompt` when it refuses a prompt of unknown kind. |
+| S20 | With `HPC_KEEP_LIVE_JUMP=1` (the app's automatic sign-ins) a jump master that answers `-O check` is never closed: a wedged one (passes the check, carries nothing) is left running, the leg exits 5 with `HPC-DUO: none (jump host)` and no push, and `HPC_RENEW_JUMP_HOST=1` does not override it. A missing jump master is signed in as usual (one push), and without the variable the same wedged master is replaced (as in S5). |

@@ -36,22 +36,54 @@ struct SessionsCard: View {
 
             Toggle("Share with Terminal and Claude sessions", isOn: $model.shareSessions)
                 .toggleStyle(.checkbox)
-                .help("Link the live sessions into ~/.ssh so `ssh aire`, `ssh calder`, `ssh rash`, scp and rsync — in Terminal or a Claude session — ride the app's sign-in with no password or Duo.")
+                .disabled(model.isAwayModeOn)
+                .help(model.isAwayModeOn ? Self.sharingLockedHelp : Self.sharingHelp)
+            if model.isAwayModeOn {
+                Text(Self.sharingLockedNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if model.shareSessions {
                 sharingSummary
             }
 
             Toggle("Sign in again after a drop", isOn: $model.reconnectAutomatically)
                 .toggleStyle(.checkbox)
-                .help("When sleep, a network change or the VPN ends a session, sign in again with the saved password — only while you are at the Mac, at most three tries, and never again after a Duo push is declined or missed.")
+                .help(Self.reconnectHelp)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Also while I'm away", isOn: $model.reconnectWhileAway)
+                    .toggleStyle(.checkbox)
+                    .disabled(!model.reconnectAutomatically)
+                    .help(Self.awayHelp)
+                if model.isAwayModeOn {
+                    QuietHoursControls(quietHours: $model.quietHours)
+                        .padding(.leading, 20)
+                }
+            }
+            .padding(.leading, 20)
             Text(reconnectFootnote)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let budgetNote {
+                Text(budgetNote)
+                    .font(.caption)
+                    .foregroundStyle(Color.orange.legibleText(in: colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .font(.callout)
         .dashboardCard()
     }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    static let sharingHelp = "Link the live sessions into ~/.ssh so `ssh aire`, `ssh calder`, `ssh rash`, scp and rsync — in Terminal or a Claude session — ride the app's sign-in with no password or Duo."
+    static let sharingLockedHelp = "Always on while “Also while I'm away” is on: signing in again while you are away is there so Terminal and Claude sessions keep working. Switch that off to turn sharing off."
+    static let sharingLockedNote = "Always on while signing in again while you're away: Terminal and Claude sessions rely on it."
+    static let reconnectHelp = "When sleep, a network change or the VPN ends a session, sign in again with the saved password; you approve the Duo push on your phone. On its own: only while you are at the Mac, at most three tries, and never again after a Duo push is declined or missed."
+    static let awayHelp = "Also sign in again while nobody is at the Mac, so Terminal and Claude sessions on the shared sessions keep working; approve the push on your phone. Never in quiet hours. A declined push stops it; an unanswered one waits 15 minutes, a second 45, and a third stops it until you sign in yourself. The direct route cannot sign in again once the VPN has expired; the rash route can."
 
     // MARK: Rows
 
@@ -110,19 +142,16 @@ struct SessionsCard: View {
             let detail = session.isLoggingIn || session.isLoginQueued ? "signing in…" : "not signed in"
             return Row(id: session.id.rawValue, name: name, detail: detail, tone: .idle, help: "")
         }
-        let note = SessionDropNote.make(
-            drop: drop,
-            state: model.autoReconnect.state(of: session.id),
-            reconnectAutomatically: model.reconnectAutomatically,
-            isSigningIn: session.isLoggingIn || session.isLoginQueued
-        )
+        let note = SessionDropNote.make(drop: drop, next: model.reconnectNext(for: session.id, now: now), now: now, calendar: model.wallCalendar)
         let lasted = note.lasted.map { " after \($0)" } ?? ""
         return Row(
             id: session.id.rawValue,
             name: name,
             detail: note.cardText,
             tone: .dropped,
-            help: "The \(name) session ended on its own at \(note.when)\(lasted) (sleep, a network change or the VPN ending)."
+            help: note.whileAppClosed
+                ? "The \(name) session ended \(note.atText), while the app was not running."
+                : "The \(name) session ended on its own at \(note.when)\(lasted) (sleep, a network change or the VPN ending)."
         )
     }
 
@@ -190,18 +219,131 @@ struct SessionsCard: View {
     }
 
     private var reconnectFootnote: String {
-        guard model.reconnectAutomatically else {
+        Self.reconnectFootnote(
+            reconnectAutomatically: model.reconnectAutomatically,
+            awayModeOn: model.isAwayModeOn,
+            passwordUsable: model.rememberPassword && model.hasSavedPassword && !model.savedPasswordRejected,
+            route: model.connectionRoute
+        )
+    }
+
+    static func reconnectFootnote(reconnectAutomatically: Bool, awayModeOn: Bool, passwordUsable: Bool, route: ConnectionRoute) -> String {
+        guard reconnectAutomatically else {
             return "A dropped session waits for you to press Connect."
         }
-        guard model.rememberPassword && model.hasSavedPassword && !model.savedPasswordRejected else {
+        guard passwordUsable else {
             return "Needs a password saved in Keychain; until then a dropped session waits for Connect."
         }
-        return "Uses the saved password while you're at the Mac; approve the Duo push on your phone."
+        guard awayModeOn else {
+            return "Uses the saved password while you're at the Mac; approve the Duo push on your phone."
+        }
+        let vpn = route == .directVPN
+            ? " On the direct route it cannot sign in again once the VPN has expired; the rash route can."
+            : ""
+        return "Uses the saved password even while you're away; approve the Duo push on your phone." + vpn
+    }
+
+    /// While away: the push budget, once it holds anything back.
+    private var budgetNote: String? {
+        guard model.isAwayModeOn else {
+            return nil
+        }
+        return Self.budgetNote(model.autoReconnect.budget, now: model.currentTime, calendar: model.wallCalendar)
+    }
+
+    static func budgetNote(_ budget: PushBudget, now: Date, calendar: Calendar = .current) -> String? {
+        if let stop = budget.stop {
+            let why: String
+            switch stop {
+            case .declined:
+                why = "a Duo push was declined"
+            case .unanswered where budget.approvedButFailed > 0:
+                why = budget.unansweredInARow == 1
+                    ? "a Duo push did not end in a session"
+                    : "\(budget.unansweredInARow) Duo pushes in a row did not end in a session"
+            case .unanswered:
+                why = budget.unansweredInARow == 1
+                    ? "a Duo push went unanswered"
+                    : "\(budget.unansweredInARow) Duo pushes in a row went unanswered"
+            case .cancelled:
+                why = "a sign-in was cancelled"
+            }
+            return "Automatic sign-in waits for you: \(why). Signing in yourself starts it again."
+        }
+        guard budget.unansweredInARow > 0, let next = budget.nextPushNotBefore, next > now else {
+            return nil
+        }
+        let pushes = budget.unansweredInARow == 1 ? "1 Duo push" : "\(budget.unansweredInARow) Duo pushes in a row"
+        let what = budget.approvedButFailed > 0 ? "did not end in a session" : "went unanswered"
+        return "\(pushes) \(what): no automatic push before \(ReconnectNext.clock(next, now: now, calendar: calendar))."
+    }
+}
+
+/// "Quiet hours [00:00] to [08:00]": no automatic sign-in in between. Times
+/// are the Mac's wall clock, so a window may cross midnight.
+struct QuietHoursControls: View {
+    @Binding var quietHours: QuietHours
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Toggle("Quiet hours", isOn: $quietHours.isEnabled)
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
+                    .help("No automatic sign-in between these times (your Mac's local time), even if the Mac seems in use; a session that drops then signs in again when they end.")
+                DatePicker("Quiet hours start", selection: time(\.start), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .datePickerStyle(.field)
+                    .fixedSize()
+                    .disabled(!quietHours.isEnabled)
+                Text("to")
+                    .foregroundStyle(.secondary)
+                DatePicker("Quiet hours end", selection: time(\.end), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .datePickerStyle(.field)
+                    .fixedSize()
+                    .disabled(!quietHours.isEnabled)
+            }
+            Text(Self.caption(quietHours))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static func caption(_ quietHours: QuietHours) -> String {
+        guard quietHours.isEnabled else {
+            return "No quiet hours: a Duo push may come at any time of day or night."
+        }
+        guard quietHours.isEffective else {
+            return "Start and end are the same, so there are no quiet hours."
+        }
+        return "No automatic sign-in from \(clock(quietHours.start)) to \(clock(quietHours.end)); a drop then waits until \(clock(quietHours.end))."
+    }
+
+    /// A minute of the day in the user's time format ("08:00", "8:00 AM").
+    static func clock(_ minute: Int) -> String {
+        ReconnectNext.clockFormatter(template: "jmm", calendar: .autoupdatingCurrent).string(from: date(for: minute))
+    }
+
+    /// Minutes after midnight as a time on a fixed winter day (no DST
+    /// change), which is all a time-only picker looks at.
+    static func date(for minute: Int, calendar: Calendar = .current) -> Date {
+        let day = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+        return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day) ?? day
+    }
+
+    private func time(_ keyPath: WritableKeyPath<QuietHours, Int>) -> Binding<Date> {
+        Binding(
+            get: { Self.date(for: quietHours[keyPath: keyPath]) },
+            set: { quietHours[keyPath: keyPath] = QuietHours.minuteOfDay($0, calendar: .current) }
+        )
     }
 }
 
 private struct SessionAgeRow: View {
     let row: SessionsCard.Row
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 8) {
@@ -214,8 +356,11 @@ private struct SessionAgeRow: View {
                 .frame(minWidth: 52, alignment: .leading)
             Text(row.detail)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(row.tone == .aging || row.tone == .dropped ? color : .secondary)
-                .lineLimit(2)
+                // Tinted text in light mode is darkened to stay readable.
+                .foregroundStyle(row.tone == .aging || row.tone == .dropped ? color.legibleText(in: colorScheme) : .secondary)
+                // A drop says when, how long it lasted and what happens
+                // next ("waiting for you: 3 Duo pushes went unanswered").
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }

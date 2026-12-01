@@ -45,6 +45,9 @@
 #   HPC_VERIFY_TIMEOUT     seconds to wait for the new master to verify (default 90)
 #   HPC_SSH_VERBOSE        "1" adds -vv to the master's ssh log
 #   HPC_DEBUG              "1" enables the redacted askpass prompt log
+#   HPC_REPORT_DUO         "1" adds one "HPC-DUO:" line to stdout (below).
+#                          Without it the output is exactly what it was
+#                          before the line existed
 #
 # The password is read from the first line of stdin when stdin is not a
 # terminal; HPC_PASSWORD is accepted as a legacy fallback. Every password
@@ -63,6 +66,19 @@
 #   HPC-STATUS: <human-readable milestone>
 # A "waiting for Duo approval" line is printed only once the server has
 # actually asked for Duo, never while ssh is still connecting.
+#
+# With HPC_REPORT_DUO=1, the last stdout line before the exit says whether
+# this run asked Duo for a push and how that ended (the app's push budget
+# for automatic sign-ins relies on it):
+#   HPC-DUO: <outcome> (<label>)
+#   none        no Duo prompt was answered, so this run requested no push
+#   approved    a push was requested and Duo approved it
+#   declined    Duo reported the push as denied
+#   unanswered  the push expired, or the wait for it ended first (HPC_TIMEOUT,
+#               or the connection was lost while waiting)
+#   unknown     a push was, or may have been, requested, and nothing tells
+#               how it ended
+# Exit codes and every other line are the same with or without it.
 #
 # Exit codes:
 #   0    connected (a new master, or a healthy existing one reused)
@@ -104,6 +120,16 @@ if [[ "$VERIFY_TIMEOUT" != <-> ]]; then
   VERIFY_TIMEOUT=90
 fi
 
+# The "HPC-DUO:" line (see the header); printed at most once, and only when
+# the caller asked for it.
+duo_reported=0
+report_duo() {
+  [[ "${HPC_REPORT_DUO:-0}" == "1" ]] || return 0
+  (( ! duo_reported )) || return 0
+  duo_reported=1
+  print -r -- "HPC-DUO: $1 ($TARGET_LABEL)" 2>/dev/null || true
+}
+
 # Password: stdin first line (preferred), legacy env var as fallback.
 PASSWORD=""
 if [[ ! -t 0 ]]; then
@@ -131,11 +157,13 @@ ASKPASS="$ROOT_DIR/scripts/hpc_ssh_askpass.sh"
 COMMON="$ROOT_DIR/scripts/hpc_ssh_common.zsh"
 if [[ ! -r "$COMMON" ]]; then
   print -u2 "Shared login helpers are missing: $COMMON"
+  report_duo none
   exit 2
 fi
 source "$COMMON"
 if [[ ! -x "$ASKPASS" ]]; then
   print -u2 "Askpass helper is missing or not executable: $ASKPASS"
+  report_duo none
   exit 2
 fi
 
@@ -146,10 +174,12 @@ chmod 700 "$control_dir" "$RUNTIME_DIR" 2>/dev/null || true
 if [[ "$USE_JUMP_HOST" == "1" ]]; then
   if [[ -z "$JUMP_CONTROL_PATH" ]]; then
     print -u2 "HPC_JUMP_CONTROL_PATH is required when HPC_USE_JUMP_HOST=1"
+    report_duo none
     exit 2
   fi
   if [[ "$JUMP_CONTROL_PATH" == "$CONTROL_PATH" ]]; then
     print -u2 "HPC_CONTROL_PATH must differ from the shared jump master's HPC_JUMP_CONTROL_PATH"
+    report_duo none
     exit 2
   fi
 fi
@@ -211,10 +241,12 @@ if [[ "$FORCE_RELOGIN" != "1" || "$REUSE_ONLY" == "1" ]]; then
       print "HPC-STATUS: reusing the existing $TARGET_LABEL session"
       print "HPC-STATUS: connected to $TARGET_LABEL"
       print -- "$reuse_output"
+      report_duo none
       exit 0
     fi
     if [[ "$REUSE_ONLY" != "1" ]]; then
       print -u2 "The existing $TARGET_LABEL session answers on its control socket, but a check command through it did not come back within 15 s. It was left running, so nothing on it was closed and no password was sent: its login node may be slow, or its connection may have died. Reconnect replaces it (its terminals close); a dead connection also closes by itself within about five minutes, and signing in then works normally."
+      report_duo none
       exit 5
     fi
   fi
@@ -222,11 +254,13 @@ fi
 
 if [[ "$REUSE_ONLY" == "1" ]]; then
   print -u2 "No healthy $TARGET_LABEL session to reuse; sign in to $TARGET_LABEL."
+  report_duo none
   exit 4
 fi
 
 if [[ -z "$PASSWORD" ]]; then
   print -u2 "$TARGET_LABEL password is required (stdin first line, or HPC_PASSWORD)"
+  report_duo none
   exit 2
 fi
 
@@ -238,6 +272,7 @@ if [[ "$USE_JUMP_HOST" == "1" ]]; then
   if ! ssh -n -o BatchMode=yes -o ControlPath="$JUMP_CONTROL_PATH" \
       -O check -o User="$REMOTE_USERNAME" "$JUMP_HOSTNAME" >/dev/null 2>&1; then
     print -u2 "The shared jump-host session ($JUMP_HOSTNAME) is not running, so $TARGET_LABEL cannot be reached through it. Authenticate the jump host first (hpc_ssh_login.expect with HPC_SKIP_TARGET=1), then retry."
+    report_duo none
     exit 3
   fi
 fi
@@ -501,10 +536,44 @@ password_rejected() {
   return 1
 }
 
+# How this run's Duo exchange ended, for the "HPC-DUO:" line. pam_duo
+# re-prompts after a failed push with its reason in front ("Login request
+# denied.", "Login timed out."); askpass turned that into duo-denied or
+# duo-timeout. Without a re-prompt only the master log is left: pam_duo's
+# own words, or the connection ending while the push was still pending
+# (LoginGraceTime, a lost network). Anything else stays "unknown", which the
+# app treats like a declined push.
+duo_outcome() {
+  if ! has_event duo; then
+    # A refused prompt of unknown kind got an EMPTY answer, which pam_duo
+    # may take as "push": no proof that nothing was sent.
+    if has_event unknown-prompt; then
+      print unknown
+    else
+      print none
+    fi
+    return
+  fi
+  if (( rc == 0 )) || { [[ -s "$log_path" ]] && grep -qi 'success\. logging you in' "$log_path"; }; then
+    print approved
+  elif has_event duo-denied; then
+    print declined
+  elif has_event duo-timeout || (( timed_out )); then
+    print unanswered
+  elif [[ -s "$log_path" ]] && grep -qi 'request denied' "$log_path"; then
+    print declined
+  elif [[ -s "$log_path" ]] && grep -qiE 'connection (closed|reset)|broken pipe|timed out|timeout|not responding|network is (down|unreachable)|no route to host|host is down' "$log_path"; then
+    print unanswered
+  else
+    print unknown
+  fi
+}
+
 if (( rc != 0 )); then
   print -u2 "$TARGET_LABEL background master failed to start."
   if password_expired; then
     print -u2 "$TARGET_LABEL requires a password change (the password has expired)."
+    report_duo "$(duo_outcome)"
     exit 14
   fi
   if duo_not_approved; then
@@ -515,6 +584,7 @@ if (( rc != 0 )); then
     else
       print -u2 "$TARGET_LABEL did not receive Duo approval (declined, timed out, or the connection dropped while waiting). The password was accepted."
     fi
+    report_duo "$(duo_outcome)"
     exit 15
   fi
   if (( timed_out )); then
@@ -523,16 +593,19 @@ if (( rc != 0 )); then
       print -u2 "$TARGET_LABEL SSH log:"
       tail -n 80 "$log_path" >&2 || true
     fi
+    report_duo "$(duo_outcome)"
     exit 124
   fi
   if password_rejected; then
     print -u2 "$TARGET_LABEL rejected the password."
+    report_duo "$(duo_outcome)"
     exit 13
   fi
   if [[ -s "$log_path" ]]; then
     print -u2 "$TARGET_LABEL SSH log:"
     tail -n 80 "$log_path" >&2 || true
   fi
+  report_duo "$(duo_outcome)"
   exit $rc
 fi
 
@@ -549,6 +622,7 @@ while (( SECONDS < deadline )); do
       capture_master_pid
       print "HPC-STATUS: connected to $TARGET_LABEL"
       print -- "$output"
+      report_duo "$(duo_outcome)"
       exit 0
     fi
   fi
@@ -566,4 +640,5 @@ if [[ -s "$log_path" ]]; then
   print -u2 "$TARGET_LABEL SSH log:"
   tail -n 80 "$log_path" >&2 || true
 fi
+report_duo "$(duo_outcome)"
 exit 1

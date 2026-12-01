@@ -183,6 +183,9 @@ struct StatusBarSummary {
         for item in digest.attention {
             lines.append("Needs a look: \(item.text)")
         }
+        if let away = digest.awaySignIn {
+            lines.append(away.text)
+        }
         for cluster in digest.clusters {
             lines.append("\(cluster.displayName) — \(cluster.connectionText)")
             if let signIn = cluster.signInText {

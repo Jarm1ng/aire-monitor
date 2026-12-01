@@ -468,6 +468,11 @@ struct AppPreferences: Codable, Equatable {
     var shareSessions: Bool = true
     /// Sign a dropped session in again by itself (AutoReconnectPolicy).
     var reconnectAutomatically: Bool = true
+    /// …also while nobody is at the Mac. Off by default: it sends Duo
+    /// pushes unattended.
+    var reconnectWhileAway: Bool = false
+    /// While signing in away: no automatic sign-in in this daily window.
+    var quietHours: QuietHours = .standard
     /// Sample running jobs' GPU, CPU and memory use on their nodes.
     var sampleJobUsage: Bool = true
     /// What the menu bar item shows next to its icon.
@@ -487,6 +492,8 @@ struct AppPreferences: Codable, Equatable {
         case rememberPassword = "rememberInKeychain"
         case shareSessions
         case reconnectAutomatically
+        case reconnectWhileAway
+        case quietHours
         case sampleJobUsage
         case menuBarTitleMode
         case clusters
@@ -504,6 +511,8 @@ struct AppPreferences: Codable, Equatable {
         rememberPassword = (try? container.decodeIfPresent(Bool.self, forKey: .rememberPassword)) ?? true
         shareSessions = (try? container.decodeIfPresent(Bool.self, forKey: .shareSessions)) ?? true
         reconnectAutomatically = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectAutomatically)) ?? true
+        reconnectWhileAway = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectWhileAway)) ?? false
+        quietHours = (try? container.decodeIfPresent(QuietHours.self, forKey: .quietHours)) ?? .standard
         sampleJobUsage = (try? container.decodeIfPresent(Bool.self, forKey: .sampleJobUsage)) ?? true
         menuBarTitleMode = (try? container.decodeIfPresent(StatusTitleMode.self, forKey: .menuBarTitleMode)) ?? .runningJobs
         clusters = try container.decodeIfPresent([String: ClusterPreference].self, forKey: .clusters) ?? [:]
@@ -583,6 +592,73 @@ struct PreferencesStore {
                 )
             }
         }
+    }
+}
+
+// MARK: - Automatic sign-in state
+
+/// What automatic sign-in remembers across launches, in
+/// `.runtime/auto_connect.json`: the Duo push budget, so a relaunch never
+/// refills it, and which clusters the user left signed in, for the relaunch
+/// rule (one signed in last time and gone at launch counts as a drop).
+struct AutoConnectState: Codable, Equatable {
+    /// A cluster the user wants signed in: written when a sign-in succeeds
+    /// or a live session is found. Removed when the user disconnects it
+    /// (before anything closes), switches it off or changes route, and
+    /// when a Reconnect or Renew they asked for fails or is
+    /// cancelled (the old session is gone by then; a probe that finds it
+    /// alive writes it again). A drop leaves it in place.
+    struct Intent: Codable, Equatable {
+        var route: ConnectionRoute
+        var username: String
+        var signedInAt: Date
+        /// When the app saw the session drop; nil while it is live.
+        var droppedAt: Date?
+        /// The live session's control socket. A drop counts at launch only
+        /// when the cluster's socket is still this one (no host or account
+        /// edit since); nil (an older file) never counts.
+        var controlPath: String?
+    }
+
+    var budget = PushBudget()
+    /// Keyed by ClusterID.rawValue.
+    var intents: [String: Intent] = [:]
+    /// Set while an automatic sign-in's helper runs, before it can send a
+    /// push. Still set at launch, the app ended without seeing how it went
+    /// (a crash, a force quit, power loss): that counts as a push that went
+    /// unanswered.
+    var automaticSignInSince: Date?
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case budget
+        case intents
+        case automaticSignInSince
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        budget = (try? container.decodeIfPresent(PushBudget.self, forKey: .budget)) ?? PushBudget()
+        // Anything unreadable here only means "no drop at launch".
+        intents = (try? container.decodeIfPresent([String: Intent].self, forKey: .intents)) ?? [:]
+        automaticSignInSince = try? container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
+    }
+}
+
+struct AutoConnectStore {
+    let projectRoot: String
+
+    var url: URL {
+        URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
+    }
+
+    func load() -> AutoConnectState {
+        JSONFile.decodeQuarantining(AutoConnectState.self, from: url) ?? AutoConnectState()
+    }
+
+    func save(_ state: AutoConnectState) throws {
+        try JSONFile.write(state, to: url, pretty: true)
     }
 }
 

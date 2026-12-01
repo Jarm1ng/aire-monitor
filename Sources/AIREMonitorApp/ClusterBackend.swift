@@ -19,13 +19,16 @@ protocol ClusterBackend: Sendable {
     /// healthy master unless `forceReplace` (the confirmed Reconnect), and
     /// says whether the password was actually checked on the way.
     /// `renewJumpHost` replaces the shared rash master too (the first
-    /// cluster of a confirmed "Renew all"). Must stop its helper processes
-    /// promptly when the calling task is cancelled.
+    /// cluster of a confirmed "Renew all"). `keepLiveJumpMaster` (automatic
+    /// sign-ins) never closes a shared rash master that still answers, even
+    /// one that carries no traffic: other clusters may ride on it. Must stop
+    /// its helper processes promptly when the calling task is cancelled.
     func login(
         settings: ConnectionSettings,
         password: String,
         forceReplace: Bool,
         renewJumpHost: Bool,
+        keepLiveJumpMaster: Bool,
         onStatus: (@Sendable (String) -> Void)?
     ) async throws -> LoginResult
 
@@ -46,6 +49,10 @@ protocol ClusterBackend: Sendable {
 
     /// `ssh -O check`: is a usable master listening on this identity's socket?
     func isMasterAlive(settings: ConnectionSettings) async -> Bool
+
+    /// The pid of the master on this identity's socket (`ssh -O check`,
+    /// local only), or nil when none answers.
+    func masterPID(settings: ConnectionSettings) async -> pid_t?
 }
 
 extension ClusterBackend {

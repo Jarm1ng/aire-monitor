@@ -305,6 +305,20 @@ struct LoginResult: Sendable, Equatable {
     /// a typed one must not be saved, nor clear a "rejected" flag, as if it
     /// had worked.
     var passwordVerified: Bool
+    /// What the sign-in did about Duo (see `DuoPush`).
+    var duo: DuoPush = .none
+}
+
+/// A failed sign-in: the error the session classifies by, and what the
+/// failed attempt did about Duo, which the automatic sign-in's push budget
+/// spends by.
+struct LoginFailure: LocalizedError {
+    let error: MonitorError
+    let duo: DuoPush
+
+    var errorDescription: String? {
+        error.errorDescription
+    }
 }
 
 /// What the reuse-only starter run (`HPC_REUSE_ONLY=1`) found. See
@@ -411,6 +425,7 @@ struct MonitorService: Sendable {
         password: String,
         forceReplace: Bool = false,
         renewJumpHost: Bool = false,
+        keepLiveJumpMaster: Bool = false,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws -> LoginResult {
         try requireFile("\(settings.projectRoot)/\(Self.targetStarterScript)")
@@ -419,23 +434,34 @@ struct MonitorService: Sendable {
         var environment = helperEnvironment(settings: settings)
         environment["HPC_FORCE_RELOGIN"] = forceReplace ? "1" : "0"
         environment["HPC_RENEW_JUMP_HOST"] = renewJumpHost && settings.useJumpHost ? "1" : "0"
+        // An older login script ignores it (and may then replace a jump
+        // master that answers but carries no traffic, as before).
+        environment["HPC_KEEP_LIVE_JUMP"] = keepLiveJumpMaster && settings.useJumpHost ? "1" : "0"
+        // Each leg ends with one "HPC-DUO:" line saying whether it asked
+        // Duo for a push and how that ended (see `DuoPush`). Helpers from
+        // before it existed ignore the variable.
+        environment["HPC_REPORT_DUO"] = "1"
 
-        var statusLineHandler: (@Sendable (String) -> Void)?
-        if let onStatus {
-            statusLineHandler = { line in
-                guard line.hasPrefix(Self.statusLinePrefix) else {
-                    return
-                }
-                let message = String(line.dropFirst(Self.statusLinePrefix.count))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !message.isEmpty {
-                    onStatus(message)
-                }
+        // Whether a leg said a push was on its way, for a leg that dies
+        // before it can report (the watchdog).
+        let duoPrompt = DuoPromptSeen()
+        let statusLineHandler: @Sendable (String) -> Void = { line in
+            guard line.hasPrefix(Self.statusLinePrefix) else {
+                return
+            }
+            let message = String(line.dropFirst(Self.statusLinePrefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if message.lowercased().hasPrefix("waiting for duo approval") {
+                duoPrompt.set()
+            }
+            if !message.isEmpty {
+                onStatus?(message)
             }
         }
 
         var transcript = ProcessResult(stdout: "", stderr: "", exitCode: 0)
         var jumpLegOutput: String?
+        var legs: [DuoPush] = []
         if settings.useJumpHost {
             let helper = "\(settings.projectRoot)/\(Self.loginHelperScript)"
             try requireFile(helper)
@@ -453,17 +479,21 @@ struct MonitorService: Sendable {
             )
             transcript = helperResult
             jumpLegOutput = helperResult.stdout
+            legs.append(Self.duoPush(of: helperResult, isJumpLeg: true, sawDuoPrompt: duoPrompt.isSet))
             if helperResult.exitCode != 0 {
                 let message = helperResult.stderr.isEmpty ? helperResult.stdout : helperResult.stderr
                 recordLoginDebug(settings: settings, result: helperResult)
                 // This helper only handles the shared jump leg, so its
                 // failures (including a rejected password) belong to rash,
                 // not to the cluster being signed in to.
-                throw Self.loginError(
-                    message,
-                    exitCode: helperResult.exitCode,
-                    clusterName: "\(settings.jumpHostname) (jump host)",
-                    isJumpLeg: true
+                throw LoginFailure(
+                    error: Self.loginError(
+                        message,
+                        exitCode: helperResult.exitCode,
+                        clusterName: "\(settings.jumpHostname) (jump host)",
+                        isJumpLeg: true
+                    ),
+                    duo: DuoPush.combined(legs)
                 )
             }
         }
@@ -491,9 +521,13 @@ struct MonitorService: Sendable {
             exitCode: targetResult.exitCode
         )
         recordLoginDebug(settings: settings, result: combinedResult)
+        legs.append(Self.duoPush(of: targetResult, isJumpLeg: false, sawDuoPrompt: duoPrompt.isSet))
         if targetResult.exitCode != 0 {
             let message = targetResult.stderr.isEmpty ? targetResult.stdout : targetResult.stderr
-            throw Self.loginError(message, exitCode: targetResult.exitCode, clusterName: settings.clusterName)
+            throw LoginFailure(
+                error: Self.loginError(message, exitCode: targetResult.exitCode, clusterName: settings.clusterName),
+                duo: DuoPush.combined(legs)
+            )
         }
         return LoginResult(
             output: combinedResult.stdout,
@@ -501,8 +535,25 @@ struct MonitorService: Sendable {
                 jumpLegOutput: jumpLegOutput,
                 targetLegOutput: targetResult.stdout,
                 clusterName: settings.clusterName
-            )
+            ),
+            duo: DuoPush.combined(legs)
         )
+    }
+
+    /// What one leg did about Duo: its own "HPC-DUO:" line, or — from a
+    /// helper that printed none (an older script, or one the watchdog
+    /// killed) — what its exit status and progress lines prove.
+    static func duoPush(of result: ProcessResult, isJumpLeg: Bool, sawDuoPrompt: Bool) -> DuoPush {
+        if let reported = DuoPush.reported(in: result.stdout) {
+            return reported
+        }
+        guard result.exitCode == 0 else {
+            return DuoPush.inferred(exitCode: result.exitCode, isJumpLeg: isJumpLeg, sawDuoPrompt: sawDuoPrompt)
+        }
+        // Success with no report: a leg that sent the password got through
+        // Duo too; one that reused its master sent nothing.
+        let lines = statusLines(in: result.stdout)
+        return lines.contains { $0.hasPrefix("password sent") } ? .approved : .none
     }
 
     /// Whether a SUCCESSFUL sign-in had the password checked by a server.
@@ -536,7 +587,11 @@ struct MonitorService: Sendable {
         clusterName: String,
         isJumpLeg: Bool = false
     ) -> MonitorError {
-        if exitCode == existingSessionUnresponsiveExitCode, !isJumpLeg {
+        if exitCode == existingSessionUnresponsiveExitCode {
+            if isJumpLeg {
+                // Only with HPC_KEEP_LIVE_JUMP=1 (automatic sign-ins).
+                return .jumpHostFailed(sharedJumpSessionKeptExplanation(message, jumpHost: clusterName))
+            }
             return .existingSessionUnresponsive(
                 existingSessionUnresponsiveExplanation(message, clusterName: clusterName)
             )
@@ -569,6 +624,19 @@ struct MonitorService: Sendable {
         The existing \(clusterName) session did not answer in time, so it was left running.
 
         It still answers on this Mac, but a quick check command through it did not come back within 15 seconds: the login node may be slow, or the connection may have died. Nothing on it was closed and no password was sent. Choose Reconnect… to replace it now (one Duo push; terminals open there close), or wait: a dead connection closes by itself within about five minutes, and Connect then signs in normally.
+        """
+        let raw = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? prefix : "\(prefix)\n\nRaw SSH output:\n\(raw)"
+    }
+
+    /// The jump leg's exit 5 (HPC_KEEP_LIVE_JUMP=1): the shared rash
+    /// session answers on its socket but carried no traffic, and was left
+    /// running because other clusters may ride on it.
+    static func sharedJumpSessionKeptExplanation(_ rawMessage: String, jumpHost: String) -> String {
+        let prefix = """
+        The shared \(jumpHost) session still answers on this Mac but did not pass traffic, so it was left running: other clusters may be using it.
+
+        Nothing was closed and no password was sent. A dead connection closes by itself within about five minutes, and the next try then signs in normally.
         """
         let raw = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         return raw.isEmpty ? prefix : "\(prefix)\n\nRaw SSH output:\n\(raw)"
@@ -752,6 +820,34 @@ struct MonitorService: Sendable {
                 "\(settings.clusterName) SSH session expired — use Connect to sign in to \(settings.clusterName) again."
             )
         }
+    }
+
+    /// The pid of the master on this identity's socket, from `ssh -O check`
+    /// ("Master running (pid=N)"): the master answers over the local
+    /// socket, so this never touches the network. nil when none answers.
+    func masterPID(settings: ConnectionSettings) async -> pid_t? {
+        guard let check = try? await runProcess(
+            executable: "/usr/bin/ssh",
+            arguments: ["-S", settings.controlPath, "-O", "check", settings.hostname],
+            currentDirectory: settings.projectRoot,
+            environment: Self.childEnvironment(),
+            stdin: nil,
+            timeout: 5
+        ), check.exitCode == 0 else {
+            return nil
+        }
+        return Self.masterPID(inCheckOutput: check.stderr + "\n" + check.stdout)
+    }
+
+    static func masterPID(inCheckOutput text: String) -> pid_t? {
+        guard let range = text.range(of: #"pid=([0-9]+)"#, options: .regularExpression) else {
+            return nil
+        }
+        let digits = text[range].dropFirst("pid=".count)
+        guard let pid = pid_t(digits), pid > 1 else {
+            return nil
+        }
+        return pid
     }
 
     /// True when `ssh -O check` finds a usable master for this identity.
@@ -1122,7 +1218,8 @@ struct MonitorService: Sendable {
             environment: environment,
             stdin: stdin,
             timeout: HPCDefaults.loginWatchdog,
-            onOutputLine: onOutputLine
+            onOutputLine: onOutputLine,
+            signalsAsShellStatus: true
         )
     }
 
@@ -1133,7 +1230,8 @@ struct MonitorService: Sendable {
         environment: [String: String],
         stdin: String?,
         timeout: TimeInterval,
-        onOutputLine: (@Sendable (String) -> Void)? = nil
+        onOutputLine: (@Sendable (String) -> Void)? = nil,
+        signalsAsShellStatus: Bool = false
     ) async throws -> ProcessResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -1250,6 +1348,32 @@ struct MonitorService: Sendable {
                 exitCode: Self.processTimedOutExitCode
             )
         }
+        // A helper killed by a signal: Foundation reports the bare signal
+        // number, so SIGTERM would read as 15 ("Duo not approved") and
+        // SIGPIPE as 13 ("password rejected"). The sign-in helpers report it
+        // the way a shell does, 128 + n, like their launchd runs.
+        if signalsAsShellStatus, process.terminationReason == .uncaughtSignal {
+            return ProcessResult(stdout: stdout, stderr: stderr, exitCode: 128 + process.terminationStatus)
+        }
         return ProcessResult(stdout: stdout, stderr: stderr, exitCode: process.terminationStatus)
+    }
+}
+
+/// Whether a sign-in's progress said a Duo push was on its way: set from a
+/// helper's output handler (any thread), read once the sign-in returns.
+final class DuoPromptSeen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }

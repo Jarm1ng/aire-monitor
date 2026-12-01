@@ -445,7 +445,14 @@ enum SessionSharing {
 
 /// Runs sharing passes off the main actor (they spawn `ssh -G` and touch
 /// the file system) and persists the manifest the CLI also reads.
-actor SessionSharingService {
+/// What the coordinator needs from sharing: the service, or a recording
+/// fake in tests (which must never touch the real ~/.ssh).
+protocol SessionSharingReconciling: AnyObject, Sendable {
+    func reconcile(masters: [SharedMaster], share: Bool, now: Date) async -> SessionSharingReport
+    func invalidateAliases() async
+}
+
+actor SessionSharingService: SessionSharingReconciling {
     let linkDirectory: String
     let configPath: String
     let sshDirectory: String

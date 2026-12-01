@@ -112,6 +112,21 @@ struct MinimumWindowLayoutTests {
         try expectClusterFits(model: model, id: id, tab: .jobs)
     }
 
+    /// The Sessions card's width in the sidebar at its narrowest: the
+    /// sidebar column's minimum minus its 16 pt padding on each side.
+    static let sessionsCardWidth: CGFloat = ContentView.sidebarMinimumWidth - 32
+
+    @Test("The Sessions card fits the sidebar in every automatic sign-in state", arguments: PreviewModels.SessionsCardState.allCases)
+    func sessionsCard(state: PreviewModels.SessionsCardState) {
+        let model = PreviewModels.sessionsCardModel(state)
+        let measurement = LayoutHost.measure(
+            SessionsCard(model: model, confirmation: .constant(nil)),
+            width: Self.sessionsCardWidth,
+            height: 1200
+        )
+        #expect(measurement.fits, "Sessions card (\(state.rawValue)): \(measurement.problem)")
+    }
+
     @Test("The overview fits", arguments: PreviewModels.OverviewState.allCases)
     func overview(state: PreviewModels.OverviewState) {
         let model = PreviewModels.fixtureModel { session, snapshot in
@@ -436,6 +451,24 @@ struct PreviewRenderTests {
         }
     }
 
+    @Test("Render the Sessions card in every automatic sign-in state")
+    func renderSessionsCardStates() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        for state in PreviewModels.SessionsCardState.allCases {
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                let suffix = appearance == .darkAqua ? "dark" : "light"
+                let model = PreviewModels.sessionsCardModel(state)
+                let card = SessionsCard(model: model, confirmation: .constant(nil))
+                    .frame(width: MinimumWindowLayoutTests.sessionsCardWidth)
+                    .padding(16)
+                    .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
+                let height = NSHostingController(rootView: card)
+                    .sizeThatFits(in: CGSize(width: ContentView.sidebarMinimumWidth, height: 10_000)).height
+                try render(card, size: CGSize(width: ContentView.sidebarMinimumWidth, height: ceil(height)), appearance: appearance, name: "sessions-card-\(state.rawValue)-\(suffix)")
+            }
+        }
+    }
+
     @Test("Render the Files tab over a fake remote")
     func renderFiles() async throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -617,6 +650,92 @@ enum PreviewModels {
         )
         for session in sessions {
             configure(session, snapshot(session.id))
+        }
+        return model
+    }
+
+    /// The Sessions card's states for layout checks and renders: the
+    /// automatic sign-in settings, and what the drop rows and notes say.
+    enum SessionsCardState: String, CaseIterable, Sendable {
+        case off
+        case presentDropped
+        case awayQuietHours
+        case awayUnanswered
+        case awayDeclined
+        case awayThreeUnanswered
+        case awayKeychain
+        case awayNoQuietHours
+        case awayRashBothDropped
+    }
+
+    static func sessionsCardModel(_ state: SessionsCardState) -> AppModel {
+        let now = Date()
+        let dropped: [ClusterID] = state == .awayRashBothDropped ? [.aire, .calder] : (state == .off ? [] : [.calder])
+        let model = fixtureModel { session, snapshot in
+            session.installPreviewState(snapshot: snapshot, isLoggedIn: !dropped.contains(session.id), statusMessage: "Last refresh 11:49:50")
+        }
+        model.connectionRoute = state == .awayRashBothDropped ? .rashJump : .directVPN
+        var sessions = [
+            SharedSessionStatus(name: "aire", displayName: "AIRE", socketPath: "/tmp/aire.sock", stableLinkPath: "/tmp/aire.sock", since: now.addingTimeInterval(-10 * 3600 - 49 * 60))
+        ]
+        if state == .awayRashBothDropped {
+            sessions = [SharedSessionStatus(name: "rash", displayName: "rash", socketPath: "/tmp/jump.sock", stableLinkPath: "/tmp/rash.sock", since: now.addingTimeInterval(-23 * 3600 - 300))]
+        }
+        let report = SessionSharingReport(
+            sessions: sessions,
+            aliases: [SharedAliasStatus(alias: "aire", sessionName: "aire", state: .linked)],
+            isSharing: true
+        )
+        var drops: [ClusterID: SessionDrop] = [:]
+        for id in dropped {
+            drops[id] = SessionDrop(at: now.addingTimeInterval(-600), lasted: 11 * 3600 + 52 * 60)
+        }
+        model.installPreviewSharing(report, drops: drops, dropped: dropped, hasSavedPassword: true)
+        switch state {
+        case .off:
+            model.reconnectAutomatically = false
+        case .presentDropped:
+            break
+        default:
+            model.reconnectWhileAway = true
+        }
+        // Quiet hours around now, so the row says when they end.
+        let minute = QuietHours.minuteOfDay(now, calendar: .current)
+        if state == .awayQuietHours {
+            model.quietHours = QuietHours(isEnabled: true, start: minute - 60, end: minute + 7 * 60)
+        } else if state == .awayNoQuietHours {
+            model.quietHours = QuietHours(isEnabled: false, start: 0, end: 8 * 60)
+        } else {
+            // Clear of now, so the other states show their own wording.
+            model.quietHours = QuietHours(isEnabled: true, start: minute + 120, end: minute + 120 + 8 * 60)
+        }
+        var policy = AutoReconnectPolicy()
+        for id in dropped {
+            policy.sessionDropped(id, at: now.addingTimeInterval(-600))
+        }
+        func push(_ duo: DuoPush, at date: Date) {
+            guard let id = dropped.first else {
+                return
+            }
+            policy.attemptStarted(id, at: date)
+            policy.record(.duoNotApproved, for: id, automatic: true, at: date, duo: duo, mode: .alsoWhileAway)
+        }
+        switch state {
+        case .awayUnanswered:
+            push(.unanswered, at: now.addingTimeInterval(-120))
+        case .awayDeclined:
+            push(.declined, at: now.addingTimeInterval(-120))
+        case .awayThreeUnanswered, .awayRashBothDropped:
+            push(.unanswered, at: now.addingTimeInterval(-7200))
+            push(.unanswered, at: now.addingTimeInterval(-3600))
+            push(.unanswered, at: now.addingTimeInterval(-120))
+        case .awayKeychain:
+            model.installPreviewKeychainNeedsUser(true)
+        default:
+            break
+        }
+        if state != .off {
+            model.installAutoReconnectPolicy(policy)
         }
         return model
     }
