@@ -34,7 +34,7 @@ struct PartitionsDashboard: View {
         let groups = self.groups
         let totals = PartitionTotals(partitions: partitions, nodes: nodes)
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             PageHeader(
                 title: "\(profile.displayName) partitions",
                 subtitle: "Capacity by queue, state, walltime and resource class",
@@ -43,7 +43,7 @@ struct PartitionsDashboard: View {
                 DetailsToggleButton(showDetails: $showDetails)
             }
 
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: Spacing.group) {
                 MetricView(
                     title: "Partitions",
                     value: "\(groups.count)",
@@ -83,12 +83,12 @@ struct PartitionsDashboard: View {
 
                 // Top-aligned cells: cards of different heights in one row
                 // start on the same line instead of being centred.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 380), spacing: 12, alignment: .top)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 380), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
                     ForEach(groups) { group in
                         PartitionCard(group: group)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, Spacing.hairline)
             }
 
             if showDetails {
@@ -485,10 +485,10 @@ struct PartitionPortfolioPanel: View {
         let cpu = names { $0.role == .cpu }
         let other = names { $0.role == .other }
 
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 10) {
+        HStack(alignment: .top, spacing: Spacing.groupLarge) {
+            VStack(alignment: .leading, spacing: Spacing.group) {
                 SectionHeader(title: "Queue portfolio", subtitle: "\(groups.count) partitions")
-                VStack(spacing: 8) {
+                VStack(spacing: Spacing.item) {
                     ForEach(groups) { group in
                         PartitionPortfolioRow(group: group)
                     }
@@ -498,7 +498,7 @@ struct PartitionPortfolioPanel: View {
             Divider()
                 .frame(height: 150)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.group) {
                 SectionHeader(title: "Resource classes", subtitle: "at a glance")
                 classChip("GPU", names: gpu, role: .gpu)
                 classChip("Special", names: specialist, systemImage: "sparkles")
@@ -528,14 +528,14 @@ struct PartitionPortfolioRow: View {
     let group: PartitionGroup
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             Image(systemName: group.systemImage)
-                .font(.caption.weight(.semibold))
+                .font(AppFont.caption.weight(.semibold))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 30, height: 30)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 HStack {
                     // One line, never wrapped mid-name (a hyphenated name
                     // such as Calder's old "calder-gpu-hopper" would break at
@@ -543,7 +543,7 @@ struct PartitionPortfolioRow: View {
                     // the node count and walltime (both repeated on the
                     // partition's card) give way before it would wrap.
                     Text(group.name)
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
@@ -551,16 +551,16 @@ struct PartitionPortfolioRow: View {
                         DefaultPartitionMark(group: group)
                     }
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Spacing.item) {
                             nodeCountText
                             walltimeLabel
                         }
                         nodeCountText
                         Color.clear.frame(width: 0, height: 0)
                     }
-                    Spacer(minLength: 6)
+                    Spacer(minLength: Spacing.iconToLabel)
                     Text(group.health.label)
-                        .font(.caption2.weight(.semibold))
+                        .font(AppFont.caption.weight(.semibold))
                         .foregroundStyle(group.health.tone.color)
                         .lineLimit(1)
                         .fixedSize()
@@ -569,7 +569,7 @@ struct PartitionPortfolioRow: View {
                 PartitionStateBar(rows: group.sortedRows)
             }
         }
-        .groupSurface(padding: 8)
+        .groupSurface(padding: Spacing.item)
         .animation(AppTheme.smoothEase, value: group.totalNodes)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Partition \(group.name), \(group.role.title)")
@@ -582,7 +582,7 @@ struct PartitionPortfolioRow: View {
 
     private var nodeCountText: some View {
         Text(pluralized(group.totalNodes, "node"))
-            .font(.caption.monospacedDigit())
+            .font(AppFont.caption.monospacedDigit())
             .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
             .fixedSize()
@@ -592,7 +592,7 @@ struct PartitionPortfolioRow: View {
     private var walltimeLabel: some View {
         if let walltime {
             Label(walltime, systemImage: "timer")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .fixedSize()
@@ -616,25 +616,25 @@ struct PartitionCard: View {
     let group: PartitionGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack {
                 Image(systemName: group.systemImage)
-                    .font(.caption.weight(.semibold))
+                    .font(AppFont.caption.weight(.semibold))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(AppColor.textSecondary)
                     .frame(width: 32, height: 32)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
+                    HStack(spacing: Spacing.iconToLabel) {
                         Text(group.name)
-                            .font(.headline)
+                            .font(AppFont.bodyEmphasised)
                         if group.isDefault {
                             DefaultPartitionMark(group: group)
                         }
                     }
                     Text(group.summary)
-                        .font(.caption)
+                        .font(AppFont.caption)
                         .foregroundStyle(AppColor.textSecondary)
                 }
                 Spacer()
@@ -643,7 +643,7 @@ struct PartitionCard: View {
 
             PartitionStateBar(rows: group.sortedRows)
 
-            VStack(spacing: 6) {
+            VStack(spacing: Spacing.iconToLabel) {
                 ForEach(group.sortedRows) { row in
                     let info = NodeStateInfo(row.state)
                     HStack {
@@ -658,7 +658,7 @@ struct PartitionCard: View {
                         Text("\(row.nodeCount ?? 0)")
                             .monospacedDigit()
                     }
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .help(info.helpText)
                     .accessibilityElement(children: .ignore)
@@ -671,16 +671,16 @@ struct PartitionCard: View {
                 // Two chips overflow the narrowest grid column; stack them
                 // rather than let the card clip them.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.item) {
                         limitChips
                     }
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                         limitChips
                     }
                 }
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: Spacing.group) {
                 Label("\(group.totalNodes)", systemImage: "server.rack")
                     .help("Nodes")
                 if let cpus = group.cpusPerNode {
@@ -693,7 +693,7 @@ struct PartitionCard: View {
                         .help("Memory per node")
                 }
             }
-            .font(.caption2)
+            .font(AppFont.caption)
             .foregroundStyle(AppColor.textSecondary)
         }
         // Fill the grid row so cards beside a taller one keep a common top
@@ -747,7 +747,7 @@ struct PartitionStateBar: View {
     }
 
     var body: some View {
-        SegmentedMeter(segments: segments, height: 12)
+        SegmentedMeter(segments: segments, height: MeterSize.primary)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Node states")
             .accessibilityValue(

@@ -148,14 +148,14 @@ struct StatusDotLabel: View {
             Text(text)
                 .foregroundStyle(color.legibleText(in: colorScheme))
         }
-        .font(.caption)
+        .font(AppFont.caption)
         .lineLimit(1)
         .fixedSize()
     }
 }
 
 struct AppLogoMark: View {
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = Radius.group
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -187,7 +187,7 @@ struct AppLogoMark: View {
                     .scaledToFill()
             } else {
                 Image(systemName: "server.rack")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(AppSymbol.placeholder)
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(AppColor.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -19,7 +19,7 @@ struct JobUsagePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(
                     title: "Resource use",
@@ -27,7 +27,7 @@ struct JobUsagePanel: View {
                         ? "Sampled on the compute nodes about once a minute"
                         : "Sampling is off"
                 )
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 Toggle("Sample", isOn: $isSampling)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -35,10 +35,10 @@ struct JobUsagePanel: View {
             }
             if running.isEmpty {
                 Text("No running jobs.")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             } else if isSampling || !usage.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 460), spacing: 10, alignment: .top)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 460), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
                     ForEach(running) { row in
                         Button {
                             onSelect(row.job)
@@ -65,20 +65,20 @@ struct JobUsageCard: View {
     let series: [JobUsagePoint]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            HStack(spacing: Spacing.iconToLabel) {
                 Text(row.job.name)
-                    .font(.callout.weight(.semibold))
+                    .font(AppFont.bodyEmphasised)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(row.job.displayJobID)
-                    .font(.caption.monospacedDigit())
+                    .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(AppColor.textSecondary)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.tight)
                 if let summary {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
                         Text(SessionAge.text(context.date.timeIntervalSince(summary.sampledAt)) + " ago")
-                            .font(.caption2.monospacedDigit())
+                            .font(AppFont.caption.monospacedDigit())
                             .foregroundStyle(.tertiary)
                     }
                 }
@@ -86,7 +86,7 @@ struct JobUsageCard: View {
 
             if let summary {
                 Label(summary.verdictText, systemImage: verdictIcon(summary))
-                    .font(.caption.weight(.medium))
+                    .font(AppFont.caption.weight(.medium))
                     .foregroundStyle(verdictColor(summary))
                     .lineLimit(2)
 
@@ -130,17 +130,17 @@ struct JobUsageCard: View {
                 }
                 ForEach(summary.notes, id: \.self) { note in
                     Text(note)
-                        .font(.caption2)
+                        .font(AppFont.caption)
                         .foregroundStyle(AppColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Text("Waiting for the first sample…")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             }
         }
-        .padding(12)
+        .padding(Spacing.group)
         .frame(maxWidth: .infinity, alignment: .leading)
         .groupSurface()
         .accessibilityElement(children: .combine)
@@ -185,23 +185,22 @@ struct UsageMeterRow: View {
     var body: some View {
         Group {
             if stacked {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    HStack(spacing: Spacing.iconToLabel) {
                         Text(title)
-                            .font(.caption)
+                            .font(AppFont.caption)
                             .foregroundStyle(AppColor.textSecondary)
-                        Spacer(minLength: 4)
+                        Spacer(minLength: Spacing.tight)
                         Text(value ?? "—")
-                            .font(.caption.monospacedDigit().weight(.medium))
+                            .font(AppFont.caption.monospacedDigit().weight(.medium))
                         if let detail {
                             Text(detail)
-                                .font(.caption2.monospacedDigit())
+                                .font(AppFont.caption.monospacedDigit())
                                 .foregroundStyle(AppColor.textSecondary)
                                 .lineLimit(1)
                         }
                     }
-                    FractionBar(fraction: fraction, color: color)
-                        .frame(height: 6)
+                    CapsuleMeter(fraction: fraction, color: color, height: MeterSize.primary)
                 }
             } else {
                 inline
@@ -213,44 +212,24 @@ struct UsageMeterRow: View {
     }
 
     private var inline: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.item) {
             Text(title)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 58, alignment: .leading)
-            FractionBar(fraction: fraction, color: color)
-                .frame(height: 7)
+            CapsuleMeter(fraction: fraction, color: color, height: MeterSize.row)
             Text(value ?? "—")
-                .font(.caption.monospacedDigit().weight(.medium))
+                .font(AppFont.caption.monospacedDigit().weight(.medium))
                 .frame(minWidth: 50, alignment: .trailing)
             if let detail {
                 Text(detail)
-                    .font(.caption2.monospacedDigit())
+                    .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(width: detailWidth, alignment: .leading)
             }
         }
-    }
-}
-
-struct FractionBar: View {
-    let fraction: Double?
-    let color: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(AppColor.track)
-                if let fraction {
-                    Capsule()
-                        .fill(color.gradient)
-                        .frame(width: max(proxy.size.width * min(max(fraction, 0), 1), fraction > 0 ? 3 : 0))
-                }
-            }
-        }
-        .animation(AppTheme.softSpring, value: fraction)
     }
 }
 
@@ -263,7 +242,7 @@ struct JobUsageSparkline: View {
     var lines: [ChartLine] {
         [
             ChartLine(id: "GPU", color: ChartSeries.gpu, runs: [series.compactMap { point in point.gpuUtilization.map { (point.date, $0) } }]),
-            ChartLine(id: "GPU memory", color: ChartSeries.gpuMemory.opacity(0.7), runs: [series.compactMap { point in point.gpuMemoryFraction.map { (point.date, $0 * 100) } }]),
+            ChartLine(id: "GPU memory", color: ChartSeries.gpuMemory.opacity(Opacity.dimmed), runs: [series.compactMap { point in point.gpuMemoryFraction.map { (point.date, $0 * 100) } }]),
             ChartLine(id: "CPU", color: ChartSeries.cpu, runs: [series.compactMap { point in
                 point.gpuUtilization == nil ? point.cpuFraction.map { (point.date, $0 * 100) } : nil
             }])
@@ -303,16 +282,16 @@ struct JobUsageDetailSection: View {
         DetailSection(title: "Resource use", systemImage: "gauge.with.dots.needle.67percent") {
             if let summary {
                 Label(summary.verdictText, systemImage: "info.circle")
-                    .font(.callout.weight(.medium))
+                    .font(AppFont.bodyEmphasised)
                 if let sustained = sustainedText {
                     Text(sustained)
-                        .font(.caption)
+                        .font(AppFont.caption)
                         .foregroundStyle(AppColor.textSecondary)
                 }
                 if series.count > 1 {
                     trendChart
                         .frame(height: 120)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, Spacing.tight)
                 }
                 ForEach(summary.nodes) { node in
                     nodeBlock(node)
@@ -321,7 +300,7 @@ struct JobUsageDetailSection: View {
                 Text(isSampling
                      ? "Not sampled yet — the first sample arrives within about a minute of the job starting."
                      : "Sampling is off (Resource use on the Jobs page).")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             }
         }
@@ -352,7 +331,7 @@ struct JobUsageDetailSection: View {
 
     private var trendChart: some View {
         let lines = trendLines
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
             GeometryReader { geometry in
                 let dates = series.map(\.date)
                 let start = dates.min() ?? Date()
@@ -371,8 +350,8 @@ struct JobUsageDetailSection: View {
                         timeTicks: AxisTicks.dates(from: start, to: end, desiredCount: 4),
                         valueTicks: valueTicks,
                         valueText: { "\(Int($0))%" },
-                        timeGridOpacity: 0.25,
-                        valueGridOpacity: 0.15,
+                        timeGridOpacity: Opacity.selectionStrong,
+                        valueGridOpacity: Opacity.selection,
                         labelsAfterDashedLines: true
                     )
                     ForEach(lines) { line in
@@ -387,9 +366,9 @@ struct JobUsageDetailSection: View {
 
     @ViewBuilder
     private func nodeBlock(_ node: JobNodeUsage) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
             Text(node.node)
-                .font(.caption.weight(.semibold).monospaced())
+                .font(AppFont.identifier.weight(.semibold))
             ForEach(node.gpus) { gpu in
                 UsageMeterRow(
                     title: "GPU \(gpu.index.map(String.init) ?? "?")",
@@ -418,12 +397,12 @@ struct JobUsageDetailSection: View {
             )
             if let note = node.note {
                 Text(note)
-                    .font(.caption2)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Spacing.tight)
     }
 
     private func gpuDetail(_ gpu: GPUUsage) -> String {

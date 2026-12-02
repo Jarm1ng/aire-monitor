@@ -8,11 +8,11 @@ struct SectionTitle: View {
     let subtitle: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.hairline) {
             Text(title)
-                .font(.headline.weight(.semibold))
+                .font(AppFont.sectionTitle)
             Text(subtitle)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
         }
         .accessibilityElement(children: .combine)
@@ -26,10 +26,10 @@ struct SectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.headline)
+                .font(AppFont.sectionTitle)
             Spacer()
             Text(subtitle)
-                .font(.caption.monospacedDigit())
+                .font(AppFont.caption.monospacedDigit())
                 .foregroundStyle(AppColor.textSecondary)
         }
         .accessibilityElement(children: .combine)
@@ -64,20 +64,20 @@ struct PageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: Spacing.group) {
             Image(systemName: systemImage)
-                .font(.system(size: 21, weight: .semibold))
+                .font(AppSymbol.placeholder)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 44, height: 44)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(title)
-                    .font(.title3.weight(.semibold))
+                    .font(AppFont.sectionTitle)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(2)
                     .truncationMode(.tail)
@@ -86,11 +86,11 @@ struct PageHeader<Trailing: View>: View {
             .layoutPriority(1)
             .help(subtitle)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: Spacing.group)
             trailing
                 .fixedSize()
         }
-        .groupSurface(padding: 12)
+        .groupSurface(padding: Spacing.group)
     }
 }
 
@@ -109,7 +109,7 @@ struct InfoChip: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: systemImage)
                 .foregroundStyle(tone?.color ?? AppColor.textSecondary)
             Text(label)
@@ -118,9 +118,9 @@ struct InfoChip: View {
                 .monospacedDigit()
                 .foregroundStyle(tone.map { $0.color.legibleText(in: colorScheme) } ?? Color.primary)
         }
-        .font(.caption)
+        .font(AppFont.caption)
         .lineLimit(1)
-        .chipSurface(horizontal: 9, vertical: 6)
+        .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel)
         .animation(AppTheme.smoothEase, value: value)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -148,15 +148,15 @@ struct StalenessBadge: View {
     private func badge(reference: Date) -> some View {
         let text = SlurmTimestamp.relativeText(collectedAt, reference: reference)
         let color = ageColor(reference: reference)
-        return HStack(spacing: 5) {
+        return HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: "clock")
                 .foregroundStyle(color)
             Text(text)
                 .monospacedDigit()
                 .foregroundStyle(color.legibleText(in: colorScheme))
         }
-        .font(.caption)
-        .chipSurface(vertical: 4)
+        .font(AppFont.caption)
+        .chipSurface(vertical: Spacing.tight)
         .lineLimit(1)
         .fixedSize()
         .animation(AppTheme.smoothEase, value: text)
@@ -367,8 +367,8 @@ struct MetricView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            HStack(spacing: Spacing.iconToLabel) {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .foregroundStyle(tone ?? AppColor.textSecondary)
@@ -381,15 +381,15 @@ struct MetricView: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
-            .font(.caption)
+            .font(AppFont.caption)
             Text(value)
-                .font(.title3.monospacedDigit().weight(.semibold))
+                .font(AppFont.sectionTitle.monospacedDigit())
                 .foregroundStyle(tone.map { $0.legibleText(in: colorScheme) } ?? Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             if let subtitle {
                 Text(subtitle)
-                    .font(.caption2)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
@@ -415,21 +415,21 @@ struct InsightCard: View {
     var helpText: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            HStack(spacing: Spacing.iconToLabel) {
                 Image(systemName: systemImage)
                     .foregroundStyle(tone ?? AppColor.textSecondary)
                 Text(title)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                 Spacer(minLength: 0)
             }
             Text(value)
-                .font(.headline.monospacedDigit().weight(.semibold))
+                .font(AppFont.sectionTitle.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
             Text(subtitle)
-                .font(.caption2)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
         }
@@ -450,9 +450,11 @@ struct MeterSegment: Identifiable {
     let color: Color
 }
 
+/// A share of a whole, split into segments: capsules on the track, with
+/// `Spacing.hairline` between segments.
 struct SegmentedMeter: View {
     let segments: [MeterSegment]
-    var height: CGFloat = 12
+    var height: CGFloat = MeterSize.primary
 
     private var total: Int {
         segments.reduce(0) { $0 + max($1.value, 0) }
@@ -466,19 +468,19 @@ struct SegmentedMeter: View {
         GeometryReader { proxy in
             let visible = visibleSegments
             if total == 0 || visible.isEmpty {
-                RoundedRectangle(cornerRadius: height / 2)
+                Capsule()
                     .fill(AppColor.track)
             } else {
                 let widths = segmentWidths(for: visible, in: proxy.size.width)
                 HStack(spacing: SegmentedMeter.segmentSpacing) {
                     ForEach(Array(zip(visible, widths)), id: \.0.id) { segment, width in
-                        RoundedRectangle(cornerRadius: height / 2)
+                        Capsule()
                             .fill(segment.color)
                             .frame(width: width)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: height / 2))
+                .clipShape(Capsule())
             }
         }
         .frame(height: height)
@@ -492,7 +494,7 @@ struct SegmentedMeter: View {
         )
     }
 
-    private static let segmentSpacing: CGFloat = 2
+    private static let segmentSpacing: CGFloat = Spacing.hairline
 
     /// Distributes the width proportionally, honoring inter-segment spacing so the
     /// bar never overflows its container; tiny segments keep a visible minimum and
@@ -511,6 +513,38 @@ struct SegmentedMeter: View {
             widths = widths.map { $0 * available / widthSum }
         }
         return widths
+    }
+}
+
+/// A single share: a capsule on the track, the share in `color`. An
+/// unknown fraction shows only the track, never an empty "0 %".
+struct CapsuleMeter: View {
+    let fraction: Double?
+    let color: Color
+    var height: CGFloat = MeterSize.primary
+    /// When set, the meter is an accessibility element with this label and
+    /// its share in percent; otherwise it is hidden, and the figure beside
+    /// it speaks for it.
+    var accessibilityLabel: String?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(AppColor.track)
+                if let fraction {
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(proxy.size.width * min(max(fraction, 0), 1), fraction > 0 ? height : 0))
+                }
+            }
+        }
+        .frame(height: height)
+        .animation(AppTheme.softSpring, value: fraction)
+        .accessibilityElement(children: .ignore)
+        .accessibilityHidden(accessibilityLabel == nil)
+        .accessibilityLabel(accessibilityLabel ?? "")
+        .accessibilityValue(fraction.map { "\(Int(($0 * 100).rounded())) percent" } ?? "unknown")
     }
 }
 
@@ -533,11 +567,11 @@ struct RingMeter: View {
                     .rotationEffect(.degrees(-90))
                     .animation(AppTheme.softSpring, value: value)
             }
-            VStack(spacing: 2) {
+            VStack(spacing: Spacing.hairline) {
                 Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? missingValuePlaceholder)
-                    .font(.headline.monospacedDigit())
+                    .font(AppFont.sectionTitle.monospacedDigit())
                 Text(label)
-                    .font(.caption2)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             }
         }
@@ -555,19 +589,19 @@ struct EmptyVisual: View {
     let systemImage: String
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.item) {
             Image(systemName: systemImage)
-                .font(.system(size: 32, weight: .medium))
+                .font(AppSymbol.emptyState)
                 .foregroundStyle(AppColor.textSecondary)
             Text(title)
-                .font(.headline)
+                .font(AppFont.bodyEmphasised)
             Text(subtitle)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, minHeight: 150)
-        .groupSurface(padding: 20)
+        .groupSurface(padding: Spacing.groupLarge)
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
         .accessibilityElement(children: .combine)
     }

@@ -3,15 +3,15 @@ import SwiftUI
 
 struct SidebarHeader: View {
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             AppLogoMark()
                 .frame(width: 38, height: 38)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text("Leeds HPC Monitor")
-                    .font(.headline.weight(.semibold))
+                    .font(AppFont.sectionTitle)
                 Text(ClusterCatalog.all.map(\.displayName).joined(separator: " · ") + " Slurm dashboard")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             }
         }
@@ -36,7 +36,7 @@ struct ConnectionSidebar: View {
     var body: some View {
         // Scrolls so the form never clips at the 680pt minimum window height.
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                 SidebarHeader()
                 clusterList
                 loginProgressBanners
@@ -46,7 +46,7 @@ struct ConnectionSidebar: View {
                 SessionsCard(model: model, confirmation: $confirmation)
                 notificationsPanel
             }
-            .padding(16)
+            .padding(Spacing.groupLarge)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(.thinMaterial)
@@ -78,22 +78,22 @@ struct ConnectionSidebar: View {
     // MARK: Cluster switcher
 
     private var clusterList: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
             SidebarSelectableRow(isSelected: model.selection == .overview) {
                 model.selection = .overview
             } content: {
-                HStack(spacing: 10) {
+                HStack(spacing: Spacing.item) {
                     Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(AppFont.bodyEmphasised)
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(AppColor.textSecondary)
                         .frame(width: 26, height: 26)
-                        .background(AppColor.selectionFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
+                        .background(AppColor.selectionFill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                    VStack(alignment: .leading, spacing: Spacing.hairline) {
                         Text("Overview")
-                            .font(.callout.weight(.semibold))
+                            .font(AppFont.bodyEmphasised)
                         Text("All clusters side by side")
-                            .font(.caption)
+                            .font(AppFont.caption)
                             .foregroundStyle(AppColor.textSecondary)
                     }
                     Spacer(minLength: 0)
@@ -136,8 +136,8 @@ struct ConnectionSidebar: View {
             ClusterSessionPanel(model: model, session: session, confirmation: $confirmation)
         } else {
             ForEach(model.sessions.filter { $0.isEnabled && $0.errorMessage?.isEmpty == false }) { session in
-                VStack(alignment: .leading, spacing: 6) {
-                    ClusterTitle(profile: session.profile, font: .callout.weight(.semibold))
+                VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+                    ClusterTitle(profile: session.profile, font: AppFont.bodyEmphasised)
                     ErrorBox(message: session.errorMessage ?? "")
                 }
                 .groupSurface()
@@ -162,22 +162,22 @@ struct ConnectionSidebar: View {
     /// empty password field) would otherwise fill a third of the sidebar
     /// and push the session details below the fold.
     private var signedInSummary: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             Image(systemName: "person.crop.circle.badge.checkmark")
-                .font(.title3)
+                .font(AppFont.sectionTitle)
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text("Signed in as \(model.username.trimmingCharacters(in: .whitespacesAndNewlines))")
-                    .font(.callout.weight(.semibold))
+                    .font(AppFont.bodyEmphasised)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(model.connectionRoute.title)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: Spacing.iconToLabel)
             Button("Change…") {
                 showsFullForm = true
             }
@@ -189,10 +189,10 @@ struct ConnectionSidebar: View {
     }
 
     private var connectionForm: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle(title: "Sign in", subtitle: "One university account for every cluster")
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 if isEverythingLive {
                     Button("Done") {
                         showsFullForm = false
@@ -202,7 +202,7 @@ struct ConnectionSidebar: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                 Picker("Connection route", selection: routeSelection) {
                     ForEach(ConnectionRoute.allCases) { route in
                         Text(route.shortTitle).tag(route)
@@ -219,7 +219,7 @@ struct ConnectionSidebar: View {
                 .disabled(model.isAnyLoginActive)
 
                 Text(model.connectionRoute.detail)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -258,7 +258,7 @@ struct ConnectionSidebar: View {
             }
 
             if model.hasSavedPassword {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.item) {
                     savedPasswordStatus
                     Spacer()
                     Button("Forget", role: .destructive) {
@@ -272,7 +272,7 @@ struct ConnectionSidebar: View {
 
             if let warning = model.keychainWarning, !warning.isEmpty {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -286,26 +286,26 @@ struct ConnectionSidebar: View {
             }
 
             Label(duoRouteHint, systemImage: "person.badge.key")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let pending = pendingSignInChangesText {
                 Label(pending, systemImage: "arrow.uturn.forward.circle")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             DisclosureGroup(isExpanded: $showAdvanced) {
                 advancedFields
-                    .padding(.top, 8)
+                    .padding(.top, Spacing.item)
             } label: {
                 Label("Advanced", systemImage: "gearshape")
-                    .font(.callout.weight(.medium))
+                    .font(AppFont.bodyEmphasised)
             }
         }
-        .font(.callout)
+        .font(AppFont.body)
         .groupSurface()
     }
 
@@ -323,9 +323,9 @@ struct ConnectionSidebar: View {
     }
 
     private var advancedFields: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             Text("Choose which clusters to monitor. Host names rarely need changing.")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -360,13 +360,13 @@ struct ConnectionSidebar: View {
     /// too narrow for one row they wrap onto two.
     private var actions: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 primaryAction
                 secondaryActions
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.item) {
                 primaryAction
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.item) {
                     secondaryActions
                 }
             }
@@ -423,7 +423,7 @@ struct ConnectionSidebar: View {
         Button {
             model.openDesktopWidget()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.iconToLabel) {
                 if model.isPreparingDesktopWidget {
                     ProgressView()
                         .controlSize(.small)
@@ -486,23 +486,23 @@ struct ConnectionSidebar: View {
     // MARK: Notifications
 
     private var notificationsPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             SectionTitle(title: "Notifications", subtitle: "Local alerts from every cluster")
 
             Toggle("Notify when a GPU frees up", isOn: $model.notifyWhenGPUFrees)
                 .toggleStyle(.checkbox)
             Text("Alerts once when a cluster goes from zero idle GPUs to at least one.")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 Label("Permission", systemImage: "bell.badge")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                 Spacer()
                 Text(model.notificationAuthorizationSummary)
-                    .font(.caption.weight(.medium))
+                    .font(AppFont.caption.weight(.medium))
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -520,7 +520,7 @@ struct ConnectionSidebar: View {
                     : "Notifications are turned off for this app; allow them in System Settings > Notifications")
             }
         }
-        .font(.callout)
+        .font(AppFont.body)
         .groupSurface()
     }
 
@@ -530,11 +530,11 @@ struct ConnectionSidebar: View {
     /// password is saved: unticking alone deletes nothing, so the opt-out
     /// would otherwise leave the old password in the Keychain unnoticed.
     private var forgetSavedPasswordPrompt: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
             Text("Also remove the saved password from the Keychain?")
-                .font(.caption.weight(.medium))
+                .font(AppFont.caption.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 Button("Remove", role: .destructive) {
                     model.forgetSavedPassword()
                 }
@@ -545,7 +545,7 @@ struct ConnectionSidebar: View {
             .controlSize(.small)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .groupSurface(padding: 10)
+        .groupSurface(padding: Spacing.group)
     }
 
     /// What an empty password field will do: use the saved password, or
@@ -554,7 +554,7 @@ struct ConnectionSidebar: View {
     private var savedPasswordStatus: some View {
         if model.savedPasswordRejected {
             Label("Saved password was rejected — type the current one", systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(StatusTone.warning.color)
                 .fixedSize(horizontal: false, vertical: true)
                 .help("The cluster refused the saved password last time, so it is not sent again until a typed password works or you forget it.")
@@ -563,7 +563,7 @@ struct ConnectionSidebar: View {
                 model.savedPasswordWillBeUsed ? "Saved password is used when the field is empty" : "Saved password available",
                 systemImage: "key.fill"
             )
-            .font(.caption)
+            .font(AppFont.caption)
             .foregroundStyle(AppColor.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -607,14 +607,14 @@ private struct SidebarSelectableRow<Content: View>: View {
     var body: some View {
         Button(action: action) {
             content()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.horizontal, Spacing.group)
+                .padding(.vertical, Spacing.item)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                         .fill(isSelected ? AppColor.selectionFill : (isHovered ? AppColor.hoverFill : .clear))
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -639,18 +639,18 @@ private struct ClusterSidebarRow: View {
         let summary = summary(presentation)
 
         SidebarSelectableRow(isSelected: isSelected, action: onSelect) {
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.item) {
                 ClusterBadge(profile: session.profile, size: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
+                    HStack(spacing: Spacing.iconToLabel) {
                         Text(session.displayName)
-                            .font(.callout.weight(.semibold))
+                            .font(AppFont.bodyEmphasised)
                             .lineLimit(1)
                         ConnectionStatePill(presentation: presentation)
                     }
                     ForEach(Array(summary.lines.enumerated()), id: \.offset) { _, line in
                         Text(line)
-                            .font(.caption)
+                            .font(AppFont.caption)
                             .foregroundStyle(AppColor.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -660,7 +660,7 @@ private struct ClusterSidebarRow: View {
                 // squeezed "Calder" to one letter per line next to a
                 // "Not connected" pill and a Connect button.
                 .layoutPriority(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.tight)
                 if let action = presentation.primaryAction {
                     actionButton(action)
                 }
@@ -770,9 +770,9 @@ private struct ClusterAdvancedRow: View {
     let isLocked: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
             Toggle(isOn: $session.isEnabled) {
-                ClusterTitle(profile: session.profile, font: .callout.weight(.medium))
+                ClusterTitle(profile: session.profile, font: AppFont.bodyEmphasised)
             }
             .toggleStyle(.switch)
             .controlSize(.small)
@@ -784,7 +784,7 @@ private struct ClusterAdvancedRow: View {
                     .disabled(!session.isEnabled || isLocked)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.hairline)
     }
 }
 
@@ -796,24 +796,24 @@ private struct LoginProgressBanner: View {
 
     var body: some View {
         let presentation = session.presentation
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Spacing.item) {
             ProgressView()
                 .controlSize(.small)
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                .padding(.top, Spacing.hairline)
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
                     ClusterBadge(profile: session.profile, size: 16)
                     Text("\(session.displayName): \(presentation.detail)")
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(hint)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.tight)
             Button("Cancel", role: .cancel) {
                 session.cancelLogin()
             }
@@ -822,7 +822,7 @@ private struct LoginProgressBanner: View {
             .accessibilityLabel("Cancel \(session.displayName) sign-in")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .groupSurface(padding: 12)
+        .groupSurface(padding: Spacing.group)
     }
 
     private var hint: String {
@@ -848,10 +848,10 @@ private struct ClusterSessionPanel: View {
         let presentation = session.presentation
         let isSigningIn = session.isLoggingIn || session.isLoginQueued
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle(title: "\(session.displayName) session", subtitle: presentation.title)
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 if session.isEnabled, let snapshot = session.snapshot, !snapshot.collectedAt.isEmpty {
                     StalenessBadge(collectedAt: snapshot.collectedAt)
                 }
@@ -862,12 +862,12 @@ private struct ClusterSessionPanel: View {
                     .frame(width: 8, height: 8)
                 Text(session.isPaused ? session.pausedStatusText : session.statusMessage)
                     .lineLimit(3)
-                    .font(.callout)
+                    .font(AppFont.supporting)
                     .foregroundStyle(session.isLoggedIn || session.hasCachedSnapshot ? .primary : AppColor.textSecondary)
                     .textSelection(.enabled)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 Button {
                     session.togglePause()
                 } label: {
@@ -908,7 +908,7 @@ private struct ClusterSessionPanel: View {
 
             if let warnings = session.snapshot?.warnings, !warnings.isEmpty {
                 Label(warnings.joined(separator: "\n"), systemImage: "exclamationmark.triangle")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
                     .help("Non-fatal collector warnings; the snapshot itself is fine")
@@ -934,14 +934,14 @@ private struct ErrorBox: View {
     var body: some View {
         ScrollView {
             Text(message)
-                .font(.caption.monospaced())
+                .font(AppFont.identifier)
                 .foregroundStyle(Color.red.legibleText(in: colorScheme))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, onDismiss == nil ? 0 : 18)
+                .padding(.trailing, onDismiss == nil ? 0 : Spacing.groupLarge)
         }
         .frame(minHeight: 60, maxHeight: 180)
-        .groupSurface(padding: 8)
+        .groupSurface(padding: Spacing.item)
         .overlay(alignment: .topTrailing) {
             if let onDismiss {
                 Button(action: onDismiss) {
@@ -949,7 +949,7 @@ private struct ErrorBox: View {
                         .foregroundStyle(AppColor.textSecondary)
                 }
                 .buttonStyle(.plain)
-                .padding(6)
+                .padding(Spacing.iconToLabel)
                 .help("Dismiss")
                 .accessibilityLabel("Dismiss error")
             }

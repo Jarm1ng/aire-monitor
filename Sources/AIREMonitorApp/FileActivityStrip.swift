@@ -17,7 +17,7 @@ struct FileActivityStrip: View {
         Group {
             if !isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.item) {
                         ForEach(activity.operations) { operation in
                             OperationChip(operation: operation) {
                                 activity.cancelOperation(operation.id)
@@ -32,7 +32,7 @@ struct FileActivityStrip: View {
                             )
                         }
                     }
-                    .padding(.vertical, 1)
+                    .padding(.vertical, Spacing.hairline)
                 }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                 .accessibilityLabel("File transfers and background operations")
@@ -53,7 +53,7 @@ private struct TransferChip: View {
     @State private var showsFailure = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: item.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
                 .foregroundStyle(AppColor.textSecondary)
                 .accessibilityHidden(true)
@@ -63,8 +63,8 @@ private struct TransferChip: View {
                 .frame(maxWidth: 170)
             statusView
         }
-        .font(.caption)
-        .chipSurface(horizontal: 10, vertical: 6)
+        .font(AppFont.caption)
+        .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel)
         .help(accessibilitySummary)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilitySummary)
@@ -94,7 +94,7 @@ private struct TransferChip: View {
                         .controlSize(.mini)
                 }
                 Text(progressText)
-                    .font(.caption.monospacedDigit())
+                    .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(AppColor.textSecondary)
                 cancelButton
             }
@@ -106,7 +106,8 @@ private struct TransferChip: View {
             if item.localURL != nil {
                 Button(action: onReveal) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(AppSymbol.control)
+                        .imageScale(.small)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(AppColor.textSecondary)
@@ -135,15 +136,16 @@ private struct TransferChip: View {
             .help("Show the full error")
             .popover(isPresented: $showsFailure, arrowEdge: .top) {
                 Text(message)
-                    .font(.callout)
+                    .font(AppFont.body)
                     .textSelection(.enabled)
-                    .padding(14)
+                    .padding(Spacing.groupLarge)
                     .frame(maxWidth: 420, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(AppSymbol.control)
+                    .imageScale(.small)
             }
             .buttonStyle(.plain)
             .foregroundStyle(AppColor.textSecondary)
@@ -154,7 +156,7 @@ private struct TransferChip: View {
     private var cancelButton: some View {
         Button(action: onCancel) {
             Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 11))
+                .font(AppFont.caption)
         }
         .buttonStyle(.plain)
         .foregroundStyle(AppColor.textSecondary)
@@ -205,7 +207,7 @@ private struct OperationChip: View {
     let onCancel: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: operation.kind == .delete ? "trash" : "arrow.right.doc.on.clipboard")
                 .foregroundStyle(operation.kind == .delete ? Color.red : Color.orange)
                 .accessibilityHidden(true)
@@ -217,7 +219,7 @@ private struct OperationChip: View {
                     .progressViewStyle(.linear)
                     .frame(width: 54)
                 Text("\(operation.done) of \(operation.total)")
-                    .font(.caption.monospacedDigit())
+                    .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(AppColor.textSecondary)
             } else {
                 ProgressView()
@@ -233,7 +235,7 @@ private struct OperationChip: View {
             } else {
                 Button(action: onCancel) {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(AppFont.caption)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(AppColor.textSecondary)
@@ -241,8 +243,8 @@ private struct OperationChip: View {
                 .accessibilityLabel("Cancel: \(operation.title)")
             }
         }
-        .font(.caption)
-        .chipSurface(horizontal: 10, vertical: 6)
+        .font(AppFont.caption)
+        .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel)
         .help(helpText)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(operation.title) on \(operation.clusterName), \(operation.done) of \(operation.total) done")

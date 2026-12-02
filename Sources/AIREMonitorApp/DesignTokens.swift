@@ -16,9 +16,10 @@ enum Spacing {
     /// 2 pt: between the segments of a meter, between a figure and its
     /// unit, and between lines that read as one label.
     static let hairline: CGFloat = 2
-    /// 4 pt: a title and the line under it; the inset of a chip or a pill.
+    /// 4 pt: a title and the line under it; the vertical inset of a chip.
     static let tight: CGFloat = 4
-    /// 6 pt: an icon and its label.
+    /// 6 pt: an icon and its label; the vertical inset of a compact row,
+    /// tab or chip.
     static let iconToLabel: CGFloat = 6
     /// 8 pt: between items in a row or a list; the inset of a compact row.
     static let item: CGFloat = 8
@@ -77,7 +78,9 @@ enum AppFont {
     /// raw command output.
     static let identifier = Font.system(size: 12, design: .monospaced)
     /// 10 pt: chart axis ticks, the only text under 11 pt.
-    static let axisTick = Font.system(size: 10)
+    static let axisTick = Font.system(size: axisTickSize)
+    /// The size of `axisTick`, for measuring tick labels with AppKit.
+    static let axisTickSize: CGFloat = 10
 
     /// The sizes of the ramp, for tests.
     static let rampSizes: [CGFloat] = [22, 15, 13, 12, 11, 10]
@@ -88,9 +91,12 @@ enum AppFont {
 enum AppSymbol {
     /// 32 pt: the symbol of an empty state.
     static let emptyState = Font.system(size: 32, weight: .regular)
-    /// 22 pt: the symbol of a placeholder inside a group, and of an icon
-    /// tile.
+    /// 22 pt: the symbol of a placeholder inside a group, of a page header
+    /// and of a sheet's header.
     static let placeholder = Font.system(size: 22, weight: .regular)
+    /// 11 pt semibold: the glyph of a small borderless control (close,
+    /// dismiss, a crumb's chevron), drawn at `.imageScale(.small)`.
+    static let control = Font.system(size: 11, weight: .semibold)
 }
 
 // MARK: - Opacity levels
@@ -100,26 +106,33 @@ enum AppSymbol {
 enum Opacity {
     /// 0.04: the group fill in light mode.
     static let groupFill: Double = 0.04
-    /// 0.05: the hover fill on an interactive row or card.
+    /// 0.05: the hover fill on an interactive row or card; a chart's faint
+    /// time grid.
     static let hover: Double = 0.05
     /// 0.06: the group fill in dark mode (and in light mode with Increase
-    /// Contrast).
+    /// Contrast); a chart's value grid; the disc behind a placeholder's
+    /// symbol.
     static let groupFillStrong: Double = 0.06
-    /// 0.08: a meter's track (and the dark group fill with Increase
-    /// Contrast).
+    /// 0.08: a meter's track and a data mark's outline (and the dark group
+    /// fill with Increase Contrast).
     static let track: Double = 0.08
-    /// 0.12: the neutral selection fill (a selected tab or row); a meter's
-    /// track with Increase Contrast.
+    /// 0.12: the neutral selection fill (a selected tab or row), the drop
+    /// target's fill, a legend swatch's outline; a meter's track with
+    /// Increase Contrast.
     static let selection: Double = 0.12
-    /// 0.16: the selection fill with Increase Contrast; the outline of a
-    /// mark whose value is unknown.
+    /// 0.16: the selection fill with Increase Contrast; the top of a
+    /// trend's area, the job chart's time grid, an unknown quota's dashed
+    /// ring, the avatar's rim.
     static let selectionStrong: Double = 0.16
-    /// 0.45: a partly used share (a paler in-use); the line of a hatch.
+    /// 0.45: a partly used share (a paler in-use); the line of a hatch, a
+    /// threshold or a hover rule; the outline of a mark whose value is
+    /// unknown; dividers between table rows.
     static let partial: Double = 0.45
-    /// 0.6: content shown dimmed: cached, switched off or not yet known.
+    /// 0.6: content shown dimmed: cached, switched off, pending or not yet
+    /// known; "other" jobs in a meter; the drop target's outline.
     static let dimmed: Double = 0.6
     /// 0.85: a solid data colour that still lets the track through a little
-    /// (heat-map cells, GPU slots).
+    /// (heat-map cells, GPU slots, usage bars); a muted chip.
     static let solid: Double = 0.85
 
     /// Every level, for tests.

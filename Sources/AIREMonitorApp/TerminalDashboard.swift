@@ -21,13 +21,13 @@ struct TerminalDashboard: View {
     private var clusterName: String { session.displayName }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             PageHeader(
                 title: "Terminal",
                 subtitle: "Interactive shells on \(clusterName) over the app's live SSH session",
                 systemImage: "terminal"
             ) {
-                HStack(spacing: 10) {
+                HStack(spacing: Spacing.item) {
                     fontSizeControls
 
                     Button {
@@ -91,7 +91,7 @@ struct TerminalDashboard: View {
 
     private var sessionStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 ForEach(manager.sessions) { terminal in
                     SessionPill(
                         session: terminal,
@@ -101,7 +101,7 @@ struct TerminalDashboard: View {
                     )
                 }
             }
-            .padding(.vertical, 1)
+            .padding(.vertical, Spacing.hairline)
         }
         .animation(AppTheme.softSpring, value: manager.sessions.count)
         .accessibilityLabel("\(clusterName) terminal sessions")
@@ -126,21 +126,21 @@ struct TerminalDashboard: View {
     /// One-line hint shown in place of the session strip while no session
     /// exists, so the strip area never collapses and jumps the layout.
     private var emptyHintBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: "keyboard")
-                .font(.caption2.weight(.semibold))
+                .font(AppFont.caption.weight(.semibold))
             Text("⌘ Return opens a shell on the \(clusterName) login node")
-                .font(.caption)
+                .font(AppFont.caption)
         }
         .foregroundStyle(AppColor.textSecondary)
-        .padding(.vertical, 1)
+        .padding(.vertical, Spacing.hairline)
         .frame(minHeight: 28, alignment: .leading)
         .transition(.opacity)
         .accessibilityElement(children: .combine)
     }
 
     private var fontSizeControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.tight) {
             Button {
                 manager.adjustFontSize(by: -1)
             } label: {
@@ -173,7 +173,7 @@ struct TerminalDashboard: View {
 
     private var quickCommandRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 ForEach(quickCommandItems) { item in
                     QuickCommandChip(
                         title: item.title,
@@ -193,7 +193,7 @@ struct TerminalDashboard: View {
                     .help(item.command)
                 }
             }
-            .padding(.vertical, 1)
+            .padding(.vertical, Spacing.hairline)
         }
         .accessibilityLabel("\(clusterName) quick commands")
     }
@@ -210,20 +210,20 @@ private struct TerminalSessionPane: View {
         // rows are exactly where ssh prints its final error ("Shared
         // connection to … closed.") and where the not-connected message
         // appears. SwiftTerm keeps the cursor row visible as it shrinks.
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.item) {
             TerminalHostView(session: session)
                 .id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Round the dark terminal surface itself so its corners never
                 // poke square into the card's rounded chrome.
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
 
             if let bar = statusBarContent {
                 statusBar(bar)
             }
         }
         // Terminals want space: minimal padding around the terminal.
-        .groupSurface(padding: 8)
+        .groupSurface(padding: Spacing.item)
         .animation(AppTheme.smoothEase, value: session.status)
         .animation(AppTheme.smoothEase, value: session.isConnectionStalled)
     }
@@ -264,15 +264,15 @@ private struct TerminalSessionPane: View {
 
     private func statusBar(_ content: StatusBarContent) -> some View {
         let presentation = content.presentation
-        return HStack(spacing: 10) {
+        return HStack(spacing: Spacing.item) {
             Image(systemName: presentation.systemImage)
                 .foregroundStyle(presentation.tone.color)
                 .accessibilityHidden(true)
             Text(content.text)
-                .font(.caption.monospacedDigit().weight(.medium))
+                .font(AppFont.caption.monospacedDigit().weight(.medium))
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.item)
             if content.showsAction, let actionTitle = presentation.actionTitle {
                 Button(actionTitle, action: onRestart)
                     .buttonStyle(.borderedProminent)
@@ -280,8 +280,8 @@ private struct TerminalSessionPane: View {
                     .accessibilityLabel("\(actionTitle) \(session.title) on \(session.clusterName)")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, Spacing.group)
+        .padding(.vertical, Spacing.iconToLabel)
         .groupSurface(padding: 0)
         .help(presentation.help)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -322,7 +322,7 @@ private struct SessionPill: View {
 
     var body: some View {
         let presentation = session.statusPresentation
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Group {
                 if session.status == .connecting {
                     ProgressView()
@@ -336,12 +336,13 @@ private struct SessionPill: View {
             }
             .accessibilityHidden(true)
             Text(session.title)
-                .font(.caption.weight(isActive ? .semibold : .regular))
+                .font(AppFont.caption.weight(isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? Color.primary : AppColor.textSecondary)
                 .lineLimit(1)
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(AppSymbol.control)
+                    .imageScale(.small)
                     // The glyph stays small; the hit area does not.
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
@@ -351,18 +352,18 @@ private struct SessionPill: View {
             .help(session.closingEndsWork ? "Close (asks first: the session is still running)" : "Close")
             .accessibilityLabel("Close \(session.title) on \(session.clusterName)")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 5)
-        .padding(.vertical, 4)
+        .padding(.leading, Spacing.item)
+        .padding(.trailing, Spacing.tight)
+        .padding(.vertical, Spacing.tight)
         .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                 .fill(isActive ? AppColor.selectionFill : AppColor.groupFill(in: colorScheme))
             if isHovered, !isActive {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(AppColor.hoverFill)
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .help("\(session.title) on \(session.clusterName) — \(presentation.label). \(presentation.help)")
@@ -388,22 +389,22 @@ private struct SessionLimitBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
             Image(systemName: "rectangle.stack.badge.minus")
                 .foregroundStyle(StatusTone.warning.color)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text("Close a tab first")
-                    .font(.caption.weight(.semibold))
+                    .font(AppFont.caption.weight(.semibold))
                 Text(
                     "\(clusterName) already has \(limit) terminal sessions open. Each tab uses one of the "
                         + "cluster connection's limited sessions, which the monitor and file transfers need too."
                 )
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.item)
             if runningTailCount > 0 {
                 Button(runningTailCount == 1 ? "Close 1 log tail" : "Close \(runningTailCount) log tails", action: onCloseTails)
                     .controlSize(.small)
@@ -411,7 +412,7 @@ private struct SessionLimitBanner: View {
             }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
+                    .font(AppFont.caption.weight(.semibold))
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
             }
@@ -419,7 +420,7 @@ private struct SessionLimitBanner: View {
             .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss")
         }
-        .groupSurface(padding: 10)
+        .groupSurface(padding: Spacing.group)
         .accessibilityElement(children: .contain)
     }
 }
@@ -483,8 +484,8 @@ private struct QuickCommandChip: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.caption.weight(.medium))
-                .chipSurface(horizontal: 10, vertical: 6, isHovered: isHovered)
+                .font(AppFont.caption.weight(.medium))
+                .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -538,22 +539,22 @@ private struct TerminalHero: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 16)
+            Spacer(minLength: Spacing.groupLarge)
 
-            VStack(spacing: 14) {
+            VStack(spacing: Spacing.groupLarge) {
                 Image(systemName: "terminal")
-                    .font(.system(size: 34, weight: .medium))
+                    .font(AppSymbol.emptyState)
                     .foregroundStyle(AppColor.textSecondary)
                     .accessibilityHidden(true)
 
                 TerminalPhasePill(presentation: presentation)
 
                 Text(headline)
-                    .font(.headline)
+                    .font(AppFont.bodyEmphasised)
                     .multilineTextAlignment(.center)
 
                 Text(detail)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
@@ -565,11 +566,11 @@ private struct TerminalHero: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-            .padding(28)
+            .padding(Spacing.section)
             .frame(maxWidth: 520)
-            .groupSurface(padding: 24)
+            .groupSurface(padding: Spacing.section)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: Spacing.groupLarge)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

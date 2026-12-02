@@ -14,7 +14,7 @@ struct ClusterBadge: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(profile.accent.color.gradient, in: Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .overlay(Circle().stroke(Color.white.opacity(Opacity.selectionStrong), lineWidth: 1))
             // The cluster name is printed beside the badge almost everywhere;
             // labelling the badge too makes VoiceOver say it twice.
             .accessibilityHidden(true)
@@ -54,10 +54,10 @@ struct ConnectionStatePill: View {
 /// "Calder" label with badge, for section headers that need cluster context.
 struct ClusterTitle: View {
     let profile: ClusterProfile
-    var font: Font = .headline
+    var font: Font = AppFont.bodyEmphasised
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Spacing.iconToLabel) {
             ClusterBadge(profile: profile, size: 18)
             Text(profile.displayName)
                 .font(font)

@@ -36,7 +36,7 @@ struct TrendsDashboard: View {
         let timeline = TrendTimeline.cached(for: history)
         let slice = timeline.slice(window)
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             PageHeader(
                 title: "Trends",
                 subtitle: "Workload, GPU pressure, node health and storage drift on \(profile.displayName)",
@@ -59,11 +59,11 @@ struct TrendsDashboard: View {
                 // Two columns even in the narrowest detail column: at a
                 // 310 pt minimum one 460 pt column sat centred there with
                 // empty margins on both sides.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 290, maximum: 460), spacing: 12, alignment: .top)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 290, maximum: 460), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
                     gpuCards(slice, latest: latest)
                     storageCards(slice, latest: latest)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, Spacing.hairline)
             }
         }
     }
@@ -172,7 +172,7 @@ struct TrendsDashboard: View {
 
     private func trendHero(timeline: TrendTimeline, slice: TrendSlice) -> some View {
         let signal = gpuFleet.map(CapacitySignal.init(fleet:)) ?? CapacitySignal(latest: timeline.points.last)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Spacing.group) {
             InsightCard(
                 title: "Capacity signal",
                 value: signal.title,

@@ -41,7 +41,7 @@ struct FilePreviewSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             header
             if case .text(let preview) = content {
                 coverageBar(preview)
@@ -49,33 +49,30 @@ struct FilePreviewSheet: View {
             main
             actions
         }
-        .padding(18)
+        .padding(Spacing.pageMargin)
         .background(DashboardBackdrop())
         .pageRoot()
         .frame(minWidth: 640, idealWidth: 780, minHeight: 440, idealHeight: 600)
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.orange.opacity(0.14))
-                Image(systemName: entry.systemIconName)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.orange)
-            }
-            .frame(width: 46, height: 46)
+        HStack(alignment: .top, spacing: Spacing.group) {
+            Image(systemName: entry.systemIconName)
+                .font(AppSymbol.placeholder)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(AppColor.textSecondary)
+                .frame(width: 46, height: 46)
             .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(entry.name)
-                    .font(.title3.weight(.semibold))
+                    .font(AppFont.sectionTitle)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.iconToLabel) {
                     ClusterBadge(profile: profile, size: 15)
                     Text(entry.path)
-                        .font(.caption.monospaced())
+                        .font(AppFont.identifier)
                         .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -101,13 +98,13 @@ struct FilePreviewSheet: View {
     /// "Showing the last 256 KB of 912 KB" with a Start/End switch — a
     /// cut-off preview must never look like the whole file.
     private func coverageBar(_ preview: RemoteTextPreview) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             Image(systemName: preview.truncated ? "scissors" : "doc.plaintext")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(preview.truncated ? Color.orange : AppColor.textSecondary)
                 .accessibilityHidden(true)
             Text(Self.coverageText(preview))
-                .font(.caption.monospacedDigit())
+                .font(AppFont.caption.monospacedDigit())
                 .foregroundStyle(preview.truncated ? Color.primary : AppColor.textSecondary)
             Spacer()
             if state?.isReloading == true {
@@ -148,10 +145,10 @@ struct FilePreviewSheet: View {
     private var main: some View {
         switch content {
         case .loading:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.group) {
                 ProgressView()
                 Text("Loading preview…")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -160,14 +157,14 @@ struct FilePreviewSheet: View {
             Group {
                 if preview.text.isEmpty {
                     Text("(empty file)")
-                        .font(.callout.monospaced())
+                        .font(AppFont.identifier)
                         .foregroundStyle(AppColor.textSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     PlainTextPreview(text: preview.text, scrollToEnd: preview.fromEnd)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
             .groupSurface(padding: 0)
 
         case .binary(let mimeType):
@@ -187,26 +184,26 @@ struct FilePreviewSheet: View {
     }
 
     private func previewCard(systemImage: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.group) {
             Image(systemName: systemImage)
-                .font(.system(size: 32, weight: .medium))
+                .font(AppSymbol.emptyState)
                 .foregroundStyle(AppColor.textSecondary)
             Text(title)
-                .font(.headline)
+                .font(AppFont.bodyEmphasised)
             Text(subtitle)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .groupSurface(padding: 20)
+        .groupSurface(padding: Spacing.groupLarge)
         .accessibilityElement(children: .combine)
     }
 
     private var actions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             if case .text = content {
                 Button {
                     dismiss()
