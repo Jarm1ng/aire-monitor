@@ -39,12 +39,11 @@ struct FilesDashboard: View {
     private static let homeSafetyMargin: Int64 = 1_000_000_000
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             PageHeader(
                 title: "Files",
                 subtitle: "Browse and manage your \(clusterName) files over its live SSH session",
-                systemImage: "folder",
-                accent: .orange
+                systemImage: "folder"
             ) {
                 headerActions
             }
@@ -59,7 +58,7 @@ struct FilesDashboard: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(AppTheme.smoothEase, value: files.banner)
+        .animation(AppMotion.ease, value: files.banner)
         // ContentView keys each cluster's dashboard by cluster id, so this
         // also runs on every sidebar switch to this cluster.
         .onAppear {
@@ -200,7 +199,7 @@ struct FilesDashboard: View {
     /// over this cluster's session. The path is untrusted listing data and
     /// is single-quoted before interpolation.
     private func openPager(for path: String) {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             session.dashboard.selectedTab = .terminal
         }
         session.terminals.open(
@@ -213,7 +212,7 @@ struct FilesDashboard: View {
     // MARK: Header actions
 
     private var headerActions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             if files.isMutating {
                 ProgressView()
                     .controlSize(.small)
@@ -253,8 +252,8 @@ struct FilesDashboard: View {
     // MARK: Toolbar
 
     private var toolbarRow: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 4) {
+        HStack(spacing: Spacing.item) {
+            HStack(spacing: Spacing.tight) {
                 Button {
                     files.goBack()
                 } label: {
@@ -302,13 +301,13 @@ struct FilesDashboard: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: "magnifyingglass")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
             TextField("Filter", text: $files.filterText)
                 .textFieldStyle(.plain)
-                .font(.callout)
+                .font(AppFont.body)
                 .frame(width: 140)
             if files.isAwaitingServerFilter {
                 ProgressView()
@@ -320,17 +319,14 @@ struct FilesDashboard: View {
                     files.filterText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
+                        .font(AppFont.caption)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .accessibilityLabel("Clear filter")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .chipSurface(horizontal: Spacing.item, vertical: Spacing.tight)
         .help(
             files.listing?.truncated == true
                 ? "Filter searches the whole folder on \(clusterName), not just the entries shown"
@@ -344,7 +340,7 @@ struct FilesDashboard: View {
         let shortcuts = files.shortcuts
         if !shortcuts.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.item) {
                     ForEach(shortcuts) { shortcut in
                         ShortcutChip(
                             label: shortcut.label,
@@ -357,7 +353,7 @@ struct FilesDashboard: View {
                         .accessibilityHint(shortcut.detail)
                     }
                 }
-                .padding(.vertical, 1)
+                .padding(.vertical, Spacing.hairline)
             }
             .accessibilityLabel("\(clusterName) location shortcuts")
         }
@@ -429,8 +425,8 @@ struct FilesDashboard: View {
             .onDeleteCommand {
                 beginTrash(files.selectedEntries)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .dashboardCard(padding: 8, accent: .orange)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .groupSurface(padding: Spacing.item)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -443,30 +439,30 @@ struct FilesDashboard: View {
 
             TableColumn("Size", value: \.sortSize) { entry in
                 Text(FileDisplay.sizeText(entry))
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.body.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .width(min: 60, ideal: 84)
 
             TableColumn("Modified", value: \.sortModified) { entry in
                 Text(FileDisplay.modifiedText(entry.modifiedAt))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.supporting)
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(FileDisplay.modifiedTooltip(entry.modifiedAt))
             }
             .width(min: 90, ideal: 130)
 
             TableColumn("Owner", value: \.sortOwner) { entry in
                 Text(entry.owner ?? missingValuePlaceholder)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.supporting)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .width(min: 60, ideal: 90)
 
             TableColumn("Mode", value: \.sortMode) { entry in
                 Text(entry.permissions ?? missingValuePlaceholder)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.identifier)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .width(min: 80, ideal: 96)
         }
@@ -478,33 +474,32 @@ struct FilesDashboard: View {
     }
 
     private var loadingOverlay: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             ProgressView()
                 .controlSize(.small)
             Text("Listing \(files.currentPath) on \(clusterName)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .padding(.horizontal, Spacing.group)
+        .padding(.vertical, Spacing.item)
+        .materialBackground(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .transition(.opacity)
         .accessibilityLabel("Loading \(clusterName) directory listing")
     }
 
     private var emptyListingOverlay: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.item) {
             Image(systemName: files.filterText.isEmpty ? "folder" : "magnifyingglass")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(AppSymbol.emptyState)
+                .foregroundStyle(AppColor.textSecondary)
             Text(emptyTitle)
-                .font(.headline)
+                .font(AppFont.bodyEmphasised)
             Text(emptySubtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
         }
@@ -537,25 +532,26 @@ struct FilesDashboard: View {
         return "Try a different filter, or clear it to see everything."
     }
 
+    /// The drop target, in the system accent colour as macOS marks one.
     private var dropOverlay: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.orange.opacity(0.10))
+        RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+            .fill(Color.accentColor.opacity(Opacity.selection))
             .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(Opacity.dimmed), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
             }
             .overlay {
-                VStack(spacing: 6) {
+                VStack(spacing: Spacing.iconToLabel) {
                     Image(systemName: "square.and.arrow.down.on.square")
-                        .font(.system(size: 30, weight: .medium))
+                        .font(AppSymbol.emptyState)
                     Text("Drop to upload to \(files.currentPath) on \(clusterName)")
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .foregroundStyle(Color.orange.legibleText(in: colorScheme))
-                .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .foregroundStyle(Color.accentColor.legibleText(in: colorScheme))
+                .padding(Spacing.groupLarge)
+                .materialBackground(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
             }
             .allowsHitTesting(false)
             .transition(.opacity)
@@ -572,10 +568,10 @@ struct FilesDashboard: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.group) {
             if files.listing != nil {
                 Text(itemsSummary)
-                    .font(.caption.monospacedDigit())
+                    .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(Self.itemsSummaryColor(truncated: files.listing?.truncated == true, in: colorScheme))
                     .help(itemsHelp)
             }
@@ -583,8 +579,8 @@ struct FilesDashboard: View {
             if let listedAt = files.listedAt {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     Text("listed \(FileDisplay.relativeText(listedAt, now: context.date))")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary.legibleText(in: colorScheme))
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary.legibleText(in: colorScheme))
                 }
                 .help("When this listing was fetched from \(clusterName). Refresh to update it.")
             }
@@ -593,13 +589,13 @@ struct FilesDashboard: View {
                !listing.resolvedPath.isEmpty,
                listing.resolvedPath != listing.requestedPath {
                 Text("resolves to \(listing.resolvedPath)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.identifier)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.item)
 
             if let usage = files.diskUsageResult {
                 diskUsageChip(usage)
@@ -646,32 +642,30 @@ struct FilesDashboard: View {
     }
 
     private func diskUsageChip(_ usage: FileBrowserModel.DiskUsageResult) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             if usage.isPending {
                 ProgressView()
                     .controlSize(.mini)
             } else {
                 Image(systemName: "internaldrive")
-                    .font(.caption2)
+                    .font(AppFont.caption)
             }
             Text("\((usage.path as NSString).lastPathComponent): \(usage.summary)")
-                .font(.caption.monospacedDigit())
+                .font(AppFont.caption.monospacedDigit())
                 .lineLimit(1)
                 .truncationMode(.middle)
             Button {
                 files.dismissDiskUsage()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(AppSymbol.control)
+                    .imageScale(.small)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss folder size")
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .foregroundStyle(AppColor.textSecondary)
+        .chipSurface(horizontal: Spacing.item, vertical: Spacing.tight)
         .help(usage.path)
         .transition(.opacity)
     }
@@ -1036,26 +1030,26 @@ private struct FileNameCell: View {
     let isPending: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: entry.systemIconName)
-                .font(.callout)
+                .font(AppFont.body)
                 .foregroundStyle(iconColor)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             Text(entry.name)
-                .font(.callout)
+                .font(AppFont.body)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if entry.nameIsLossy {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(.orange)
                     .help("This name is not valid UTF-8, so the app cannot act on it. Rename it in the Terminal.")
             }
             if entry.kind == .symlink, let target = entry.linkTarget, !target.isEmpty {
                 Text("→ \(target)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.identifier)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -1065,19 +1059,14 @@ private struct FileNameCell: View {
                     .accessibilityLabel("Change in progress")
             }
         }
-        .opacity(isPending ? 0.5 : 1)
+        .opacity(isPending ? Opacity.dimmed : 1)
         .accessibilityElement(children: .combine)
     }
 
+    /// Neutral for every kind: the symbol tells a folder from a file or a
+    /// link.
     private var iconColor: Color {
-        switch entry.kind {
-        case .directory:
-            return .orange
-        case .symlink:
-            return AppTheme.gpu
-        default:
-            return .secondary
-        }
+        AppColor.textSecondary
     }
 }
 
@@ -1118,28 +1107,28 @@ private struct BreadcrumbView: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 3) {
+            HStack(spacing: Spacing.tight) {
                 if displayCrumbs.isEmpty {
                     Text("No folder open")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.supporting)
+                        .foregroundStyle(AppColor.textSecondary)
                 } else {
                     ForEach(displayCrumbs) { crumb in
                         crumbView(crumb)
                         if crumb != displayCrumbs.last {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 8, weight: .semibold))
+                                .font(AppSymbol.control)
+                                .imageScale(.small)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, Spacing.group)
+            .padding(.vertical, Spacing.iconToLabel)
         }
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .chipSurface(horizontal: 0, vertical: 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current path")
         .accessibilityValue(path.isEmpty ? "No folder open" : path)
@@ -1149,15 +1138,15 @@ private struct BreadcrumbView: View {
     private func crumbView(_ crumb: Crumb) -> some View {
         if crumb.path.isEmpty {
             Text(crumb.label)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(AppFont.supporting)
+                .foregroundStyle(AppColor.textSecondary)
         } else {
             Button {
                 onNavigate(crumb.path)
             } label: {
                 Text(crumb.label)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(crumb.path == path ? Color.primary : Color.secondary)
+                    .font(AppFont.identifier)
+                    .foregroundStyle(crumb.path == path ? Color.primary : AppColor.textSecondary)
                     .lineLimit(1)
             }
             .buttonStyle(.plain)
@@ -1181,27 +1170,12 @@ private struct ShortcutChip: View {
     var body: some View {
         Button(action: action) {
             Label(label, systemImage: systemImage)
-                .font(.caption.weight(isCurrent ? .semibold : .medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    Color.orange.opacity(isCurrent ? 0.18 : (isHovered ? 0.14 : 0.08)),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            isCurrent || isHovered
-                                ? Color.orange.opacity(0.35)
-                                : AppTheme.chipStroke(for: colorScheme),
-                            lineWidth: 1
-                        )
-                )
-                .contentShape(Capsule())
+                .font(AppFont.caption.weight(isCurrent ? .semibold : .medium))
+                .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel, isSelected: isCurrent, isHovered: isHovered && !isCurrent)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
     }
@@ -1221,16 +1195,16 @@ private struct FilesBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.item) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.caption)
+                .font(AppFont.caption)
                 .lineLimit(4)
                 .textSelection(.enabled)
                 .help(message)
-            Spacer(minLength: 6)
+            Spacer(minLength: Spacing.iconToLabel)
             if let actionTitle {
                 Button(actionTitle, action: onAction)
                     .buttonStyle(.bordered)
@@ -1238,20 +1212,17 @@ private struct FilesBanner: View {
             }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(AppSymbol.control)
+                    .imageScale(.small)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss message")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(color.opacity(0.25), lineWidth: 1)
-        )
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .padding(.horizontal, Spacing.group)
+        .padding(.vertical, Spacing.item)
+        .groupSurface(padding: 0)
+        .transition(AppMotion.slide(.top))
         .accessibilityElement(children: .contain)
     }
 }
@@ -1297,25 +1268,25 @@ private struct NameEntrySheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             Text(title)
-                .font(.title3.weight(.semibold))
+                .font(AppFont.sectionTitle)
             Text(prompt)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.middle)
 
             TextField("Name", text: $name)
                 .textFieldStyle(.roundedBorder)
-                .font(.callout.monospaced())
+                .font(AppFont.identifier)
                 .onSubmit {
                     submit()
                 }
 
             if let validationMessage, !name.isEmpty {
                 Label(validationMessage, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(Color.orange.legibleText(in: colorScheme))
             }
 
@@ -1333,9 +1304,10 @@ private struct NameEntrySheet: View {
                 .disabled(!canSubmit)
             }
         }
-        .padding(18)
+        .padding(Spacing.pageMargin)
         .frame(width: 380)
         .background(DashboardBackdrop())
+        .pageRoot()
     }
 
     private func submit() {
@@ -1360,12 +1332,12 @@ private struct FilesHero: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 16)
+            Spacer(minLength: Spacing.groupLarge)
 
-            VStack(spacing: 14) {
+            VStack(spacing: Spacing.groupLarge) {
                 ZStack(alignment: .bottomTrailing) {
                     Image(systemName: "folder")
-                        .font(.system(size: 34, weight: .medium))
+                        .font(AppSymbol.emptyState)
                         .foregroundStyle(.orange)
                     ClusterBadge(profile: profile, size: 20)
                         .offset(x: 8, y: 6)
@@ -1377,7 +1349,7 @@ private struct FilesHero: View {
                         ? "Browse your files on \(profile.displayName)"
                         : "Connect to \(profile.displayName) to browse its files"
                 )
-                .font(.headline)
+                .font(AppFont.bodyEmphasised)
                 .multilineTextAlignment(.center)
 
                 Text(
@@ -1388,14 +1360,14 @@ private struct FilesHero: View {
                             + "\(profile.displayName)'s SSH session, so your \(spacesSummary) spaces then appear "
                             + "here with upload, download, and a server-side trash."
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 400)
 
                 Text(sharingNote)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 400)
 
@@ -1407,14 +1379,13 @@ private struct FilesHero: View {
                     Label("Open Home", systemImage: "house")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.orange)
                 .help("Open your home directory on \(profile.displayName)")
             }
-            .padding(28)
+            .padding(Spacing.section)
             .frame(maxWidth: 520)
-            .dashboardCard(padding: 24, accent: .orange)
+            .groupSurface(padding: Spacing.section)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: Spacing.groupLarge)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

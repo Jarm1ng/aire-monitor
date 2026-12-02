@@ -352,10 +352,9 @@ struct ClusterStatusStrip: View {
             StatusStripView(
                 content: content,
                 clusterName: session.displayName,
-                accent: session.profile.accent.color,
                 onAction: perform
             )
-            .transition(.opacity.combined(with: .move(edge: .top)))
+            .transition(AppMotion.slide(.top))
         }
     }
 
@@ -377,7 +376,6 @@ struct ClusterStatusStrip: View {
 struct StatusStripView: View {
     let content: ClusterStatusContent
     let clusterName: String
-    var accent: Color = .accentColor
     var onAction: (ClusterStatusContent.Action) -> Void = { _ in }
 
     @State private var showsDetails: Bool
@@ -386,44 +384,42 @@ struct StatusStripView: View {
     init(
         content: ClusterStatusContent,
         clusterName: String,
-        accent: Color = .accentColor,
         initiallyExpanded: Bool = false,
         onAction: @escaping (ClusterStatusContent.Action) -> Void = { _ in }
     ) {
         self.content = content
         self.clusterName = clusterName
-        self.accent = accent
         self.onAction = onAction
         _showsDetails = State(initialValue: initiallyExpanded)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            HStack(alignment: .center, spacing: Spacing.item) {
                 if content.showsProgress {
                     ProgressView()
                         .controlSize(.small)
                 } else {
                     Image(systemName: content.systemImage)
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                         .foregroundStyle(content.tone.color)
                         .frame(width: 20)
                         .accessibilityHidden(true)
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
                     Text(content.text)
-                        .font(.callout.weight(.medium))
+                        .font(AppFont.bodyEmphasised)
                         .foregroundStyle(content.tone == .critical
                             ? content.tone.color.legibleText(in: colorScheme)
-                            : Color.primary.opacity(0.88))
+                            : Color.primary)
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .textSelection(.enabled)
                     if let hint = content.hint {
                         Text(hint)
-                            .font(.caption)
-                            .foregroundStyle(Color.primary.opacity(0.68))
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
                             .lineLimit(2)
                             .truncationMode(.tail)
                     }
@@ -433,7 +429,7 @@ struct StatusStripView: View {
 
                 if content.details != nil {
                     Button {
-                        withAnimation(AppTheme.smoothEase) {
+                        withAnimation(AppMotion.ease) {
                             showsDetails.toggle()
                         }
                     } label: {
@@ -454,29 +450,21 @@ struct StatusStripView: View {
             if showsDetails, let details = content.details {
                 ScrollView {
                     Text(details)
-                        .font(.caption.monospaced())
+                        .font(AppFont.identifier)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        .padding(Spacing.item)
                 }
                 .frame(maxHeight: 160)
                 .fixedSize(horizontal: false, vertical: true)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(content.tone.color.opacity(0.18), lineWidth: 1)
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .groupSurface(padding: 0)
+                .transition(AppMotion.slide(.top))
                 .accessibilityLabel("\(clusterName) status details")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(content.tone.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(content.tone.color.opacity(0.28), lineWidth: 1)
-        )
+        .padding(.horizontal, Spacing.group)
+        .padding(.vertical, Spacing.item)
+        .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(clusterName) status")
     }
@@ -487,7 +475,6 @@ struct StatusStripView: View {
         case .connect:
             Button("Connect") { onAction(.connect) }
                 .buttonStyle(.borderedProminent)
-                .tint(accent)
                 .controlSize(.small)
                 .fixedSize()
                 .help("Sign in to \(clusterName) with the account in the sidebar; a session that is still open is reused")

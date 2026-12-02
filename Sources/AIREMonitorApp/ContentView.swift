@@ -161,7 +161,7 @@ struct ClusterDashboardView: View {
         let presentation = session.presentation
         let showsTabs = showsTabs
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             header(presentation)
 
             if showsTabs {
@@ -174,7 +174,6 @@ struct ClusterDashboardView: View {
 
                 DashboardTabBar(
                     selection: $dashboard.selectedTab,
-                    accent: session.profile.accent.color,
                     badges: tabBadges
                 )
 
@@ -183,9 +182,9 @@ struct ClusterDashboardView: View {
                 ConnectHeroView(model: model, session: session, confirmation: $confirmation)
             }
         }
-        .padding(18)
-        .animation(AppTheme.smoothEase, value: showsTabs)
-        .animation(AppTheme.smoothEase, value: presentation.phase)
+        .padding(Spacing.pageMargin)
+        .animation(AppMotion.ease, value: showsTabs)
+        .animation(AppMotion.ease, value: presentation.phase)
         .sessionActionConfirmation($confirmation, model: model)
     }
 
@@ -219,7 +218,7 @@ struct ClusterDashboardView: View {
                     tab: dashboard.selectedTab,
                     onOpenShell: openShell,
                     onOpenFiles: {
-                        withAnimation(AppTheme.softSpring) {
+                        withAnimation(AppMotion.spring) {
                             dashboard.selectedTab = .files
                         }
                     }
@@ -227,7 +226,7 @@ struct ClusterDashboardView: View {
             } else {
                 ScrollView {
                     tabContent
-                        .padding(.bottom, 18)
+                        .padding(.bottom, Spacing.pageMargin)
                 }
             }
         }
@@ -354,7 +353,7 @@ struct ClusterDashboardView: View {
     // MARK: Cross-tab actions
 
     private func openShell() {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.focusOrOpenShell(settings: session.settings)
@@ -367,7 +366,7 @@ struct ClusterDashboardView: View {
             return
         }
         dashboard.selectedJob = nil
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .files
         }
         session.files.navigate(to: workDir)
@@ -376,7 +375,7 @@ struct ClusterDashboardView: View {
     /// Files tab → terminal: opens a shell landing in `path` (quoted inside
     /// `openShell(settings:startDirectory:)`).
     private func openShellSession(at path: String) {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openShell(settings: session.settings, startDirectory: path)
@@ -386,7 +385,7 @@ struct ClusterDashboardView: View {
     /// session. The remote path is untrusted listing data, so it is
     /// single-quoted before interpolation.
     private func openVimSession(for path: String) {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.open(
@@ -400,7 +399,7 @@ struct ClusterDashboardView: View {
     /// stdout over this cluster's SSH session.
     private func openTailSession(for job: Job) {
         dashboard.selectedJob = nil
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openTail(job: job, settings: session.settings)
@@ -412,17 +411,17 @@ struct ClusterDashboardView: View {
     /// idle GPU pools, connection state and the session controls. The tab
     /// bar is the only other pinned element, so content starts high.
     private func header(_ presentation: ClusterPresentation) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: Spacing.group) {
             ClusterBadge(profile: session.profile, size: 34)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(session.displayName)
-                    .font(.title2.weight(.semibold))
+                    .font(AppFont.sectionTitle)
                     .lineLimit(1)
                 if let snapshot = session.snapshot, session.isEnabled {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         Text(headerSubtitle(for: snapshot, now: context.date))
-                            .font(.caption)
-                            .foregroundStyle(session.isLoggedIn ? Color.secondary : Color.orange)
+                            .font(AppFont.caption)
+                            .foregroundStyle(session.isLoggedIn ? AppColor.textSecondary : Color.orange)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -430,15 +429,15 @@ struct ClusterDashboardView: View {
                     }
                 } else {
                     Text("\(session.settings.hostname) · \(session.profile.tagline)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
             .layoutPriority(1)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.item)
 
             if session.isEnabled, session.snapshot != nil {
                 // Per GPU model, never one summed "H200 + L40" figure. Drops
@@ -470,7 +469,7 @@ struct ClusterDashboardView: View {
             ClusterSessionMenu(model: model, session: session, confirmation: $confirmation)
                 .controlSize(.large)
         }
-        .animation(AppTheme.smoothEase, value: session.isRefreshing)
+        .animation(AppMotion.ease, value: session.isRefreshing)
     }
 
     private func refreshHelp(_ presentation: ClusterPresentation) -> String {
@@ -515,14 +514,14 @@ private struct HeaderGPUChips: View {
     var body: some View {
         let shown = Array(fleet.pools.prefix(limit))
         let hidden = fleet.pools.count - shown.count
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             ForEach(shown) { pool in
                 HeaderGPUChip(pool: pool, isCompact: isCompact)
             }
             if hidden > 0 {
                 Text("+\(hidden)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption.weight(.semibold))
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(fleet.pools.dropFirst(shown.count).map(\.idleFigureSummary).joined(separator: "\n"))
                     .accessibilityLabel("\(hidden) more GPU model\(hidden == 1 ? "" : "s")")
             }
@@ -542,22 +541,19 @@ private struct HeaderGPUChip: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: "memorychip")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
+                .font(AppFont.caption.weight(.semibold))
+                .foregroundStyle(AppColor.textSecondary)
             Text(pool.idleFigure)
-                .font(.caption.weight(.semibold).monospacedDigit())
+                .font(AppFont.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(tint.legibleText(in: colorScheme))
             Text(isCompact ? "\(pool.label) idle" : "of \(pool.total) \(pool.label) idle")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(Color.primary.opacity(0.78))
+                .font(AppFont.caption.monospacedDigit())
+                .foregroundStyle(AppColor.textSecondary)
         }
         .lineLimit(1)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(tint.opacity(0.10), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(0.28), lineWidth: 1))
+        .chipSurface()
         .help(pool.breakdownHelp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(pool.label) GPUs")
@@ -577,33 +573,32 @@ private struct FirstSnapshotPlaceholder: View {
     let onOpenFiles: () -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Spacing.groupLarge) {
             if presentation.showsProgress {
                 ProgressView()
                     .controlSize(.regular)
             } else {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .font(AppSymbol.emptyState)
+                    .foregroundStyle(AppColor.textSecondary)
             }
-            VStack(spacing: 5) {
+            VStack(spacing: Spacing.tight) {
                 Text(presentation.phase == .loadingFirstSnapshot
                     ? "Collecting the first \(session.displayName) snapshot…"
                     : "No \(session.displayName) snapshot yet")
-                    .font(.headline)
+                    .font(AppFont.bodyEmphasised)
                 Text("\(tab.title) appear\(tab == .storage || tab == .trends ? "s" : "") as soon as it lands. "
                     + "Terminal and Files already work over the live SSH session.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.supporting)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.item) {
                 Button(action: onOpenShell) {
                     Label("Open a shell", systemImage: "terminal")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
                 Button(action: onOpenFiles) {
                     Label("Browse files", systemImage: "folder")
                 }
@@ -611,25 +606,26 @@ private struct FirstSnapshotPlaceholder: View {
             }
             .disabled(!session.isLoggedIn)
         }
-        .padding(28)
+        .padding(Spacing.section)
         .frame(maxWidth: 520)
-        .dashboardCard(padding: 20, accent: session.profile.accent.color)
+        .groupSurface(padding: Spacing.groupLarge)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 // MARK: - Tab bar
 
-/// Custom pill switcher in the glass language, replacing the stock TabView.
+/// The tab switcher: segments on the group fill, the selected one on the
+/// neutral selection fill (never the cluster's colour), replacing the stock TabView.
 /// When the window is too narrow for every title it drops titles (keeping
 /// the selected one as long as possible) instead of breaking labels
 /// mid-word ("Parti-tions"); icon-only pills keep their title as tooltip and
 /// accessibility label.
 struct DashboardTabBar: View {
     @Binding var selection: DashboardTab
-    var accent: Color = AppTheme.gpu
     var badges: [DashboardTab: DashboardTabBadge] = [:]
     @Namespace private var pillNamespace
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -659,31 +655,23 @@ struct DashboardTabBar: View {
     }
 
     private func pills(titles: TitleMode) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.tight) {
             ForEach(DashboardTab.allCases) { tab in
                 DashboardTabPill(
                     tab: tab,
                     isSelected: selection == tab,
                     showsTitle: titles == .all || (titles == .selectedOnly && selection == tab),
                     badge: badges[tab],
-                    accent: accent,
                     namespace: pillNamespace
                 ) {
-                    withAnimation(AppTheme.softSpring) {
+                    withAnimation(AppMotion.spring) {
                         selection = tab
                     }
                 }
             }
         }
-        .padding(4)
-        .background {
-            Capsule()
-                .fill(.regularMaterial)
-                .overlay {
-                    Capsule()
-                        .stroke(AppTheme.border, lineWidth: 1)
-                }
-        }
+        .padding(Spacing.tight)
+        .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
         .fixedSize()
     }
 
@@ -695,14 +683,12 @@ struct DashboardTabBar: View {
     }
 }
 
-/// One pill of the tab switcher; hover shows a quiet fill on non-selected
-/// pills so the switcher matches the session-pill and quick-chip family.
+/// One segment of the tab switcher; hover shows the 5 % fill on the others.
 private struct DashboardTabPill: View {
     let tab: DashboardTab
     let isSelected: Bool
     let showsTitle: Bool
     let badge: DashboardTabBadge?
-    let accent: Color
     let namespace: Namespace.ID
     let action: () -> Void
 
@@ -711,7 +697,7 @@ private struct DashboardTabPill: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.iconToLabel) {
                 if showsTitle {
                     Label(tab.title, systemImage: tab.systemImage)
                 } else {
@@ -721,31 +707,27 @@ private struct DashboardTabPill: View {
                     badgeView(badge)
                 }
             }
-            .font(.callout.weight(isSelected ? .semibold : .regular))
-            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.72))
+            .font(AppFont.body.weight(isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? Color.primary : AppColor.textSecondary)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, showsTitle ? 14 : 11)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Spacing.group)
+            .padding(.vertical, Spacing.iconToLabel)
             .background {
                 if isSelected {
-                    Capsule()
-                        .fill(accent.opacity(0.16))
-                        .overlay {
-                            Capsule()
-                                .stroke(accent.opacity(0.35), lineWidth: 1)
-                        }
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(AppColor.selectionFill)
                         .matchedGeometryEffect(id: "dashboard-tab-pill", in: namespace)
                 } else if isHovered {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.06))
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(AppColor.hoverFill)
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .help(helpText)
     }
 
@@ -757,20 +739,20 @@ private struct DashboardTabPill: View {
         return text
     }
 
+    /// The tab's count, plain: secondary, or its status colour when the
+    /// figure signals health.
     private func badgeView(_ badge: DashboardTabBadge) -> some View {
-        let tint = badge.tone?.color ?? Color.primary
-        return HStack(spacing: 2) {
+        HStack(spacing: Spacing.hairline) {
             if let systemImage = badge.systemImage {
                 Image(systemName: systemImage)
-                    .font(.caption2.weight(.bold))
+                    .font(AppFont.caption.weight(.semibold))
             }
             Text(badge.text)
-                .font(.caption2.weight(.semibold).monospacedDigit())
+                .font(AppFont.caption.weight(.semibold).monospacedDigit())
         }
-        .foregroundStyle(badge.tone == nil ? Color.primary.opacity(0.75) : tint.legibleText(in: colorScheme))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 1.5)
-        .background((badge.tone == nil ? Color.primary.opacity(0.08) : tint.opacity(0.16)), in: Capsule())
+        .foregroundStyle(badge.tone.map { $0.color.legibleText(in: colorScheme) } ?? AppColor.textSecondary)
+        .padding(.horizontal, Spacing.iconToLabel)
+        .padding(.vertical, Spacing.hairline)
     }
 }
 
@@ -792,18 +774,18 @@ struct ConnectHeroView: View {
         let presentation = session.presentation
 
         VStack(spacing: 0) {
-            Spacer(minLength: 24)
+            Spacer(minLength: Spacing.section)
 
-            VStack(spacing: 18) {
+            VStack(spacing: Spacing.groupLarge) {
                 ClusterBadge(profile: session.profile, size: 72)
 
-                VStack(spacing: 6) {
+                VStack(spacing: Spacing.iconToLabel) {
                     Text(title(presentation))
-                        .font(.title.weight(.semibold))
+                        .font(AppFont.figure)
                         .multilineTextAlignment(.center)
                     Text("\(session.settings.hostname) · \(session.profile.tagline)")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.supporting)
+                        .foregroundStyle(AppColor.textSecondary)
                         .multilineTextAlignment(.center)
                 }
 
@@ -822,32 +804,32 @@ struct ConnectHeroView: View {
                 // not in the sidebar where they would otherwise appear.
                 ForEach(heroErrors, id: \.self) { error in
                     Text(error)
-                        .font(.caption.monospaced())
+                        .font(AppFont.identifier)
                         .foregroundStyle(Color.red.legibleText(in: colorScheme))
                         .textSelection(.enabled)
                         .frame(maxWidth: 480, alignment: .leading)
                         .lineLimit(8)
                 }
             }
-            .padding(28)
+            .padding(Spacing.section)
             .frame(maxWidth: 560)
-            .dashboardCard(padding: 24, accent: session.profile.accent.color)
+            .groupSurface(padding: Spacing.section)
 
-            Spacer(minLength: 24)
+            Spacer(minLength: Spacing.section)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(AppTheme.smoothEase, value: presentation.phase)
+        .animation(AppMotion.ease, value: presentation.phase)
     }
 
     @ViewBuilder
     private func phaseContent(_ presentation: ClusterPresentation) -> some View {
         switch presentation.phase {
         case .signingIn, .queued:
-            VStack(spacing: 12) {
-                progressCapsule(presentation.detail, tint: .orange)
+            VStack(spacing: Spacing.group) {
+                progressCapsule(presentation.detail)
                 Text(signInHint(presentation))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(role: .cancel) {
@@ -865,14 +847,14 @@ struct ConnectHeroView: View {
             // A probe is about to confirm (or rule out) a live master.
             // Offering Connect here would force a sign-in that tears that
             // master down and costs a Duo push.
-            progressCapsule(presentation.detail, tint: .green)
+            progressCapsule(presentation.detail)
         case .loadingFirstSnapshot:
-            progressCapsule(presentation.detail, tint: .green)
+            progressCapsule(presentation.detail)
         case .off(let hasCache):
-            VStack(spacing: 12) {
+            VStack(spacing: Spacing.group) {
                 Text(offDetail(hasCache: hasCache))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.supporting)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 440)
@@ -883,14 +865,13 @@ struct ConnectHeroView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(session.profile.accent.color)
                 .disabled(model.isAnyLoginActive)
             }
         case .paused:
-            VStack(spacing: 12) {
+            VStack(spacing: Spacing.group) {
                 Text(presentation.detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.supporting)
+                    .foregroundStyle(AppColor.textSecondary)
                 Button {
                     session.togglePause()
                 } label: {
@@ -898,7 +879,6 @@ struct ConnectHeroView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(session.profile.accent.color)
             }
         case .notConnected, .stale, .live:
             let guide = ConnectHeroSteps.make(
@@ -906,8 +886,8 @@ struct ConnectHeroView: View {
                 route: model.connectionRoute,
                 failureKind: session.lastRefreshFailure?.kind
             )
-            VStack(spacing: 18) {
-                VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: Spacing.groupLarge) {
+                VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                     ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
                         HeroStep(number: index + 1, title: step.title, detail: step.detail)
                     }
@@ -934,7 +914,6 @@ struct ConnectHeroView: View {
             Label("Connect to \(session.displayName)", systemImage: "person.crop.circle.badge.checkmark")
         }
         .controlSize(.large)
-        .tint(session.profile.accent.color)
         if isPrimary {
             button.buttonStyle(.borderedProminent)
         } else {
@@ -942,19 +921,16 @@ struct ConnectHeroView: View {
         }
     }
 
-    private func progressCapsule(_ text: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
+    private func progressCapsule(_ text: String) -> some View {
+        HStack(spacing: Spacing.item) {
             ProgressView()
                 .controlSize(.small)
             Text(text)
-                .font(.callout.weight(.medium))
+                .font(AppFont.bodyEmphasised)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(tint.opacity(0.12), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(0.25), lineWidth: 1))
-        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+        .chipSurface(horizontal: Spacing.groupLarge, vertical: Spacing.item)
+        .transition(AppMotion.appear)
     }
 
     private func title(_ presentation: ClusterPresentation) -> String {
@@ -1109,20 +1085,19 @@ private struct HeroStep: View {
     let detail: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Spacing.group) {
             Text("\(number)")
-                .font(.callout.monospacedDigit().weight(.bold))
-                .foregroundStyle(AppTheme.gpu)
+                .font(AppFont.bodyEmphasised.monospacedDigit())
+                .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 26, height: 26)
-                .background(AppTheme.gpu.opacity(0.14), in: Circle())
-                .overlay(Circle().stroke(AppTheme.gpu.opacity(0.28), lineWidth: 1))
+                .background(AppColor.selectionFill, in: Circle())
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text(title)
-                    .font(.callout.weight(.semibold))
+                    .font(AppFont.bodyEmphasised)
                 Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

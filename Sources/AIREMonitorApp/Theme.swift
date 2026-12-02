@@ -2,146 +2,164 @@ import HPCCore
 import AppKit
 import SwiftUI
 
-/// Shared design tokens for the Leeds HPC Monitor surfaces.
-/// Internal so the menu bar and future surfaces can reuse the same language.
-enum AppTheme {
-    static let pageBackground = Color(nsColor: .windowBackgroundColor)
-    static let panelBackground = Color(nsColor: .controlBackgroundColor)
-    static let border = Color.primary.opacity(0.08)
-    static let mutedFill = Color.primary.opacity(0.035)
-    static let cardShadow = Color.black.opacity(0.08)
-    /// Identity colours for the two resource kinds. They mark what a figure
-    /// is about (GPU or CPU, and the "in use" share of a meter) and never
-    /// encode health; health uses `StatusTone.color`.
-    static let gpu = Color.cyan
-    static let cpu = Color.teal
+// The app's shared surfaces and marks, built from the tokens in
+// DesignTokens.swift.
 
-    /// Capacity meter segments, shared by every GPU/CPU meter so "idle",
-    /// "stranded" and "unavailable" look the same on each screen.
-    /// Idle is the free share a new job could use.
-    static let idle = Color.green
-    /// Idle GPUs on nodes whose CPUs are all taken: idle-looking but
-    /// unusable, so a muted grey rather than green.
-    static let stranded = Color.gray.opacity(0.55)
-    /// Resources on nodes that accept no work. Grey (`StatusTone.unavailable`),
-    /// never red: red would read as "busy" next to a pressure-tinted meter.
-    static let unavailable = StatusTone.unavailable.color
-
-    static let softSpring = Animation.spring(response: 0.32, dampingFraction: 0.86)
-    static let smoothEase = Animation.easeInOut(duration: 0.22)
-
-    /// Top sheen used on glass cards; adapts so it stays visible on light backdrops.
-    static func glassSheen(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.55)
-    }
-
-    /// Leading edge of the card hairline; dark hairline in light mode, light in dark mode.
-    static func glassEdge(for scheme: ColorScheme, emphasized: Bool) -> Color {
-        if scheme == .dark {
-            return Color.white.opacity(emphasized ? 0.34 : 0.20)
-        }
-        return Color.black.opacity(emphasized ? 0.18 : 0.10)
-    }
-
-    /// Hairline used around chips and small controls.
-    static func chipStroke(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.09)
-    }
-}
-
+/// The plain window background behind every page and sheet.
 struct DashboardBackdrop: View {
     var body: some View {
-        ZStack {
-            AppTheme.pageBackground
-            LinearGradient(
-                colors: [
-                    Color.primary.opacity(0.035),
-                    AppTheme.gpu.opacity(0.035),
-                    Color.clear
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .allowsHitTesting(false)
-        }
+        AppColor.windowBackground
     }
 }
 
-struct GlassCardModifier: ViewModifier {
+// MARK: - Group surface
+
+private struct InsideGroupKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside a group: a group within it draws no chrome of its own.
+    var isInsideGroup: Bool {
+        get { self[InsideGroupKey.self] }
+        set { self[InsideGroupKey.self] = newValue }
+    }
+}
+
+/// The one container style, a "group": a plain fill (`AppColor.groupFill`)
+/// at radius 10, and no stroke (a hairline with Increase Contrast),
+/// gradient, shadow, tint or hover scale. A
+/// group inside a group draws nothing but its padding, so a card never
+/// shows inside a card: the inner one reads as part of the outer one,
+/// separated by spacing and dividers. Hover on an interactive group adds
+/// primary at 5 %, nothing else, nested or not.
+struct GroupSurface: ViewModifier {
     let padding: CGFloat
-    let cornerRadius: CGFloat
-    let accent: Color
     let isInteractive: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isInsideGroup) private var isInsideGroup
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
+        let shape = RoundedRectangle(cornerRadius: Radius.group, style: .continuous)
         content
             .padding(padding)
+            .environment(\.isInsideGroup, true)
             .background {
-                shape
-                    .fill(.regularMaterial)
-                    .overlay {
-                        shape
-                            .fill(accent.opacity(isHovered ? 0.095 : 0.045))
-                    }
-                    .overlay(alignment: .top) {
-                        LinearGradient(
-                            colors: [
-                                AppTheme.glassSheen(for: colorScheme).opacity(isHovered ? 1 : 0.72),
-                                AppTheme.glassSheen(for: colorScheme).opacity(0.04)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .clipShape(shape)
-                    }
+                if !isInsideGroup {
+                    shape.fill(AppColor.groupFill)
+                }
+                if isInteractive, isHovered {
+                    shape.fill(AppColor.hoverFill)
+                }
             }
             .overlay {
-                shape
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                AppTheme.glassEdge(for: colorScheme, emphasized: isHovered),
-                                AppTheme.border,
-                                accent.opacity(isHovered ? 0.24 : 0.10)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
+                // Increase Contrast: a hairline in the separator colour.
+                if ContrastRule.groupDrawsOutline(contrast: contrast, isInsideGroup: isInsideGroup) {
+                    shape.strokeBorder(AppColor.hairline, lineWidth: 1)
+                }
             }
-            .clipShape(shape)
             .contentShape(shape)
-            .shadow(color: AppTheme.cardShadow.opacity(isHovered ? 1 : 0.68), radius: isHovered ? 14 : 9, x: 0, y: isHovered ? 7 : 4)
-            .scaleEffect(isInteractive && isHovered ? 1.012 : 1)
             .onHover { hovering in
                 guard isInteractive else { return }
                 isHovered = hovering
             }
-            .animation(AppTheme.softSpring, value: isHovered)
     }
 }
 
 extension View {
-    func dashboardCard(padding: CGFloat = 12, accent: Color = .primary, isInteractive: Bool = false) -> some View {
-        modifier(
-            GlassCardModifier(
-                padding: padding,
-                cornerRadius: 10,
-                accent: accent,
-                isInteractive: isInteractive
-            )
-        )
+    /// Puts the view in a group (`GroupSurface`) with `padding` inside.
+    func groupSurface(padding: CGFloat = Spacing.group, isInteractive: Bool = false) -> some View {
+        modifier(GroupSurface(padding: padding, isInteractive: isInteractive))
+    }
+
+    /// The root of a sheet or popover: a plain page again, whatever group
+    /// presented it, so the sheet's own groups draw their fill.
+    func pageRoot() -> some View {
+        environment(\.isInsideGroup, false)
+    }
+}
+
+// MARK: - Chips and states
+
+/// A chip: secondary text on the group fill, radius 6, no outline. A
+/// selected chip takes the neutral selection fill; hover adds primary at
+/// 5 %. Only a value that is a status is coloured, by the chip's content.
+struct ChipSurface: ViewModifier {
+    var horizontalPadding: CGFloat
+    var verticalPadding: CGFloat
+    var isSelected = false
+    var isHovered = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        content
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background {
+                shape.fill(isSelected ? AppColor.selectionFill : AppColor.groupFill)
+                if isHovered {
+                    shape.fill(AppColor.hoverFill)
+                }
+            }
+            .contentShape(shape)
+    }
+}
+
+extension View {
+    /// A neutral chip (`ChipSurface`).
+    func chipSurface(
+        horizontal: CGFloat = Spacing.item,
+        vertical: CGFloat = Spacing.tight,
+        isSelected: Bool = false,
+        isHovered: Bool = false
+    ) -> some View {
+        modifier(ChipSurface(horizontalPadding: horizontal, verticalPadding: vertical, isSelected: isSelected, isHovered: isHovered))
+    }
+}
+
+/// A state as a 6 pt dot and its name in the status colour: the one shape
+/// of every state pill (job and node states, a partition's health, a
+/// cluster's connection). No capsule, fill or outline.
+struct StatusDotLabel: View {
+    let text: String
+    let color: Color
+    /// A glyph after the dot (a node flag), in the same colour.
+    var glyph: String?
+    /// A spinner in place of the dot while the state is in progress.
+    var showsProgress = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: Spacing.tight) {
+            if showsProgress {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Circle()
+                    .fill(color)
+                    .frame(width: 6, height: 6)
+            }
+            if let glyph {
+                Image(systemName: glyph)
+                    .foregroundStyle(color)
+                    .accessibilityHidden(true)
+            }
+            Text(text)
+                .foregroundStyle(color.legibleText(in: colorScheme))
+        }
+        .font(AppFont.caption)
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
 struct AppLogoMark: View {
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = Radius.group
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -173,49 +191,19 @@ struct AppLogoMark: View {
                     .scaledToFill()
             } else {
                 Image(systemName: "server.rack")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(AppTheme.gpu)
+                    .font(AppSymbol.placeholder)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(AppColor.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AppTheme.gpu.opacity(0.12))
+                    .background(AppColor.groupFill)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(AppTheme.chipStroke(for: colorScheme), lineWidth: 1)
+                .stroke(AppColor.hairline, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
         .accessibilityLabel("Leeds HPC Monitor logo")
-    }
-}
-
-// MARK: - Legible tinted text
-
-extension Color {
-    /// The colour to use for TEXT drawn in this tint. System tints (green,
-    /// orange, cyan…) are bright enough on dark backgrounds, but on light
-    /// ones they measure about 2:1, far below the 4.5:1 WCAG minimum — so in
-    /// light mode the tint is darkened until text in it reads at roughly
-    /// 6:1 even on a tint-washed chip, keeping its hue. Fills, strokes, meters and icons keep the plain
-    /// tint; only text needs this.
-    func legibleText(in scheme: ColorScheme) -> Color {
-        guard scheme == .light else {
-            return self
-        }
-        if self == .secondary {
-            return Color.primary.opacity(0.72)
-        }
-        if self == .primary {
-            return self
-        }
-        var resolved = NSColor(self)
-        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
-            resolved = NSColor(self).usingColorSpace(.sRGB) ?? NSColor(self)
-        }
-        guard let darker = resolved.blended(withFraction: 0.55, of: .black) else {
-            return self
-        }
-        return Color(nsColor: darker)
     }
 }
 

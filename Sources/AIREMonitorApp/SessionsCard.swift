@@ -11,10 +11,10 @@ struct SessionsCard: View {
     @State private var showsSharingDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle(title: "Sessions", subtitle: "Time since each sign-in")
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 Button("Renew all…") {
                     confirmation = model.renewConfirmation()
                 }
@@ -25,7 +25,7 @@ struct SessionsCard: View {
 
             // Ages tick by themselves; passes refresh the start times.
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                     ForEach(rows(now: context.date)) { row in
                         SessionAgeRow(row: row)
                     }
@@ -40,8 +40,8 @@ struct SessionsCard: View {
                 .help(model.isAwayModeOn ? Self.sharingLockedHelp : Self.sharingHelp)
             if model.isAwayModeOn {
                 Text(Self.sharingLockedNote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.shareSessions {
@@ -51,25 +51,25 @@ struct SessionsCard: View {
             Toggle("Sign in again after a drop", isOn: $model.reconnectAutomatically)
                 .toggleStyle(.checkbox)
                 .help(Self.reconnectHelp)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                 Toggle("Also while I'm away", isOn: $model.reconnectWhileAway)
                     .toggleStyle(.checkbox)
                     .disabled(!model.reconnectAutomatically)
                     .help(Self.awayHelp)
                 if model.isAwayModeOn {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                         QuietHoursControls(quietHours: $model.quietHours)
                         RetryWaitControl(minutes: $model.retryWaitMinutes)
                     }
-                    .padding(.leading, 20)
+                    .padding(.leading, Spacing.pageMargin)
                 }
             }
-            .padding(.leading, 20)
+            .padding(.leading, Spacing.pageMargin)
             if let readiness = readinessNote {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
                         Text(readiness)
-                            .font(.caption)
+                            .font(AppFont.caption)
                             .foregroundStyle(Color.orange.legibleText(in: colorScheme))
                             .fixedSize(horizontal: false, vertical: true)
                         if model.autoConnectReadiness.missing.contains(.keychainAccess) {
@@ -82,25 +82,25 @@ struct SessionsCard: View {
                     }
                     if let hint = model.keychainAllowHint {
                         Text(hint)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             Text(reconnectFootnote)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let budgetNote {
                 Text(budgetNote)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(Color.orange.legibleText(in: colorScheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.callout)
-        .dashboardCard()
+        .font(AppFont.body)
+        .groupSurface()
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -208,7 +208,7 @@ struct SessionsCard: View {
             if case .heldByOtherSession = $0.state { return true }
             return false
         }
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
             if report.sessions.isEmpty {
                 Text("Nothing to share until a session is live.")
             } else if linked.isEmpty {
@@ -222,18 +222,18 @@ struct SessionsCard: View {
             }
             DisclosureGroup(isExpanded: $showsSharingDetails) {
                 sharingDetails
-                    .padding(.top, 4)
+                    .padding(.top, Spacing.tight)
             } label: {
                 Text("Details")
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .font(AppFont.caption)
+        .foregroundStyle(AppColor.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private var sharingDetails: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
             ForEach(model.sharingReport.sessions) { status in
                 if let link = status.stableLinkPath {
                     Text("\(status.displayName): \((link as NSString).abbreviatingWithTildeInPath)")
@@ -335,7 +335,7 @@ struct RetryWaitControl: View {
     @Binding var minutes: Int
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Text("Try again after")
             Picker("Try again after", selection: $minutes) {
                 ForEach(PushBudget.retryWaitChoices, id: \.self) { choice in
@@ -357,8 +357,8 @@ struct QuietHoursControls: View {
     @Binding var quietHours: QuietHours
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            HStack(spacing: Spacing.iconToLabel) {
                 Toggle("Quiet hours", isOn: $quietHours.isEnabled)
                     .toggleStyle(.checkbox)
                     .fixedSize()
@@ -369,7 +369,7 @@ struct QuietHoursControls: View {
                     .fixedSize()
                     .disabled(!quietHours.isEnabled)
                 Text("to")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 DatePicker("Quiet hours end", selection: time(\.end), displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .datePickerStyle(.field)
@@ -377,8 +377,8 @@ struct QuietHoursControls: View {
                     .disabled(!quietHours.isEnabled)
             }
             Text(Self.caption(quietHours))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -411,18 +411,18 @@ private struct SessionAgeRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.item) {
             Circle()
                 .fill(color)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
             Text(row.name)
-                .font(.callout.weight(.medium))
+                .font(AppFont.bodyEmphasised)
                 .frame(minWidth: 52, alignment: .leading)
             Text(row.detail)
-                .font(.caption.monospacedDigit())
+                .font(AppFont.caption.monospacedDigit())
                 // Tinted text in light mode is darkened to stay readable.
-                .foregroundStyle(row.tone == .aging || row.tone == .dropped ? color.legibleText(in: colorScheme) : .secondary)
+                .foregroundStyle(row.tone == .aging || row.tone == .dropped ? color.legibleText(in: colorScheme) : AppColor.textSecondary)
                 // A drop says when, how long it lasted and what happens
                 // next ("waiting for you: 3 Duo pushes went unanswered").
                 .lineLimit(3)

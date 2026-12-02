@@ -71,34 +71,30 @@ enum SlurmState: Equatable {
         }
     }
 
-    /// Node occupancy is capacity, not health: idle green, mixed (partly
-    /// allocated) a lighter shade of allocated's blue, allocated blue — the
-    /// same "paler means partly used" ramp as the Nodes tab's GPU heatmap.
-    /// No occupancy state takes a status tone, so orange keeps meaning a
-    /// warning (a degraded partition, a full GPU pool) or a queued job
-    /// instead of matching half of a healthy fleet.
-    static let partlyAllocatedColor = Color(red: 0.40, green: 0.69, blue: 1.0)
-
+    /// Node occupancy is capacity, not health, in the capacity colours of
+    /// every meter: idle green, allocated the in-use colour, mixed (partly
+    /// allocated) a paler in-use — the same "paler means partly used" ramp
+    /// as the Nodes tab's GPU heatmap. No occupancy state takes a status
+    /// tone, so orange keeps meaning a warning (a degraded partition, a full
+    /// GPU pool) or a queued job instead of matching half of a healthy fleet.
     var color: Color {
         switch self {
         case .unavailable:
             // Grey, like every "accepts no work" figure (GPU meters, the
-            // Nodes tab badge, `AppTheme.unavailable`): a drained or down
+            // Nodes tab badge, `AppColor.unavailable`): a drained or down
             // node is out of the pool, not an alarm.
-            return AppTheme.unavailable
+            return AppColor.unavailable
         case .failed:
             return StatusTone.critical.color
         case .mixed:
-            return Self.partlyAllocatedColor
+            return AppColor.partlyInUse
         case .pending:
             return .orange
         case .suspended:
             return .yellow
         case .allocated:
-            return .blue
-        case .completing:
-            return .teal
-        case .running, .idle, .finished:
+            return AppColor.inUse
+        case .completing, .running, .idle, .finished:
             return .green
         case .unknown:
             return .secondary
@@ -282,34 +278,16 @@ func gpuText(_ node: NodeSummary) -> String {
 
 // MARK: - Status capsule
 
-/// The pill used for states the dashboards derive themselves (a held job, a
-/// partition's health), in the same capsule language as `StatePill`.
+/// The label for states the dashboards derive themselves (a held job, a
+/// partition's health): the same dot and status-coloured text as
+/// `StatePill`.
 struct StatusCapsule: View {
     let text: String
     let color: Color
     var help: String?
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.caption2.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background {
-                Capsule()
-                    .fill(.thinMaterial)
-                    .overlay {
-                        Capsule()
-                            .fill(color.opacity(0.14))
-                    }
-            }
-            .foregroundStyle(color)
-            .overlay(
-                Capsule()
-                    .stroke(color.opacity(0.20), lineWidth: 1)
-            )
-            .clipShape(Capsule())
-            .fixedSize()
+        StatusDotLabel(text: text, color: color)
             .help(help ?? "")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("State")

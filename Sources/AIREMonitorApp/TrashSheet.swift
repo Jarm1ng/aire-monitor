@@ -15,7 +15,7 @@ struct TrashSheet: View {
     @State private var confirmEmpty = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             header
             if let message = trash.message {
                 messageRow(message)
@@ -23,9 +23,10 @@ struct TrashSheet: View {
             content
             footer
         }
-        .padding(18)
+        .padding(Spacing.pageMargin)
         .frame(minWidth: 680, idealWidth: 760, minHeight: 480, idealHeight: 620)
         .background(DashboardBackdrop())
+        .pageRoot()
         .onAppear {
             trash.load()
         }
@@ -49,21 +50,18 @@ struct TrashSheet: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.red.opacity(0.12))
-                Image(systemName: "trash")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.red)
-            }
-            .frame(width: 46, height: 46)
+        HStack(alignment: .top, spacing: Spacing.group) {
+            Image(systemName: "trash")
+                .font(AppSymbol.placeholder)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(AppColor.textSecondary)
+                .frame(width: 46, height: 46)
             .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                HStack(spacing: Spacing.iconToLabel) {
                     Text("Trash on \(profile.displayName)")
-                        .font(.title3.weight(.semibold))
+                        .font(AppFont.sectionTitle)
                     ClusterBadge(profile: profile, size: 16)
                 }
                 Text(
@@ -71,8 +69,8 @@ struct TrashSheet: View {
                         + "\(FileBrowserModel.sharedHomeClusterList). Scratch and flash items wait beside where "
                         + "they were and keep counting against that quota until emptied."
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -90,12 +88,12 @@ struct TrashSheet: View {
     }
 
     private func messageRow(_ message: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.item) {
             Image(systemName: trash.messageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(trash.messageIsError ? Color.red : Color.green)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.caption)
+                .font(AppFont.caption)
                 .lineLimit(4)
                 .textSelection(.enabled)
             Spacer()
@@ -103,17 +101,14 @@ struct TrashSheet: View {
                 trash.dismissMessage()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(AppSymbol.control)
+                    .imageScale(.small)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss message")
         }
-        .padding(10)
-        .background(
-            (trash.messageIsError ? Color.red : Color.green).opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
+        .groupSurface(padding: Spacing.group)
     }
 
     // MARK: Content
@@ -121,26 +116,26 @@ struct TrashSheet: View {
     @ViewBuilder
     private var content: some View {
         if trash.isLoading && !trash.hasLoaded {
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.group) {
                 ProgressView()
                 Text("Looking for trashed items on \(profile.displayName)…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if trash.runs.isEmpty {
-            VStack(spacing: 8) {
+            VStack(spacing: Spacing.item) {
                 Image(systemName: "trash.slash")
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .font(AppSymbol.emptyState)
+                    .foregroundStyle(AppColor.textSecondary)
                 Text("The trash is empty")
-                    .font(.headline)
+                    .font(AppFont.bodyEmphasised)
                 Text(
                     "Trash folders that older versions created beside scratch items are not tracked; "
                         + "show hidden files in the browser to find any \(RemoteFileService.trashDirectoryName) folders."
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             }
@@ -148,7 +143,7 @@ struct TrashSheet: View {
             .accessibilityElement(children: .combine)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: Spacing.group) {
                     ForEach(trash.runs) { run in
                         TrashRunCard(
                             run: run,
@@ -169,7 +164,7 @@ struct TrashSheet: View {
                         )
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, Spacing.hairline)
             }
         }
     }
@@ -186,10 +181,10 @@ struct TrashSheet: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.item) {
             Text(summary)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption.monospacedDigit())
+                .foregroundStyle(AppColor.textSecondary)
             if trash.isLoading && trash.hasLoaded {
                 ProgressView()
                     .controlSize(.mini)
@@ -275,17 +270,17 @@ private struct TrashRunCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
                 Image(systemName: run.location == .home ? "house" : "externaldrive")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
                     Text(title)
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                     Text(location)
-                        .font(run.location == .home ? .caption : .caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(run.location == .home ? AppFont.caption : AppFont.identifier)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(run.directory)
@@ -323,39 +318,39 @@ private struct TrashRunCard: View {
 
             if let error = run.error {
                 Text(error)
-                    .font(.caption)
+                    .font(AppFont.caption)
                     .foregroundStyle(run.isReachable ? Color.red : StatusTone.warning.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 ForEach(shownItems) { item in
                     itemRow(item)
                 }
                 if run.items.count > Self.collapsedCount {
                     Button(isExpanded ? "Show fewer" : "Show \(run.items.count - Self.collapsedCount) more") {
-                        withAnimation(AppTheme.smoothEase) {
+                        withAnimation(AppMotion.ease) {
                             isExpanded.toggle()
                         }
                     }
                     .buttonStyle(.link)
-                    .font(.caption)
+                    .font(AppFont.caption)
                 }
                 if run.itemCount > run.items.count {
                     Text("and \(run.itemCount - run.items.count) more — use Show to see them all")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 if !run.hasManifest, run.itemCount > 0 {
                     Text("Trashed by an older version: the original locations were not recorded, so restore with mv in a shell.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
             }
-            .padding(.leading, 24)
+            .padding(.leading, Spacing.section)
         }
-        .dashboardCard(padding: 12, accent: run.location == .home ? .orange : .red)
+        .groupSurface(padding: Spacing.group)
         .accessibilityElement(children: .contain)
     }
 
@@ -378,19 +373,19 @@ private struct TrashRunCard: View {
     }
 
     private func itemRow(_ item: TrashRun.Item) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             Image(systemName: item.isDirectory ? "folder" : "doc")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 14)
                 .accessibilityHidden(true)
             Text(item.name)
-                .font(.caption)
+                .font(AppFont.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let original = item.originalPath {
                 Text("from \((original as NSString).deletingLastPathComponent)")
-                    .font(.caption2.monospaced())
+                    .font(AppFont.identifier)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -402,7 +397,7 @@ private struct TrashRunCard: View {
                     onRestore([item])
                 }
                 .buttonStyle(.link)
-                .font(.caption)
+                .font(AppFont.caption)
                 .disabled(isBusy)
                 .accessibilityLabel("Restore \(item.name)")
             }

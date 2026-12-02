@@ -33,17 +33,17 @@ struct OverviewDashboard: View {
         let digest = OverviewDigest(sessions: model.sessions)
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                 header(digest)
 
                 if !digest.attention.isEmpty {
                     OverviewAttentionPanel(lines: digest.attention, onOpen: openCluster)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(AppMotion.slide(.top))
                 }
 
                 jobsSection(digest)
 
-                OverviewAdaptiveGrid(minimumColumnWidth: 400, spacing: 12) {
+                OverviewAdaptiveGrid(minimumColumnWidth: 400, spacing: Spacing.group) {
                     ForEach(model.sessions) { session in
                         ClusterOverviewCard(
                             model: model,
@@ -53,11 +53,11 @@ struct OverviewDashboard: View {
                     }
                 }
             }
-            .padding(18)
+            .padding(Spacing.pageMargin)
         }
-        .animation(AppTheme.smoothEase, value: digest.reporting.count)
-        .animation(AppTheme.smoothEase, value: digest.attention.count)
-        .animation(AppTheme.smoothEase, value: showAllJobs)
+        .animation(AppMotion.ease, value: digest.reporting.count)
+        .animation(AppMotion.ease, value: digest.attention.count)
+        .animation(AppMotion.ease, value: showAllJobs)
         .sessionActionConfirmation($confirmation, model: model)
     }
 
@@ -71,8 +71,7 @@ struct OverviewDashboard: View {
             PageHeader(
                 title: "Overview",
                 subtitle: digest.summary(now: context.date),
-                systemImage: "rectangle.3.group",
-                accent: AppTheme.gpu
+                systemImage: "rectangle.3.group"
             ) {
                 refreshAllButton
             }
@@ -83,7 +82,7 @@ struct OverviewDashboard: View {
         Button {
             model.refreshAll()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.iconToLabel) {
                 if model.isAnyRefreshing {
                     ProgressView()
                         .controlSize(.small)
@@ -108,7 +107,7 @@ struct OverviewDashboard: View {
 
     @ViewBuilder
     private func jobsSection(_ digest: OverviewDigest) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             OverviewJobsHeader(digest: digest)
 
             if digest.reporting.isEmpty {
@@ -142,14 +141,14 @@ struct OverviewDashboard: View {
                             showAllJobs.toggle()
                         }
                         .buttonStyle(.link)
-                        .font(.caption)
-                        .padding(.vertical, 8)
+                        .font(AppFont.caption)
+                        .padding(.vertical, Spacing.item)
                         .help(digest.rowsStandForMoreJobs
                             ? "A queued array remainder is one row standing for all of its tasks, so there are fewer rows than jobs."
                             : "")
                     }
                 }
-                .dashboardCard(padding: 6, accent: .blue)
+                .groupSurface(padding: Spacing.iconToLabel)
             }
         }
     }
@@ -177,22 +176,22 @@ private struct OverviewNotice: View {
     let detail: String
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: Spacing.group) {
             Image(systemName: systemImage)
-                .font(.title3.weight(.medium))
-                .foregroundStyle(.secondary)
+                .font(AppFont.sectionTitle)
+                .foregroundStyle(AppColor.textSecondary)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text(title)
-                    .font(.callout.weight(.semibold))
+                    .font(AppFont.bodyEmphasised)
                 Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .dashboardCard(padding: 14, accent: .secondary)
+        .groupSurface(padding: Spacing.group)
         .accessibilityElement(children: .combine)
     }
 }
@@ -208,15 +207,15 @@ private struct OverviewAttentionPanel: View {
     let onOpen: (ClusterID, DashboardTab?) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             Label("Needs attention", systemImage: "exclamationmark.circle")
-                .font(.subheadline.weight(.semibold))
+                .font(AppFont.bodyEmphasised)
 
             ForEach(lines) { line in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    ClusterTitle(profile: line.profile, font: .callout.weight(.semibold))
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
+                    ClusterTitle(profile: line.profile, font: AppFont.bodyEmphasised)
                         .frame(minWidth: 90, alignment: .leading)
-                    OverviewFlowLayout(spacing: 6, lineSpacing: 6) {
+                    OverviewFlowLayout(spacing: Spacing.iconToLabel, lineSpacing: Spacing.iconToLabel) {
                         ForEach(line.items) { item in
                             OverviewAttentionChip(item: item) {
                                 onOpen(line.profile.id, item.tab)
@@ -227,7 +226,7 @@ private struct OverviewAttentionPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard(accent: .orange)
+        .groupSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Needs attention")
     }
@@ -242,24 +241,19 @@ private struct OverviewAttentionChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: Spacing.iconToLabel) {
                 Image(systemName: item.systemImage)
-                    .font(.caption.weight(.semibold))
                     .foregroundStyle(item.tone.color)
                 Text(item.text)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(item.tone.color.legibleText(in: colorScheme))
+                    .foregroundStyle(.primary)
             }
+            .font(AppFont.caption)
             .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(item.tone.color.opacity(isHovered ? 0.18 : 0.11), in: Capsule())
-            .overlay(Capsule().stroke(item.tone.color.opacity(0.30), lineWidth: 1))
-            .contentShape(Capsule())
+            .chipSurface(horizontal: Spacing.item, vertical: Spacing.tight, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .help(item.help)
         .accessibilityLabel(item.text)
         .accessibilityHint(item.help)
@@ -284,10 +278,9 @@ struct ClusterOverviewCard: View {
 
     var body: some View {
         let presentation = session.presentation
-        let accent = session.profile.accent.color
         let snapshot = session.isEnabled ? session.snapshot : nil
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             header(presentation)
 
             if session.isEnabled, let error = session.errorMessage, !error.isEmpty {
@@ -308,12 +301,12 @@ struct ClusterOverviewCard: View {
             // the footers line up and the placeholder keeps its own height.
             Spacer(minLength: 0)
 
-            footer(presentation, showsFigures: snapshot != nil, accent: accent)
+            footer(presentation, showsFigures: snapshot != nil)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dashboardCard(padding: 16, accent: accent)
-        .animation(AppTheme.smoothEase, value: presentation.phase)
-        .animation(AppTheme.smoothEase, value: session.snapshot == nil)
+        .groupSurface(padding: Spacing.groupLarge)
+        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.ease, value: session.snapshot == nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.displayName) cluster")
     }
@@ -328,28 +321,28 @@ struct ClusterOverviewCard: View {
     // MARK: Header
 
     private func header(_ presentation: ClusterPresentation) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: Spacing.group) {
             ClusterBadge(profile: session.profile, size: 38)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text(session.displayName)
-                    .font(.title3.weight(.semibold))
+                    .font(AppFont.sectionTitle)
                 Text(hostname)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.identifier)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 Text(session.profile.tagline)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .help(session.profile.tagline)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.item)
 
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: Spacing.iconToLabel) {
                 ConnectionStatePill(presentation: presentation)
                 if session.isEnabled, let collectedAt = session.snapshot?.collectedAt, !collectedAt.isEmpty {
                     StalenessBadge(collectedAt: collectedAt)
@@ -366,7 +359,7 @@ struct ClusterOverviewCard: View {
             .first
             .map(String.init) ?? error
         return Label(firstLine, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption)
+            .font(AppFont.caption)
             .foregroundStyle(Color.red.legibleText(in: colorScheme))
             .lineLimit(2)
             .help(error)
@@ -397,7 +390,6 @@ struct ClusterOverviewCard: View {
                     Label("Turn on", systemImage: "power")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
                 .disabled(model.isAnyLoginActive)
                 .help("Start monitoring \(name)")
             }
@@ -449,7 +441,6 @@ struct ClusterOverviewCard: View {
                     Label("Resume", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
             }
         case .notConnected, .stale, .live:
             OverviewCardPlaceholder(
@@ -462,7 +453,6 @@ struct ClusterOverviewCard: View {
                     Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
                 .help("Sign in to \(name) with the account in the sidebar")
             }
         }
@@ -470,28 +460,28 @@ struct ClusterOverviewCard: View {
 
     // MARK: Footer
 
-    private func footer(_ presentation: ClusterPresentation, showsFigures: Bool, accent: Color) -> some View {
-        VStack(spacing: 10) {
+    private func footer(_ presentation: ClusterPresentation, showsFigures: Bool) -> some View {
+        VStack(spacing: Spacing.group) {
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 // The status line belongs to the figures, and only when it
                 // adds something: while live, "Last refresh 11:30" would just
                 // repeat the age badge in the header; a placeholder has
                 // already said everything there is to say.
                 if showsFigures, presentation.phase != .live {
                     Text(session.isPaused ? session.pausedStatusText : session.statusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(session.statusMessage)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
 
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.item) {
                     if showsFigures, let action = presentation.primaryAction {
-                        primaryButton(action, accent: accent)
+                        primaryButton(action)
                     }
                     Button {
                         model.selection = .cluster(session.id)
@@ -507,14 +497,13 @@ struct ClusterOverviewCard: View {
     }
 
     @ViewBuilder
-    private func primaryButton(_ action: ClusterPresentation.Action, accent: Color) -> some View {
+    private func primaryButton(_ action: ClusterPresentation.Action) -> some View {
         switch action {
         case .connect:
             Button(action: onConnect) {
                 Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent)
             .help("Sign in to \(session.displayName) with the account in the sidebar")
         case .resume:
             Button {
@@ -523,7 +512,6 @@ struct ClusterOverviewCard: View {
                 Label("Resume", systemImage: "play.fill")
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent)
             .help("Resume background refreshes for \(session.displayName)")
         case .turnOn:
             Button {
@@ -532,7 +520,6 @@ struct ClusterOverviewCard: View {
                 Label("Turn on", systemImage: "power")
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent)
             .help("Start monitoring \(session.displayName)")
         }
     }
@@ -549,29 +536,29 @@ private struct OverviewCardPlaceholder<Action: View>: View {
     @ViewBuilder let action: Action
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: Spacing.group) {
             ZStack {
                 Circle()
-                    .fill(Color.primary.opacity(0.06))
+                    .fill(Color.primary.opacity(Opacity.groupFillStrong))
                 if showsProgress {
                     ProgressView()
                         .controlSize(.small)
                 } else {
                     Image(systemName: systemImage)
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .font(AppSymbol.placeholder)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
             }
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.item) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
                     Text(title)
-                        .font(.headline)
+                        .font(AppFont.bodyEmphasised)
                     Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -579,13 +566,9 @@ private struct OverviewCardPlaceholder<Action: View>: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(Spacing.groupLarge)
         .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
     }
 }
@@ -598,8 +581,8 @@ private struct OverviewClusterFigures: View {
     let stats: OverviewClusterStats
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
+            Grid(horizontalSpacing: Spacing.item, verticalSpacing: Spacing.item) {
                 GridRow {
                     jobsTile
                     OverviewGPUTile(stats: stats)
@@ -614,28 +597,26 @@ private struct OverviewClusterFigures: View {
             // of inflating the tiles.
             .fixedSize(horizontal: false, vertical: true)
 
-            OverviewFlowLayout(spacing: 6, lineSpacing: 6) {
+            OverviewFlowLayout(spacing: Spacing.iconToLabel, lineSpacing: Spacing.iconToLabel) {
                 if let walltime = stats.walltime {
                     InfoChip(
                         label: "Max walltime",
                         value: walltime.display,
-                        systemImage: "hourglass",
-                        color: profile.accent.color
+                        systemImage: "hourglass"
                     )
                     .help(walltime.detail)
                 }
                 InfoChip(
                     label: "Partitions",
                     value: "\(stats.partitionCount)",
-                    systemImage: "square.grid.2x2",
-                    color: .purple
+                    systemImage: "square.grid.2x2"
                 )
                 if !snapshot.warnings.isEmpty {
                     InfoChip(
                         label: "Collector warnings",
                         value: "\(snapshot.warnings.count)",
                         systemImage: "exclamationmark.triangle",
-                        color: .orange
+                        tone: .warning
                     )
                     .help(snapshot.warnings.joined(separator: "\n"))
                 }
@@ -659,23 +640,22 @@ private struct OverviewClusterFigures: View {
         return OverviewStatTile(
             title: "My jobs",
             systemImage: "list.bullet.rectangle",
-            accent: .blue,
             value: "\(counts.running)",
-            valueColor: AppTheme.idle,
+            valueColor: AppColor.idle,
             unit: "running",
             caption: caption,
             help: "Array backlogs count every queued task."
         ) {
             SegmentedMeter(
                 segments: [
-                    MeterSegment(id: "Running", value: counts.running, color: AppTheme.idle),
+                    MeterSegment(id: "Running", value: counts.running, color: AppColor.idle),
                     MeterSegment(id: "Pending", value: counts.pending, color: .orange),
                     // Grey, as on the Jobs tab's queue mix: a held job will
                     // not start, and yellow is the Suspended colour.
                     MeterSegment(id: "Held", value: counts.held, color: .gray),
-                    MeterSegment(id: "Other", value: counts.other, color: Color.secondary.opacity(0.65))
+                    MeterSegment(id: "Other", value: counts.other, color: Color.secondary.opacity(Opacity.dimmed))
                 ],
-                height: 5
+                height: MeterSize.primary
             )
         }
     }
@@ -686,30 +666,28 @@ private struct OverviewClusterFigures: View {
             OverviewStatTile(
                 title: "Idle CPU cores",
                 systemImage: "cpu",
-                accent: AppTheme.cpu,
                 value: missingValuePlaceholder,
                 unit: nil,
                 caption: stats.nodeCount == 0 ? "No node data in this snapshot" : "No available CPU nodes reported"
             ) {
-                SegmentedMeter(segments: [], height: 5)
+                SegmentedMeter(segments: [], height: MeterSize.primary)
             }
         } else {
             OverviewStatTile(
                 title: "Idle CPU cores",
                 systemImage: "cpu",
-                accent: AppTheme.cpu,
                 value: stats.cpuIdle.formatted(),
-                valueColor: stats.cpuIdle > 0 ? AppTheme.idle : .orange,
+                valueColor: stats.cpuIdle > 0 ? AppColor.idle : .orange,
                 unit: "of \(stats.cpuTotal.formatted())",
                 caption: "on \(stats.cpuNodesReporting) available CPU node\(stats.cpuNodesReporting == 1 ? "" : "s")",
                 help: "Cores on CPU nodes that accept work. GPU nodes' cores are left out: they exist to feed their GPUs."
             ) {
                 SegmentedMeter(
                     segments: [
-                        MeterSegment(id: "Idle", value: stats.cpuIdle, color: AppTheme.idle),
-                        MeterSegment(id: "Busy", value: max(stats.cpuTotal - stats.cpuIdle, 0), color: AppTheme.cpu)
+                        MeterSegment(id: "Idle", value: stats.cpuIdle, color: AppColor.idle),
+                        MeterSegment(id: "Busy", value: max(stats.cpuTotal - stats.cpuIdle, 0), color: AppColor.inUse)
                     ],
-                    height: 5
+                    height: MeterSize.primary
                 )
             }
         }
@@ -720,7 +698,7 @@ private struct OverviewClusterFigures: View {
         return OverviewStatTile(
             title: "Unavailable nodes",
             systemImage: unavailable > 0 ? "exclamationmark.triangle" : "checkmark.seal",
-            accent: unavailable > 0 ? StatusTone.warning.color : StatusTone.normal.color,
+            tone: unavailable > 0 ? StatusTone.warning.color : StatusTone.normal.color,
             value: stats.nodeCount == 0 ? missingValuePlaceholder : "\(unavailable)",
             unit: stats.nodeCount == 0 ? nil : "of \(stats.nodeCount)",
             caption: stats.nodeCount == 0
@@ -731,9 +709,9 @@ private struct OverviewClusterFigures: View {
             SegmentedMeter(
                 segments: [
                     MeterSegment(id: "Available", value: stats.nodeCount - unavailable, color: StatusTone.normal.color),
-                    MeterSegment(id: "Unavailable", value: unavailable, color: AppTheme.unavailable)
+                    .unavailable(value: unavailable)
                 ],
-                height: 5
+                height: MeterSize.primary
             )
         }
     }
@@ -742,32 +720,27 @@ private struct OverviewClusterFigures: View {
 
     private var storageSection: some View {
         let storage = snapshot.sortedStorage
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: Spacing.group) {
             HStack(alignment: .firstTextBaseline) {
                 Label("Storage", systemImage: "internaldrive")
-                    .font(.subheadline.weight(.semibold))
+                    .font(AppFont.bodyEmphasised)
                 Spacer()
                 Text(storage.count == 1 ? "1 space" : "\(storage.count) spaces")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
             }
 
             if storage.isEmpty {
                 Text("No storage figures in this snapshot yet.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
             } else {
                 ForEach(storage) { item in
                     OverviewStorageRow(item: item)
                 }
             }
         }
-        .padding(10)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: Spacing.group)
     }
 }
 
@@ -785,36 +758,33 @@ private struct OverviewGPUTile: View {
             OverviewStatTile(
                 title: "Idle GPUs",
                 systemImage: "memorychip",
-                accent: AppTheme.gpu,
                 value: missingValuePlaceholder,
                 unit: nil,
                 caption: "No node data in this snapshot"
             ) {
-                SegmentedMeter(segments: [], height: 5)
+                SegmentedMeter(segments: [], height: MeterSize.primary)
             }
         } else if fleet.isEmpty {
             OverviewStatTile(
                 title: "Idle GPUs",
                 systemImage: "memorychip",
-                accent: AppTheme.gpu,
                 value: "None",
                 unit: nil,
                 caption: "No GPU nodes reported"
             ) {
-                SegmentedMeter(segments: [], height: 5)
+                SegmentedMeter(segments: [], height: MeterSize.primary)
             }
         } else if fleet.pools.count == 1, let pool = fleet.primary {
             OverviewStatTile(
                 title: "Idle \(pool.label) GPUs",
                 systemImage: "memorychip",
-                accent: AppTheme.gpu,
                 value: pool.idleFigure,
                 valueColor: pool.idleTint,
                 unit: "of \(pool.total)",
                 caption: pool.capacityCaption,
                 help: pool.breakdownHelp
             ) {
-                GPUPoolMeter(pool: pool, height: 5)
+                GPUPoolMeter(pool: pool, height: MeterSize.primary)
             }
         } else {
             OverviewGPUPoolsTile(fleet: fleet)
@@ -839,14 +809,14 @@ private struct OverviewGPUPoolsTile: View {
     var body: some View {
         let shown = Array(fleet.pools.prefix(Self.maximumRows))
         let hidden = fleet.pools.count - shown.count
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+            HStack(spacing: Spacing.iconToLabel) {
                 Image(systemName: "memorychip")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.gpu)
+                    .font(AppFont.caption.weight(.semibold))
+                    .foregroundStyle(AppColor.textSecondary)
                 Text("Idle GPUs by model")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
             ViewThatFits(in: .horizontal) {
@@ -855,24 +825,20 @@ private struct OverviewGPUPoolsTile: View {
             }
             if hidden > 0 {
                 Text("+\(hidden) more model\(hidden == 1 ? "" : "s")")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(fleet.pools.dropFirst(shown.count).map(\.idleFigureSummary).joined(separator: "\n"))
             }
         }
-        .padding(10)
+        .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Idle GPUs by model")
     }
 
     private func rows(_ pools: [GPUPool], captionBeside: Bool) -> some View {
-        VStack(alignment: .leading, spacing: captionBeside ? 6 : 8) {
+        VStack(alignment: .leading, spacing: captionBeside ? Spacing.iconToLabel : Spacing.item) {
             ForEach(pools) { pool in
                 row(pool, captionBeside: captionBeside)
             }
@@ -880,24 +846,24 @@ private struct OverviewGPUPoolsTile: View {
     }
 
     private func row(_ pool: GPUPool, captionBeside: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
                 Text(pool.label)
-                    .font(.caption.weight(.semibold))
+                    .font(AppFont.caption.weight(.semibold))
                     .frame(minWidth: 38, alignment: .leading)
                 Text(pool.idleFigure)
-                    .font(.callout.monospacedDigit().weight(.semibold))
+                    .font(AppFont.bodyEmphasised.monospacedDigit())
                     .foregroundStyle(pool.idleTint.legibleText(in: colorScheme))
                 Text("of \(pool.total)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
                 if captionBeside {
-                    Spacer(minLength: 8)
+                    Spacer(minLength: Spacing.item)
                     caption(pool)
                         .fixedSize()
                 }
             }
-            GPUPoolMeter(pool: pool, height: 4)
+            GPUPoolMeter(pool: pool, height: MeterSize.row)
             if !captionBeside {
                 caption(pool)
                     .fixedSize(horizontal: false, vertical: true)
@@ -911,8 +877,8 @@ private struct OverviewGPUPoolsTile: View {
 
     private func caption(_ pool: GPUPool) -> some View {
         Text(pool.capacityCaption)
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption.monospacedDigit())
+            .foregroundStyle(AppColor.textSecondary)
     }
 }
 
@@ -922,33 +888,35 @@ private struct OverviewGPUPoolsTile: View {
 /// both.
 struct GPUPoolMeter: View {
     let pool: GPUPool
-    var height: CGFloat = 5
+    var height: CGFloat = MeterSize.primary
+
+    nonisolated static func segments(_ pool: GPUPool) -> [MeterSegment] {
+        [
+            MeterSegment(id: "Idle", value: pool.idle, color: AppColor.idle),
+            MeterSegment(id: "In use", value: pool.allocated, color: AppColor.inUse),
+            MeterSegment(id: "Stranded", value: pool.stranded, color: AppColor.stranded),
+            .unavailable(value: pool.unavailable),
+            MeterSegment(id: "Unknown", value: pool.unknown, color: AppColor.unknown)
+        ]
+    }
 
     var body: some View {
-        SegmentedMeter(
-            segments: [
-                MeterSegment(id: "Idle", value: pool.idle, color: AppTheme.idle),
-                MeterSegment(id: "In use", value: pool.allocated, color: AppTheme.gpu),
-                MeterSegment(id: "Stranded", value: pool.stranded, color: AppTheme.stranded),
-                MeterSegment(id: "Unavailable", value: pool.unavailable, color: AppTheme.unavailable),
-                MeterSegment(id: "Unknown", value: pool.unknown, color: Color.primary.opacity(0.12))
-            ],
-            height: height
-        )
+        SegmentedMeter(segments: Self.segments(pool), height: height)
     }
 }
 
-/// Compact metric used inside a cluster card. MetricView carries its own
-/// glass card, which would nest card-in-card here, so this uses the lighter
-/// thin-material tile the job pulse panel uses.
+/// Compact metric inside a cluster card: a group, so inside the card it
+/// draws no chrome of its own.
 private struct OverviewStatTile<Accessory: View>: View {
     let title: String
     let systemImage: String
-    let accent: Color
+    /// The status colour of the icon (and the figure), when the tile states
+    /// a status; nil for a plain figure.
+    var tone: Color?
     let value: String
     /// Colour of the headline number: the colour of the meter segment it
     /// counts (green for idle), so number and bar never disagree. Defaults
-    /// to the tile accent.
+    /// to the tone, then to the primary colour.
     var valueColor: Color?
     let unit: String?
     let caption: String
@@ -960,7 +928,7 @@ private struct OverviewStatTile<Accessory: View>: View {
     init(
         title: String,
         systemImage: String,
-        accent: Color,
+        tone: Color? = nil,
         value: String,
         valueColor: Color? = nil,
         unit: String?,
@@ -970,7 +938,7 @@ private struct OverviewStatTile<Accessory: View>: View {
     ) {
         self.title = title
         self.systemImage = systemImage
-        self.accent = accent
+        self.tone = tone
         self.value = value
         self.valueColor = valueColor
         self.unit = unit
@@ -980,41 +948,37 @@ private struct OverviewStatTile<Accessory: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            HStack(spacing: Spacing.iconToLabel) {
                 Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
+                    .font(AppFont.caption.weight(.semibold))
+                    .foregroundStyle(tone ?? AppColor.textSecondary)
                 Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
                 Text(value)
-                    .font(.title3.monospacedDigit().weight(.semibold))
-                    .foregroundStyle((valueColor ?? accent).legibleText(in: colorScheme))
+                    .font(AppFont.sectionTitle.monospacedDigit())
+                    .foregroundStyle((valueColor ?? tone ?? Color.primary).legibleText(in: colorScheme))
                 if let unit {
                     Text(unit)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption.monospacedDigit())
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                 }
             }
             accessory
             Text(caption)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
         }
-        .padding(10)
+        .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
-        .animation(AppTheme.softSpring, value: value)
+        .groupSurface(padding: 0)
+        .animation(AppMotion.spring, value: value)
         .help(help ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
@@ -1041,28 +1005,23 @@ private struct OverviewStorageRow: View {
         let tone = item.usageTone
         let quotaCaption = OverviewFormat.quotaCaption(item)
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+            HStack(alignment: .top, spacing: Spacing.item) {
                 Image(systemName: kind.systemImage)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(kind.color)
+                    .font(AppFont.bodyEmphasised)
+                    .foregroundStyle(AppColor.textSecondary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
+                    HStack(spacing: Spacing.iconToLabel) {
                         Text(item.label)
-                            .font(.callout.weight(.semibold))
+                            .font(AppFont.bodyEmphasised)
                         if item.overQuota == true {
-                            Text("Over quota")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.red.legibleText(in: colorScheme))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Color.red.opacity(0.12), in: Capsule())
+                            StatusDotLabel(text: "Over quota", color: StatusTone.critical.color)
                         }
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: Spacing.iconToLabel) {
                         if let quotaCaption {
                             Text(quotaCaption)
                         }
@@ -1070,34 +1029,34 @@ private struct OverviewStorageRow: View {
                             Label("shared by all clusters", systemImage: "link")
                         }
                     }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
 
-                VStack(alignment: .trailing, spacing: 2) {
+                VStack(alignment: .trailing, spacing: Spacing.hairline) {
                     Text(OverviewFormat.usageText(item))
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .font(AppFont.caption.monospacedDigit().weight(.semibold))
                         .lineLimit(1)
-                    HStack(spacing: 3) {
+                    HStack(spacing: Spacing.tight) {
                         if tone == .warning || tone == .critical {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption2)
+                                .font(AppFont.caption)
                                 .foregroundStyle(tone.color)
                                 .accessibilityHidden(true)
                         }
                         Text(percentText(percent))
-                            .font(.caption2.monospacedDigit().weight(.medium))
+                            .font(AppFont.caption.monospacedDigit().weight(.medium))
                             .foregroundStyle(tone == .normal || tone == .unavailable
-                                ? Color.secondary
+                                ? AppColor.textSecondary
                                 : tone.color.legibleText(in: colorScheme))
                     }
                 }
             }
 
-            OverviewUsageBar(fraction: percent.map { $0 / 100 }, color: tone.color)
+            CapsuleMeter(fraction: percent.map { $0 / 100 }, color: tone.color, height: MeterSize.row)
         }
         .help(helpText(quotaCaption: quotaCaption))
         .accessibilityElement(children: .ignore)
@@ -1134,47 +1093,24 @@ private struct OverviewStorageRow: View {
     }
 }
 
-/// Thin capsule usage bar; an unknown fraction shows only the track.
-private struct OverviewUsageBar: View {
-    let fraction: Double?
-    let color: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(AppTheme.mutedFill)
-                if let fraction {
-                    Capsule()
-                        .fill(color.gradient)
-                        .frame(width: max(proxy.size.width * min(max(fraction, 0), 1), fraction > 0 ? 4 : 0))
-                }
-            }
-        }
-        .frame(height: 6)
-        .animation(AppTheme.softSpring, value: fraction)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Combined jobs
 
 private struct OverviewJobsHeader: View {
     let digest: OverviewDigest
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.item) {
             HStack(alignment: .firstTextBaseline) {
                 Text("My jobs across clusters")
-                    .font(.headline)
+                    .font(AppFont.sectionTitle)
                 Spacer()
                 Text(digest.jobsSubtitle)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
             }
             // What the list covers, per cluster, so a missing cluster is
             // visibly missing rather than silently contributing zero jobs.
-            OverviewFlowLayout(spacing: 6, lineSpacing: 6) {
+            OverviewFlowLayout(spacing: Spacing.iconToLabel, lineSpacing: Spacing.iconToLabel) {
                 ForEach(digest.reporting) { report in
                     OverviewClusterTag(
                         profile: report.profile,
@@ -1208,25 +1144,24 @@ private struct OverviewClusterTag: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.iconToLabel) {
             ClusterBadge(profile: profile, size: 16)
             Text(profile.displayName)
                 .fontWeight(.semibold)
             Text(text)
-                .foregroundStyle(Color.primary.opacity(0.72))
+                .foregroundStyle(AppColor.textSecondary)
                 .monospacedDigit()
             if let note {
                 Text(note)
                     .foregroundStyle(Color.orange.legibleText(in: colorScheme))
             }
         }
-        .font(.caption)
-        .padding(.leading, 4)
-        .padding(.trailing, 9)
-        .padding(.vertical, 4)
-        .background((isMuted ? Color.secondary : profile.accent.color).opacity(0.10), in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
-        .opacity(isMuted ? 0.8 : 1)
+        .font(AppFont.caption)
+        .padding(.leading, Spacing.tight)
+        .padding(.trailing, Spacing.item)
+        .padding(.vertical, Spacing.tight)
+        .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .opacity(isMuted ? Opacity.solid : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(profile.displayName)
         .accessibilityValue([text, note].compactMap { $0 }.joined(separator: ", "))
@@ -1238,8 +1173,9 @@ extension OverviewJobEntry {
         isGPU ? PartitionRole.gpu.systemImage : PartitionRole.cpu.systemImage
     }
 
+    /// Partition names are neutral; the GPU or CPU symbol tells them apart.
     var partitionColor: Color {
-        isGPU ? AppTheme.gpu : AppTheme.cpu
+        AppColor.textSecondary
     }
 }
 
@@ -1254,7 +1190,7 @@ private enum OverviewJobColumn {
     static let time: CGFloat = 150
     static let flexibleMinimum: CGFloat = 110
     static let flexibleIdeal: CGFloat = 150
-    static let spacing: CGFloat = 10
+    static let spacing: CGFloat = Spacing.item
 }
 
 private struct OverviewJobsWideTable: View {
@@ -1289,11 +1225,11 @@ private struct OverviewJobsWideTable: View {
                         alignment: .leading
                     )
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption.weight(.semibold))
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Spacing.group)
+            .padding(.vertical, Spacing.iconToLabel)
             .accessibilityHidden(true)
 
             Divider()
@@ -1304,7 +1240,7 @@ private struct OverviewJobsWideTable: View {
                 }
                 if entry.id != entries.last?.id {
                     Divider()
-                        .opacity(0.5)
+                        .opacity(Opacity.partial)
                 }
             }
         }
@@ -1318,22 +1254,22 @@ private struct OverviewJobWideRow: View {
 
     var body: some View {
         HStack(spacing: OverviewJobColumn.spacing) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.iconToLabel) {
                 ClusterBadge(profile: entry.profile, size: 18)
                 Text(entry.profile.displayName)
-                    .font(.callout.weight(.medium))
+                    .font(AppFont.bodyEmphasised)
                     .lineLimit(1)
             }
             .frame(width: OverviewJobColumn.cluster, alignment: .leading)
 
             Text(entry.job.displayJobID)
-                .font(.callout.monospacedDigit())
+                .font(AppFont.body.monospacedDigit())
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(width: OverviewJobColumn.jobID, alignment: .leading)
 
             Text(entry.job.name)
-                .font(.callout.weight(.medium))
+                .font(AppFont.bodyEmphasised)
                 .lineLimit(1)
                 .frame(
                     minWidth: OverviewJobColumn.flexibleMinimum,
@@ -1346,20 +1282,20 @@ private struct OverviewJobWideRow: View {
                 .frame(width: OverviewJobColumn.state, alignment: .leading)
 
             Label(entry.job.partition, systemImage: entry.partitionIcon)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(entry.partitionColor.legibleText(in: colorScheme))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(width: OverviewJobColumn.partition, alignment: .leading)
 
             Text(entry.timeText)
-                .font(.caption.monospacedDigit())
+                .font(AppFont.caption.monospacedDigit())
                 .lineLimit(1)
                 .frame(width: OverviewJobColumn.time, alignment: .leading)
 
             Text(entry.placementText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(
@@ -1369,8 +1305,8 @@ private struct OverviewJobWideRow: View {
                     alignment: .leading
                 )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, Spacing.group)
+        .padding(.vertical, Spacing.iconToLabel)
     }
 }
 
@@ -1386,7 +1322,7 @@ private struct OverviewJobsCompactList: View {
                 }
                 if entry.id != entries.last?.id {
                     Divider()
-                        .opacity(0.5)
+                        .opacity(Opacity.partial)
                 }
             }
         }
@@ -1399,43 +1335,43 @@ private struct OverviewJobCompactRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            HStack(spacing: Spacing.item) {
                 ClusterBadge(profile: entry.profile, size: 18)
                 Text(entry.profile.displayName)
-                    .font(.caption.weight(.semibold))
+                    .font(AppFont.caption.weight(.semibold))
                 Text(entry.job.displayJobID)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                 Text(entry.job.name)
-                    .font(.callout.weight(.medium))
+                    .font(AppFont.bodyEmphasised)
                     .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 StatePill(job: entry.job)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.group) {
                 Label(entry.job.partition, systemImage: entry.partitionIcon)
                     .foregroundStyle(entry.partitionColor.legibleText(in: colorScheme))
                 Label(entry.timeText, systemImage: "clock")
                     .monospacedDigit()
                 Text(entry.placementText)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .truncationMode(.tail)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
-            .padding(.leading, 26)
+            .padding(.leading, Spacing.section)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, Spacing.group)
+        .padding(.vertical, Spacing.iconToLabel)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// Clickable wrapper shared by both row layouts: hover tint in the job's
-/// cluster color, a context menu, and one combined accessibility element.
+/// Clickable wrapper shared by both row layouts: the hover fill, a context
+/// menu, and one combined accessibility element.
 private struct OverviewJobRowButton<Content: View>: View {
     let entry: OverviewJobEntry
     let onOpen: @MainActor (OverviewJobEntry) -> Void
@@ -1449,8 +1385,8 @@ private struct OverviewJobRowButton<Content: View>: View {
         } label: {
             content
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(entry.profile.accent.color.opacity(isHovered ? 0.10 : 0))
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(isHovered ? AppColor.hoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
         }
@@ -1459,7 +1395,7 @@ private struct OverviewJobRowButton<Content: View>: View {
             // Visual state only — see JobCard for why no NSCursor push.
             isHovered = hovering
         }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .contextMenu {
             Button("Open in \(entry.profile.displayName) dashboard") {
                 onOpen(entry)

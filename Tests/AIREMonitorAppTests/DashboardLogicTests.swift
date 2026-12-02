@@ -381,7 +381,7 @@ struct PartitionHealthTests {
         #expect(SlurmState(node: "mix-").color == mixed.color)
         // A queued job keeps its orange; a drained node stays grey.
         #expect(SlurmState(job: "PENDING").color == .orange)
-        #expect(SlurmState(node: "drain").color == AppTheme.unavailable)
+        #expect(SlurmState(node: "drain").color == AppColor.unavailable)
     }
 
     @Test("Legend text replaces raw suffixes")
@@ -437,7 +437,7 @@ struct NodesDashboardLogicTests {
     func idleTint() throws {
         let unknown = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)]).primary)
         #expect(unknown.idleIsUnknown)
-        #expect(unknown.idleTint == AppTheme.unavailable)
+        #expect(unknown.idleTint == AppColor.unavailable)
         #expect(unknown.idleFigure == "?")
         #expect(unknown.idleSpokenSummary == "idle H200 GPUs unknown: allocation unknown for 8 of 8")
         let full = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "alloc", allocated: 8)]).primary)
@@ -445,16 +445,16 @@ struct NodesDashboardLogicTests {
         #expect(full.idleFigure == "0")
         #expect(full.idleSpokenSummary == full.idleSummary)
         let free = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 2)]).primary)
-        #expect(free.idleTint == AppTheme.idle)
+        #expect(free.idleTint == AppColor.idle)
         #expect(free.idleFigure == "6")
         // Some known idle beside unknown ones: the known count stands.
         let partial = try #require(GPUFleet(nodes: [
             h200Node("calder-h200-01", state: "mix", allocated: 2),
             h200Node("calder-h200-02", state: "mix", allocated: nil)
         ]).primary)
-        #expect(!partial.idleIsUnknown && partial.idleFigure == "6" && partial.idleTint == AppTheme.idle)
+        #expect(!partial.idleIsUnknown && partial.idleFigure == "6" && partial.idleTint == AppColor.idle)
         let drained = try #require(GPUFleet(nodes: [lovelaceDrained]).primary)
-        #expect(drained.idleTint == AppTheme.unavailable)
+        #expect(drained.idleTint == AppColor.unavailable)
     }
 
     /// Node details missing on Calder: 5 available H200 nodes report no
@@ -481,16 +481,38 @@ struct NodesDashboardLogicTests {
         #expect(GPUFleetPanel.summaryText(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)])) == "0 of 8 H200 allocated · 8 unknown")
     }
 
-    @Test("A busy GPU pool's ring is orange at most, never red")
-    func ringTone() throws {
-        let full = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "alloc", allocated: 8)]).primary)
-        #expect(GPUFleetPanel.ringTone(full) == .warning)
-        let busy = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 6)]).primary)
-        #expect(GPUFleetPanel.ringTone(busy) == .warning)
-        let light = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 2)]).primary)
-        #expect(GPUFleetPanel.ringTone(light) == .normal)
-        let unknown = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)]).primary)
-        #expect(GPUFleetPanel.ringTone(unknown) == .normal)
+    @Test("Every meter hatches the share that accepts no work, and only that share")
+    func unavailableSharesAreHatched() throws {
+        let pool = try #require(GPUFleet(nodes: [
+            h200Node("calder-h200-01", state: "mix", allocated: 5),
+            h200Node("calder-h200-02", state: "drain", allocated: 0)
+        ]).primary)
+        #expect(pool.unavailable > 0)
+        for segments in [GPUPoolMeter.segments(pool), GPUFleetBar.segments(pool)] {
+            let hatched = segments.filter(\.isHatched)
+            #expect(hatched.count == 1)
+            #expect(hatched.first?.value == pool.unavailable)
+            #expect(hatched.first.map { $0.id.lowercased() } == "unavailable")
+        }
+        let rows = [
+            PartitionSummary(partition: "gpu", nodeCount: 19, state: "mix"),
+            PartitionSummary(partition: "gpu", nodeCount: 7, state: "alloc"),
+            PartitionSummary(partition: "gpu", nodeCount: 2, state: "down$"),
+            PartitionSummary(partition: "gpu", nodeCount: 1, state: "drain"),
+            PartitionSummary(partition: "gpu", nodeCount: 3, state: "idle")
+        ]
+        #expect(PartitionStateBar.segments(rows).map(\.isHatched) == [false, false, true, true, false])
+        #expect(MeterSegment.unavailable(value: 4).color == AppColor.unavailable)
+    }
+
+    @Test("The GPU ring is the in-use colour of the bar beside it, at any load")
+    func ringColour() {
+        // Only a quota's ring (Storage) follows a status tone; a busy GPU
+        // pool is not a fault, so its ring never turns orange or red.
+        #expect(GPUFleetPanel.ringColor == GPUSlotPalette.allocated)
+        #expect(GPUSlotPalette.allocated == AppColor.inUse.opacity(Opacity.solid))
+        #expect(GPUFleetPanel.ringColor != StatusTone.warning.color)
+        #expect(GPUFleetPanel.ringColor != StatusTone.critical.color)
     }
 
     @Test("A drained node's free GPUs are unavailable; its allocated ones stay allocated")

@@ -34,45 +34,41 @@ struct PartitionsDashboard: View {
         let groups = self.groups
         let totals = PartitionTotals(partitions: partitions, nodes: nodes)
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             PageHeader(
                 title: "\(profile.displayName) partitions",
                 subtitle: "Capacity by queue, state, walltime and resource class",
-                systemImage: "square.grid.2x2",
-                accent: .purple
+                systemImage: "square.grid.2x2"
             ) {
                 DetailsToggleButton(showDetails: $showDetails)
             }
 
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: Spacing.group) {
                 MetricView(
                     title: "Partitions",
                     value: "\(groups.count)",
                     subtitle: "\(groups.filter(\.health.acceptsWork).count) can start jobs",
-                    systemImage: "rectangle.3.group",
-                    accent: .blue
+                    systemImage: "rectangle.3.group"
                 )
                 MetricView(
                     title: "Nodes",
                     value: groupedNumber(totals.nodeCount),
                     subtitle: totals.nodeSubtitle,
                     systemImage: "server.rack",
-                    accent: .purple,
                     help: totals.nodeHelp
                 )
                 MetricView(
                     title: "GPU capacity",
                     value: groupedNumber(totals.gpuTotal),
                     subtitle: totals.gpuSubtitle,
-                    systemImage: PartitionRole.gpu.systemImage,
-                    accent: AppTheme.gpu
+                    systemImage: PartitionRole.gpu.systemImage
                 )
                 MetricView(
                     title: "Unavailable nodes",
                     value: groupedNumber(totals.unavailableNodes),
                     subtitle: totals.unavailableSubtitle,
                     systemImage: "wrench.and.screwdriver",
-                    accent: totals.unavailableNodes > 0 ? StatusTone.unavailable.color : .green
+                    tone: totals.unavailableNodes > 0 ? StatusTone.unavailable.color : StatusTone.normal.color
                 )
             }
 
@@ -87,22 +83,22 @@ struct PartitionsDashboard: View {
 
                 // Top-aligned cells: cards of different heights in one row
                 // start on the same line instead of being centred.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 380), spacing: 12, alignment: .top)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 380), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
                     ForEach(groups) { group in
                         PartitionCard(group: group)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, Spacing.hairline)
             }
 
             if showDetails {
                 SectionHeader(title: "Partition details", subtitle: pluralized(partitions.count, "row"))
                 PartitionsTable(partitions: partitions)
                     .frame(height: 300)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(AppMotion.slide(.bottom))
             }
         }
-        .animation(AppTheme.smoothEase, value: showDetails)
+        .animation(AppMotion.ease, value: showDetails)
     }
 }
 
@@ -357,10 +353,6 @@ struct PartitionGroup: Identifiable {
         role.systemImage
     }
 
-    var accent: Color {
-        partitionRoleAccent(role)
-    }
-
     /// Profile order first (lower `sortRank` wins); partitions the profile
     /// does not know follow, GPU before CPU, then by name.
     static func displayOrder(_ lhs: PartitionGroup, _ rhs: PartitionGroup) -> Bool {
@@ -493,10 +485,10 @@ struct PartitionPortfolioPanel: View {
         let cpu = names { $0.role == .cpu }
         let other = names { $0.role == .other }
 
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 10) {
+        HStack(alignment: .top, spacing: Spacing.groupLarge) {
+            VStack(alignment: .leading, spacing: Spacing.group) {
                 SectionHeader(title: "Queue portfolio", subtitle: "\(groups.count) partitions")
-                VStack(spacing: 8) {
+                VStack(spacing: Spacing.item) {
                     ForEach(groups) { group in
                         PartitionPortfolioRow(group: group)
                     }
@@ -506,10 +498,10 @@ struct PartitionPortfolioPanel: View {
             Divider()
                 .frame(height: 150)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.group) {
                 SectionHeader(title: "Resource classes", subtitle: "at a glance")
                 classChip("GPU", names: gpu, role: .gpu)
-                classChip("Special", names: specialist, systemImage: "sparkles", color: partitionRoleAccent(.highMemory))
+                classChip("Special", names: specialist, systemImage: "sparkles")
                 classChip("CPU", names: cpu, role: .cpu)
                 if !other.isEmpty {
                     classChip("Other", names: other, role: .other)
@@ -517,17 +509,17 @@ struct PartitionPortfolioPanel: View {
             }
             .frame(width: 190, alignment: .leading)
         }
-        .dashboardCard(accent: .purple)
+        .groupSurface()
     }
 
     private func classChip(_ label: String, names: [String], role: PartitionRole) -> some View {
-        classChip(label, names: names, systemImage: role.systemImage, color: partitionRoleAccent(role))
+        classChip(label, names: names, systemImage: role.systemImage)
     }
 
     /// The tooltip names the partitions behind each count, so "Special 2"
     /// is explained on AIRE and "Special 0" is unsurprising on Calder.
-    private func classChip(_ label: String, names: [String], systemImage: String, color: Color) -> some View {
-        InfoChip(label: label, value: "\(names.count)", systemImage: systemImage, color: color)
+    private func classChip(_ label: String, names: [String], systemImage: String) -> some View {
+        InfoChip(label: label, value: "\(names.count)", systemImage: systemImage)
             .help(names.isEmpty ? "No \(label.lowercased()) partitions on this cluster" : names.joined(separator: ", "))
     }
 }
@@ -536,17 +528,14 @@ struct PartitionPortfolioRow: View {
     let group: PartitionGroup
 
     var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(group.accent.opacity(0.12))
-                Image(systemName: group.systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(group.accent)
-            }
-            .frame(width: 30, height: 30)
+        HStack(spacing: Spacing.item) {
+            Image(systemName: group.systemImage)
+                .font(AppFont.caption.weight(.semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(AppColor.textSecondary)
+                .frame(width: 30, height: 30)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 HStack {
                     // One line, never wrapped mid-name (a hyphenated name
                     // such as Calder's old "calder-gpu-hopper" would break at
@@ -554,7 +543,7 @@ struct PartitionPortfolioRow: View {
                     // the node count and walltime (both repeated on the
                     // partition's card) give way before it would wrap.
                     Text(group.name)
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
@@ -562,16 +551,16 @@ struct PartitionPortfolioRow: View {
                         DefaultPartitionMark(group: group)
                     }
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Spacing.item) {
                             nodeCountText
                             walltimeLabel
                         }
                         nodeCountText
                         Color.clear.frame(width: 0, height: 0)
                     }
-                    Spacer(minLength: 6)
+                    Spacer(minLength: Spacing.iconToLabel)
                     Text(group.health.label)
-                        .font(.caption2.weight(.semibold))
+                        .font(AppFont.caption.weight(.semibold))
                         .foregroundStyle(group.health.tone.color)
                         .lineLimit(1)
                         .fixedSize()
@@ -580,13 +569,8 @@ struct PartitionPortfolioRow: View {
                 PartitionStateBar(rows: group.sortedRows)
             }
         }
-        .padding(8)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(group.accent.opacity(0.16), lineWidth: 1)
-        )
-        .animation(AppTheme.smoothEase, value: group.totalNodes)
+        .groupSurface(padding: Spacing.item)
+        .animation(AppMotion.ease, value: group.totalNodes)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Partition \(group.name), \(group.role.title)")
         .accessibilityValue(accessibilityValue)
@@ -598,8 +582,8 @@ struct PartitionPortfolioRow: View {
 
     private var nodeCountText: some View {
         Text(pluralized(group.totalNodes, "node"))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption.monospacedDigit())
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
             .fixedSize()
     }
@@ -608,8 +592,8 @@ struct PartitionPortfolioRow: View {
     private var walltimeLabel: some View {
         if let walltime {
             Label(walltime, systemImage: "timer")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .fixedSize()
                 .help("Maximum walltime")
@@ -632,29 +616,26 @@ struct PartitionCard: View {
     let group: PartitionGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(group.accent.opacity(0.12))
-                    Image(systemName: group.systemImage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(group.accent)
-                }
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
+                Image(systemName: group.systemImage)
+                    .font(AppFont.caption.weight(.semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
+                    HStack(spacing: Spacing.iconToLabel) {
                         Text(group.name)
-                            .font(.headline)
+                            .font(AppFont.bodyEmphasised)
                         if group.isDefault {
                             DefaultPartitionMark(group: group)
                         }
                     }
                     Text(group.summary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 Spacer()
                 StatusCapsule(text: group.health.pillText, color: group.health.tone.color, help: group.health.help)
@@ -662,7 +643,7 @@ struct PartitionCard: View {
 
             PartitionStateBar(rows: group.sortedRows)
 
-            VStack(spacing: 6) {
+            VStack(spacing: Spacing.iconToLabel) {
                 ForEach(group.sortedRows) { row in
                     let info = NodeStateInfo(row.state)
                     HStack {
@@ -677,8 +658,8 @@ struct PartitionCard: View {
                         Text("\(row.nodeCount ?? 0)")
                             .monospacedDigit()
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(info.helpText)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(info.legendText)
@@ -690,16 +671,16 @@ struct PartitionCard: View {
                 // Two chips overflow the narrowest grid column; stack them
                 // rather than let the card clip them.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.item) {
                         limitChips
                     }
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                         limitChips
                     }
                 }
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: Spacing.group) {
                 Label("\(group.totalNodes)", systemImage: "server.rack")
                     .help("Nodes")
                 if let cpus = group.cpusPerNode {
@@ -712,20 +693,14 @@ struct PartitionCard: View {
                         .help("Memory per node")
                 }
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption)
+            .foregroundStyle(AppColor.textSecondary)
         }
         // Fill the grid row so cards beside a taller one keep a common top
         // and bottom edge.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dashboardCard(accent: group.accent)
-        .overlay(alignment: .top) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(group.accent.opacity(0.70))
-                .frame(height: 3)
-                .padding(.horizontal, 12)
-        }
-        .animation(AppTheme.smoothEase, value: group.totalNodes)
+        .groupSurface()
+        .animation(AppMotion.ease, value: group.totalNodes)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Partition \(group.name)")
     }
@@ -733,10 +708,10 @@ struct PartitionCard: View {
     @ViewBuilder
     private var limitChips: some View {
         if let limit = group.timeLimit {
-            InfoChip(label: "Max walltime", value: formatSlurmTimeLimit(limit), systemImage: "timer", color: group.accent)
+            InfoChip(label: "Max walltime", value: formatSlurmTimeLimit(limit), systemImage: "timer")
         }
         if let shape = group.gpuShapeText {
-            InfoChip(label: "Per node", value: shape, systemImage: PartitionRole.gpu.systemImage, color: AppTheme.gpu)
+            InfoChip(label: "Per node", value: shape, systemImage: PartitionRole.gpu.systemImage)
         }
     }
 }
@@ -760,42 +735,28 @@ struct PartitionStateBar: View {
     /// Rows in display order (`PartitionGroup.sortedRows`).
     let rows: [PartitionSummary]
 
-    private var segments: [MeterSegment] {
+    /// One segment per state row, in the capacity colours; states that
+    /// accept no work (down, drained, maintenance) carry the hatch.
+    nonisolated static func segments(_ rows: [PartitionSummary]) -> [MeterSegment] {
         rows.enumerated().map { index, row in
             let info = NodeStateInfo(row.state)
+            let state = SlurmState(node: info)
             return MeterSegment(
                 id: "\(index)-\(info.legendText)",
                 value: max(row.nodeCount ?? 0, 0),
-                color: SlurmState(node: info).color
+                color: state.color,
+                isHatched: state == .unavailable
             )
         }
     }
 
     var body: some View {
-        SegmentedMeter(segments: segments, height: 12)
+        SegmentedMeter(segments: Self.segments(rows), height: MeterSize.primary)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Node states")
             .accessibilityValue(
                 rows.map { "\($0.nodeCount ?? 0) \(NodeStateInfo($0.state).legendText)" }
                     .joined(separator: ", ")
             )
-    }
-}
-
-/// Accent for a partition role, shared by the Partitions and Nodes tabs so a
-/// role looks the same everywhere: GPU cyan, CPU teal, high-memory purple
-/// (matching the memory bars on node cards), teaching indigo.
-func partitionRoleAccent(_ role: PartitionRole) -> Color {
-    switch role {
-    case .gpu:
-        return AppTheme.gpu
-    case .cpu:
-        return AppTheme.cpu
-    case .highMemory:
-        return .purple
-    case .teaching:
-        return .indigo
-    case .other:
-        return .gray
     }
 }

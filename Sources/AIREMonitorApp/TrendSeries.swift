@@ -403,7 +403,7 @@ struct TimeTrendChart: View, Equatable {
                         path.move(to: CGPoint(x: mapping.plot.minX, y: y))
                         path.addLine(to: CGPoint(x: mapping.plot.maxX, y: y))
                     }
-                    .stroke(threshold.color.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .stroke(threshold.color.opacity(Opacity.partial), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 }
                 TrendHoverLayer(mapping: mapping, series: series, color: color, isPercentage: isPercentage)
             }
@@ -411,8 +411,8 @@ struct TimeTrendChart: View, Equatable {
         .overlay {
             if series.isEmpty {
                 Text("No data in this window")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
         .accessibilityHidden(true)
@@ -449,7 +449,7 @@ struct TimeTrendChart: View, Equatable {
         let bottom = height > 0 ? mapping.plot.maxY / height : 1
         return ZStack {
             area.fill(LinearGradient(
-                colors: [color.opacity(0.26), color.opacity(0.02)],
+                colors: [color.opacity(Opacity.selectionStrong), color.opacity(0)],
                 startPoint: UnitPoint(x: 0.5, y: top),
                 endPoint: UnitPoint(x: 0.5, y: bottom)
             ))
@@ -495,7 +495,7 @@ private struct TrendHoverLayer: View {
                     path.move(to: CGPoint(x: pointX, y: plot.minY))
                     path.addLine(to: CGPoint(x: pointX, y: plot.maxY))
                 }
-                .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+                .stroke(Color.secondary.opacity(Opacity.partial), lineWidth: 1)
                 .allowsHitTesting(false)
 
                 Circle()
@@ -505,10 +505,10 @@ private struct TrendHoverLayer: View {
                     .allowsHitTesting(false)
 
                 Text(readout(hovered))
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .font(AppFont.caption.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, Spacing.iconToLabel)
+                    .padding(.vertical, Spacing.tight)
+                    .materialBackground(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     .fixedSize()
                     .position(
                         x: min(max(pointX, plot.minX + 44), plot.maxX - 44),
@@ -550,17 +550,17 @@ struct TimeTrendCard: View {
     var help: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             // Title and value side by side when they fit; stacked in a
             // narrow card ("Queue pressure" / "2 running · 61 pending")
             // rather than both truncating.
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline) {
                     titleLabel
-                    Spacer(minLength: 8)
+                    Spacer(minLength: Spacing.item)
                     valueText
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
                     titleLabel
                     valueText
                 }
@@ -571,11 +571,11 @@ struct TimeTrendCard: View {
                 .frame(height: 128)
 
             Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(2)
         }
-        .dashboardCard(accent: color)
+        .groupSurface()
         .help(help ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
@@ -584,7 +584,7 @@ struct TimeTrendCard: View {
 
     private var titleLabel: some View {
         Label(title, systemImage: systemImage)
-            .font(.headline.weight(.semibold))
+            .font(AppFont.sectionTitle)
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()
@@ -592,7 +592,7 @@ struct TimeTrendCard: View {
 
     private var valueText: some View {
         Text(value)
-            .font(.headline.monospacedDigit().weight(.semibold))
+            .font(AppFont.sectionTitle.monospacedDigit())
             .foregroundStyle(valueColor)
             .lineLimit(1)
             .fixedSize()

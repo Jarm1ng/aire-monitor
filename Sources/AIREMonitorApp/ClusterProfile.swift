@@ -69,19 +69,6 @@ struct StorageVolumeSpec: Codable, Sendable, Hashable {
     }
 }
 
-extension StorageKind {
-    var color: Color {
-        switch self {
-        case .home: return .purple
-        // Identity colours only (icons): never a status colour (orange is a
-        // warning) or a metric colour (teal is CPU).
-        case .scratch: return .blue
-        case .flash: return .indigo
-        case .other: return .gray
-        }
-    }
-}
-
 /// What a partition is for, so dashboards can group and decorate partitions
 /// without hard-coding any one cluster's partition names.
 enum PartitionRole: String, Sendable {

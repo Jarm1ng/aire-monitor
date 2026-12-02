@@ -35,12 +35,11 @@ struct NodesDashboard: View {
         let visibleNodes = grouping.nodes(for: activeFilter)
         let coverage = NodeMetricCoverage(nodes: nodes)
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             PageHeader(
                 title: "\(profile.displayName) nodes",
                 subtitle: headerSubtitle(grouping),
-                systemImage: "server.rack",
-                accent: AppTheme.gpu
+                systemImage: "server.rack"
             ) {
                 DetailsToggleButton(showDetails: $showDetails)
             }
@@ -67,10 +66,10 @@ struct NodesDashboard: View {
                 SectionHeader(title: "Node details", subtitle: pluralized(visibleNodes.count, "row"))
                 NodesTable(nodes: visibleNodes, coverage: coverage)
                     .frame(height: 320)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(AppMotion.slide(.bottom))
             }
         }
-        .animation(AppTheme.smoothEase, value: showDetails)
+        .animation(AppMotion.ease, value: showDetails)
         .onChange(of: grouping.availableFilters) { newFilters in
             // A refresh can empty the group the user selected (e.g. the last
             // unclassified node disappears while "Other" is active); clamp
@@ -98,7 +97,7 @@ struct NodesDashboard: View {
             GPUFleetPanel(fleet: fleet, nodes: gpuNodes)
         }
 
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             ForEach(grouping.roles, id: \.self) { role in
                 if filter.includes(role) {
                     NodeSection(
@@ -114,7 +113,7 @@ struct NodesDashboard: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.hairline)
     }
 
     /// "114 nodes · 8 GPU · 106 CPU · 13 unavailable", or the cluster
@@ -536,12 +535,12 @@ struct NodesTable: View {
 /// of an alert, and never the colour of allocated GPUs. `colorName`s feed
 /// accessibility labels and must describe the colours above them.
 enum GPUSlotPalette {
-    static let idle = Color.green.opacity(0.78)
-    static let partlyUsed = AppTheme.gpu.opacity(0.42)
-    static let allocated = AppTheme.gpu.opacity(0.85)
-    static let stranded = Color.gray.opacity(0.55)
-    static let unavailable = Color.gray.opacity(0.32)
-    static let unknown = Color.primary.opacity(0.06)
+    static let idle = AppColor.idle.opacity(Opacity.solid)
+    static let partlyUsed = AppColor.partlyInUse
+    static let allocated = AppColor.inUse.opacity(Opacity.solid)
+    static let stranded = AppColor.stranded
+    static let unavailable = AppColor.unavailable.opacity(Opacity.partial)
+    static let unknown = AppColor.track
 
     static let idleName = "green"
     static let partlyUsedName = "light cyan"
@@ -651,7 +650,7 @@ enum GPUSlotKind: Equatable {
     var color: Color {
         switch self {
         case .allocated: return GPUSlotPalette.allocated
-        case .idle: return GPUSlotPalette.idle.opacity(0.95)
+        case .idle: return GPUSlotPalette.idle
         case .stranded: return GPUSlotPalette.stranded
         case .unavailable: return GPUSlotPalette.unavailable
         case .unknown: return GPUSlotPalette.unknown
@@ -667,18 +666,18 @@ struct GPUFleetPanel: View {
 
     var body: some View {
         let categories = nodes.map(GPUNodeCategory.init(node:))
-        HStack(alignment: .center, spacing: 18) {
+        HStack(alignment: .center, spacing: Spacing.groupLarge) {
             if let primary = fleet.primary {
                 RingMeter(
                     value: Self.utilization(primary),
-                    color: ringColor(primary),
+                    color: Self.ringColor,
                     label: "\(primary.label) in use"
                 )
                 .frame(width: 118, height: 118)
                 .help(ringHelp(primary))
             }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Spacing.group) {
                 SectionHeader(title: "GPU fleet", subtitle: summaryText)
                 ForEach(fleet.pools) { pool in
                     GPUPoolRow(pool: pool, showsHeader: fleet.pools.count > 1)
@@ -688,23 +687,23 @@ struct GPUFleetPanel: View {
                         "Allocation unknown for \(pluralized(fleet.unknown, "GPU")) — node details are missing from this snapshot, so they are not counted as idle.",
                         systemImage: "questionmark.circle"
                     )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.group) {
                 SectionHeader(title: "Node heatmap", subtitle: pluralized(nodes.count, "GPU node"))
                 GPUNodeHeatmap(nodes: nodes)
                 HeatmapLegend(categories: categories)
             }
             .frame(minWidth: 200, idealWidth: 310, maxWidth: 310)
         }
-        .dashboardCard(accent: AppTheme.gpu)
-        .animation(AppTheme.smoothEase, value: fleet)
+        .groupSurface()
+        .animation(AppMotion.ease, value: fleet)
     }
 
     /// "73 of 84 L40S allocated"; for several models "31 of 59 GPUs
@@ -741,22 +740,10 @@ struct GPUFleetPanel: View {
         return Double(pool.allocated) / Double(pool.total)
     }
 
-    /// Allocation pressure, on the shared 75/90 thresholds; the GPU
-    /// identity colour while there is headroom (or nothing is drawn).
-    private func ringColor(_ pool: GPUPool) -> Color {
-        let tone = Self.ringTone(pool)
-        return tone == .normal ? AppTheme.gpu : tone.color
-    }
-
-    /// A busy pool is a warning at most, never red: red is kept for faults
-    /// and critical storage, and a full GPU pool is the shared orange
-    /// "full" (the capacity signal, the header chip) everywhere.
-    nonisolated static func ringTone(_ pool: GPUPool) -> StatusTone {
-        guard let utilization = utilization(pool) else {
-            return .normal
-        }
-        return min(StatusTone(usedPercent: utilization * 100), .warning)
-    }
+    /// The ring is the share in use: the same in-use colour as the bar
+    /// beside it, at any load. Only a quota's ring (Storage) takes a status
+    /// tone; a busy GPU pool is not a fault.
+    nonisolated static let ringColor = GPUSlotPalette.allocated
 
     private func ringHelp(_ pool: GPUPool) -> String {
         var text = "\(pool.allocated) of \(pool.total) \(pool.label) allocated"
@@ -777,21 +764,21 @@ struct GPUPoolRow: View {
     var showsHeader = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
             if showsHeader {
                 HStack(alignment: .firstTextBaseline) {
                     Text(pool.label)
-                        .font(.callout.weight(.semibold))
+                        .font(AppFont.bodyEmphasised)
                     Text(pool.partitions.joined(separator: ", "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     // The partition names give way first.
                     Text(Self.allocationText(pool))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption.monospacedDigit())
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .layoutPriority(1)
                 }
@@ -816,57 +803,32 @@ struct GPUPoolRow: View {
 struct GPUFleetBar: View {
     let pool: GPUPool
 
-    private struct Segment: Identifiable {
-        let id: String
-        let count: Int
-        let fill: AnyShapeStyle
-        let striped: Bool
-    }
-
-    private var segments: [Segment] {
+    /// Allocated | stranded | unavailable (hatched) | unknown | idle, in
+    /// the heatmap's colours.
+    nonisolated static func segments(_ pool: GPUPool) -> [MeterSegment] {
         [
-            Segment(id: "allocated", count: pool.allocated, fill: AnyShapeStyle(GPUSlotPalette.allocated), striped: false),
-            Segment(id: "stranded", count: pool.stranded, fill: AnyShapeStyle(GPUSlotPalette.stranded), striped: false),
-            Segment(id: "unavailable", count: pool.unavailable, fill: AnyShapeStyle(GPUSlotPalette.unavailable), striped: true),
-            Segment(id: "unknown", count: pool.unknown, fill: AnyShapeStyle(GPUSlotPalette.unknown), striped: false),
-            Segment(id: "idle", count: pool.idle, fill: AnyShapeStyle(GPUSlotPalette.idle), striped: false)
+            MeterSegment(id: "allocated", value: pool.allocated, color: GPUSlotPalette.allocated),
+            MeterSegment(id: "stranded", value: pool.stranded, color: GPUSlotPalette.stranded),
+            .unavailable(id: "unavailable", value: pool.unavailable, color: GPUSlotPalette.unavailable),
+            MeterSegment(id: "unknown", value: pool.unknown, color: GPUSlotPalette.unknown),
+            MeterSegment(id: "idle", value: pool.idle, color: GPUSlotPalette.idle)
         ]
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { proxy in
-                let width = max(proxy.size.width, 1)
-                let scale = pool.total == 0 ? 0 : width / CGFloat(pool.total)
-                HStack(spacing: 0) {
-                    ForEach(segments.filter { $0.count > 0 }) { segment in
-                        Rectangle()
-                            .fill(segment.fill)
-                            .overlay {
-                                if segment.striped {
-                                    DiagonalStripes()
-                                        .stroke(Color.primary.opacity(0.28), lineWidth: 1)
-                                }
-                            }
-                            .frame(width: CGFloat(segment.count) * scale)
-                    }
-                }
-                .frame(width: width, alignment: .leading)
-                .background(AppTheme.mutedFill)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-            }
-            .frame(height: 10)
-            .animation(AppTheme.softSpring, value: pool)
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+            SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary)
+                .animation(AppMotion.spring, value: pool)
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
+                HStack(spacing: Spacing.group) {
                     legendItems
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
                     legendItems
                 }
             }
-            .font(.caption.monospacedDigit())
+            .font(AppFont.caption.monospacedDigit())
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(pool.label) allocation")
@@ -898,22 +860,22 @@ struct GPUFleetBar: View {
     }
 
     private func legendItem(_ text: String, swatch: Color, striped: Bool = false, help: String) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2.5)
+        HStack(spacing: Spacing.iconToLabel) {
+            RoundedRectangle(cornerRadius: Radius.cell)
                 .fill(swatch)
                 .overlay {
                     if striped {
                         DiagonalStripes()
-                            .stroke(Color.primary.opacity(0.35), lineWidth: 0.8)
-                            .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                            .stroke(Color.primary.opacity(Opacity.partial), lineWidth: 0.8)
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.cell))
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: Radius.cell).stroke(Color.primary.opacity(Opacity.selectionStrong), lineWidth: 0.5))
                 .frame(width: 9, height: 9)
             Text(text)
                 .fixedSize()
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppColor.textSecondary)
         .help(help)
     }
 
@@ -936,53 +898,35 @@ struct GPUFleetBar: View {
     }
 }
 
-/// Diagonal hatching for "unavailable" GPUs: a cue that does not depend on
-/// telling two greys apart.
-struct DiagonalStripes: Shape {
-    var spacing: CGFloat = 4
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        var x = rect.minX - rect.height
-        while x < rect.maxX {
-            path.move(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
-            x += spacing
-        }
-        return path
-    }
-}
-
 struct GPUNodeHeatmap: View {
     let nodes: [NodeSummary]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 20, maximum: 24), spacing: 5)], spacing: 5) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 20, maximum: 24), spacing: Spacing.tight)], spacing: Spacing.tight) {
             ForEach(nodes) { node in
                 let category = GPUNodeCategory(node: node)
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: Radius.cell)
                     .fill(category.color)
                     .frame(height: 18)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 4)
+                        RoundedRectangle(cornerRadius: Radius.cell)
                             .stroke(
-                                Color.primary.opacity(category == .unknown ? 0.35 : 0.08),
+                                Color.primary.opacity(category == .unknown ? Opacity.partial : Opacity.track),
                                 style: StrokeStyle(lineWidth: 1, dash: category == .unknown ? [2, 2] : [])
                             )
                     )
                     .overlay {
                         // Non-colour cue so unavailable nodes stay distinguishable.
                         if category == .unavailable {
-                            Image(systemName: "line.diagonal")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.primary.opacity(0.55))
+                            HatchMark()
+                                .stroke(Color.primary.opacity(Opacity.dimmed), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                         }
                     }
                     .help(cellHelp(node, category: category))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(node.node)
                     .accessibilityValue(cellHelp(node, category: category))
-                    .animation(AppTheme.smoothEase, value: node.state)
+                    .animation(AppMotion.ease, value: node.state)
             }
         }
     }
@@ -1011,15 +955,15 @@ struct HeatmapLegend: View {
         // Always explain the main four; "Unknown" only when it occurs.
         let shown = GPUNodeCategory.allCases.filter { $0 != .unknown || (counts[$0] ?? 0) > 0 }
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.item) {
                 legendDots(shown, counts: counts)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: Spacing.iconToLabel, alignment: .leading)], alignment: .leading, spacing: Spacing.tight) {
                 legendDots(shown, counts: counts)
             }
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
+        .font(AppFont.caption)
+        .foregroundStyle(AppColor.textSecondary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Heatmap legend, in nodes")
         .accessibilityValue(
@@ -1030,20 +974,19 @@ struct HeatmapLegend: View {
     @ViewBuilder
     private func legendDots(_ shown: [GPUNodeCategory], counts: [GPUNodeCategory: Int]) -> some View {
         ForEach(shown, id: \.self) { category in
-            HStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 2.5)
+            HStack(spacing: Spacing.tight) {
+                RoundedRectangle(cornerRadius: Radius.cell)
                     .fill(category.color)
                     .frame(width: 9, height: 9)
                     .overlay {
                         if category == .unavailable {
-                            Image(systemName: "line.diagonal")
-                                .font(.system(size: 6, weight: .bold))
-                                .foregroundStyle(Color.primary.opacity(0.6))
+                            HatchMark()
+                                .stroke(Color.primary.opacity(Opacity.dimmed), style: StrokeStyle(lineWidth: 1, lineCap: .round))
                         }
                     }
                     .overlay(
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .stroke(Color.primary.opacity(category == .unknown ? 0.4 : 0.12), lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: Radius.cell)
+                            .stroke(Color.primary.opacity(category == .unknown ? Opacity.partial : Opacity.selection), lineWidth: 0.5)
                     )
                 Text("\(category.title) \(counts[category] ?? 0)")
                     .fixedSize()
@@ -1068,19 +1011,19 @@ struct NodeSection: View {
     var onOpenShell: (@MainActor () -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
                     Text(title)
-                        .font(.headline)
+                        .font(AppFont.sectionTitle)
                     Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 Spacer()
                 Text("\(nodes.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
@@ -1090,7 +1033,7 @@ struct NodeSection: View {
             if nodes.isEmpty {
                 EmptyVisual(title: "No nodes in this group", subtitle: "Nothing to show for the current filter.", systemImage: "tray")
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth, maximum: 280), spacing: 10, alignment: .top)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth, maximum: 280), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
                     ForEach(nodes) { node in
                         Group {
                             if style == .gpu {
@@ -1110,7 +1053,7 @@ struct NodeSection: View {
                         }
                     }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                .transition(AppMotion.appearFromTop)
             }
         }
     }
@@ -1145,14 +1088,14 @@ struct GPUNodeCard: View {
     var body: some View {
         let slots = GPUSlotKind.slots(for: node)
         let stranded = slots.filter { $0 == .stranded }.count
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
                     Text(node.node)
-                        .font(.headline.monospacedDigit())
+                        .font(AppFont.identifier)
                     Text(node.partitions.joined(separator: ", "))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -1160,22 +1103,23 @@ struct GPUNodeCard: View {
                     .help(nodeStateHelp(node, gpuNode: true))
             }
 
-            HStack(spacing: total > 6 ? 4 : 6) {
+            // Many slots sit closer together, so eight still fit a card.
+            let slotSpacing = total > 6 ? Spacing.tight : Spacing.iconToLabel
+            HStack(spacing: slotSpacing) {
                 ForEach(Array((slots.isEmpty ? [GPUSlotKind.unknown] : slots).enumerated()), id: \.offset) { _, slot in
-                    RoundedRectangle(cornerRadius: 4)
+                    RoundedRectangle(cornerRadius: Radius.cell)
                         .fill(slot.color)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4)
+                            RoundedRectangle(cornerRadius: Radius.cell)
                                 .stroke(
-                                    Color.primary.opacity(slot == .unknown ? 0.35 : 0.08),
+                                    Color.primary.opacity(slot == .unknown ? Opacity.partial : Opacity.track),
                                     style: StrokeStyle(lineWidth: 1, dash: slot == .unknown ? [3, 2] : [])
                                 )
                         )
                         .overlay {
                             if slot == .unavailable {
-                                Image(systemName: "line.diagonal")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Color.primary.opacity(0.45))
+                                HatchMark()
+                                    .stroke(Color.primary.opacity(Opacity.partial), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                             }
                         }
                         .frame(height: 28)
@@ -1185,14 +1129,14 @@ struct GPUNodeCard: View {
             .accessibilityLabel("\(model) slots")
             .accessibilityValue(allocationText)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
                 HStack {
                     Text(model)
                     Spacer()
                     Text(allocationText)
                         .monospacedDigit()
                 }
-                .font(.caption)
+                .font(AppFont.caption)
 
                 HStack {
                     Text("CPU")
@@ -1200,42 +1144,39 @@ struct GPUNodeCard: View {
                     Text(cpuText(node))
                         .monospacedDigit()
                 }
-                .font(.caption)
+                .font(AppFont.caption)
 
-                ProgressView(value: cpuRatio)
-                    .tint(AppTheme.cpu)
-                    .accessibilityLabel("CPU usage")
-                    .accessibilityValue("\(Int((cpuRatio * 100).rounded())) percent")
+                CapsuleMeter(fraction: cpuRatio, color: AppColor.inUse, height: MeterSize.row, accessibilityLabel: "CPU usage")
 
                 memoryRow
-                    .font(.caption)
+                    .font(AppFont.caption)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 if let watts = coverage.watts(for: node) {
                     Label("\(watts)W", systemImage: "bolt.fill")
                 }
                 if hasUserJob {
                     Label("your job", systemImage: "person.crop.circle")
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(AppColor.yours)
                 }
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
 
             if stranded > 0 {
                 Label("\(stranded) idle GPU\(stranded == 1 ? "" : "s") stranded — CPUs full", systemImage: "exclamationmark.circle")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .help("Every CPU on this node is allocated, so no job can start on its idle GPUs")
             }
         }
-        .padding(12)
+        .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .nodeCardChrome(highlighted: hasUserJob, tint: cardTint(slots))
-        .animation(AppTheme.smoothEase, value: node)
+        .nodeCardChrome(highlighted: hasUserJob)
+        .animation(AppMotion.ease, value: node)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(model) node \(node.node)")
     }
@@ -1273,16 +1214,6 @@ struct GPUNodeCard: View {
             .help("Free memory as the operating system reports it (scontrol FreeMem). This cluster does not track allocated memory, so this is not a guarantee of what a job can request.")
         }
     }
-
-    private func cardTint(_ slots: [GPUSlotKind]) -> Color {
-        if !node.stateInfo.isAvailable {
-            return Color.gray.opacity(0.12)
-        }
-        if slots.contains(.idle) {
-            return AppTheme.panelBackground
-        }
-        return AppTheme.gpu.opacity(0.08)
-    }
 }
 
 struct GeneralNodeCard: View {
@@ -1299,14 +1230,14 @@ struct GeneralNodeCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.group) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.hairline) {
                     Text(node.node)
-                        .font(.headline.monospacedDigit())
+                        .font(AppFont.identifier)
                     Text(node.partitions.joined(separator: ", "))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -1314,41 +1245,40 @@ struct GeneralNodeCard: View {
                     .help(nodeStateHelp(node, gpuNode: false))
             }
 
-            RingMeter(value: cpuRatio, color: accentColor, label: "CPU")
+            RingMeter(value: cpuRatio, color: AppColor.inUse, label: "CPU")
                 .frame(height: 78)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                 HStack {
                     Text("CPU")
                     Spacer()
                     Text(cpuText(node))
                         .monospacedDigit()
                 }
-                ProgressView(value: cpuRatio)
-                    .tint(accentColor)
+                CapsuleMeter(fraction: cpuRatio, color: AppColor.inUse, height: MeterSize.row)
 
                 memoryRows
             }
-            .font(.caption)
+            .font(AppFont.caption)
 
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 if let load = node.cpuLoad {
                     Label(String(format: "%.1f load", load), systemImage: "waveform.path.ecg")
                 }
                 if hasUserJob {
                     Label("your job", systemImage: "person.crop.circle")
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(AppColor.yours)
                 }
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            .font(AppFont.caption)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
         }
-        .padding(12)
+        .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .nodeCardChrome(highlighted: hasUserJob, tint: cardTint)
-        .animation(AppTheme.smoothEase, value: cpuRatio)
-        .animation(AppTheme.smoothEase, value: node.state)
+        .nodeCardChrome(highlighted: hasUserJob)
+        .animation(AppMotion.ease, value: cpuRatio)
+        .animation(AppMotion.ease, value: node.state)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(NodeGrouping.shortNoun(for: style)) node \(node.node)")
     }
@@ -1366,9 +1296,7 @@ struct GeneralNodeCard: View {
                 Text("\(allocated / 1024)/\(total / 1024)G")
                     .monospacedDigit()
             }
-            ProgressView(value: min(Double(allocated) / Double(total), 1))
-                .tint(.purple)
-                .accessibilityLabel("Memory allocated")
+            CapsuleMeter(fraction: min(Double(allocated) / Double(total), 1), color: AppColor.inUse, height: MeterSize.row, accessibilityLabel: "Memory allocated")
         } else if let free = node.memoryFreeMB, let total = node.memoryMB, total > 0 {
             let used = max(total - free, 0)
             HStack {
@@ -1378,60 +1306,42 @@ struct GeneralNodeCard: View {
                     .monospacedDigit()
             }
             .help("This cluster does not track allocated memory. This is the operating system's view (total minus FreeMem), which includes file cache.")
-            ProgressView(value: min(Double(used) / Double(total), 1))
-                .tint(.purple.opacity(0.55))
-                .accessibilityLabel("Memory in use as reported by the operating system")
+            CapsuleMeter(
+                fraction: min(Double(used) / Double(total), 1),
+                color: AppColor.partlyInUse,
+                height: MeterSize.row,
+                accessibilityLabel: "Memory in use as reported by the operating system"
+            )
         } else {
             HStack {
                 Text("Memory")
                 Spacer()
                 Text("not tracked")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
-    }
-
-    /// Same role colours as the Partitions tab.
-    private var accentColor: Color {
-        partitionRoleAccent(style)
-    }
-
-    private var cardTint: Color {
-        if !node.stateInfo.isAvailable {
-            return Color.gray.opacity(0.12)
-        }
-        return accentColor.opacity(0.08)
     }
 }
 
-/// Shared chrome for node cards: material fill, tint, and the purple
-/// "your job" highlight ring. Node cards are informational, so they do
-/// not lift or scale on hover.
+/// Node cards are groups; a node running one of your jobs carries the
+/// "yours" ring in the system accent colour. Informational: no hover.
 private struct NodeCardChrome: ViewModifier {
     let highlighted: Bool
-    let tint: Color
 
     func body(content: Content) -> some View {
         content
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(.regularMaterial)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(tint)
-                    }
+            .groupSurface(padding: 0)
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: Radius.group, style: .continuous)
+                        .strokeBorder(AppColor.yours, lineWidth: 1.5)
+                }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(highlighted ? Color.purple.opacity(0.55) : AppTheme.border, lineWidth: highlighted ? 1.5 : 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
     }
 }
 
 private extension View {
-    func nodeCardChrome(highlighted: Bool, tint: Color) -> some View {
-        modifier(NodeCardChrome(highlighted: highlighted, tint: tint))
+    func nodeCardChrome(highlighted: Bool) -> some View {
+        modifier(NodeCardChrome(highlighted: highlighted))
     }
 }

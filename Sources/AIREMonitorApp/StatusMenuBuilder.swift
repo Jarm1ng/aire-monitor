@@ -394,16 +394,16 @@ struct MenuClusterHeaderRow: View {
 
     var body: some View {
         MenuRowFrame {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.iconToLabel) {
                 if let profile = ClusterCatalog.profile(for: header.cluster) {
                     ClusterBadge(profile: profile, size: 16)
                     Text(profile.displayName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(AppFont.bodyEmphasised)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 indicator
                 Text(header.statusText)
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(textColor)
                     .lineLimit(1)
             }
@@ -454,22 +454,22 @@ struct MenuGPUPoolRow: View {
 
     var body: some View {
         MenuRowFrame {
-            VStack(alignment: .trailing, spacing: 1) {
-                HStack(spacing: 8) {
+            VStack(alignment: .trailing, spacing: Spacing.hairline) {
+                HStack(spacing: Spacing.item) {
                     Text(row.label)
-                        .font(.system(size: 13))
+                        .font(AppFont.body)
                         .frame(width: 48, alignment: .leading)
-                    GPUPoolMeter(pool: row.pool, height: 5)
+                    GPUPoolMeter(pool: row.pool, height: MeterSize.primary)
                         .frame(minWidth: 60)
                     (Text(row.idleFigure).foregroundColor(row.tone.color.legibleText(in: scheme))
                         + Text(" of \(row.total) idle").foregroundColor(.secondary))
-                        .font(.system(size: 13).monospacedDigit())
+                        .font(AppFont.body.monospacedDigit())
                         .lineLimit(1)
                         .fixedSize()
                 }
                 if let caption = row.caption {
                     Text(caption)
-                        .font(.system(size: 11))
+                        .font(AppFont.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -484,14 +484,14 @@ struct MenuStorageWarningRow: View {
 
     var body: some View {
         MenuRowFrame {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.item) {
                 Text(row.label)
-                    .font(.system(size: 13))
+                    .font(AppFont.body)
                     .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.item)
                 (Text(row.percentLabel).foregroundColor(row.tone.color.legibleText(in: scheme))
                     + Text(row.rest).foregroundColor(.secondary))
-                    .font(.system(size: 13).monospacedDigit())
+                    .font(AppFont.body.monospacedDigit())
                     .lineLimit(1)
             }
         }
@@ -504,14 +504,14 @@ struct MenuNoteRow: View {
 
     var body: some View {
         MenuRowFrame {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
                 if note.tone != .secondary {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10))
+                        .font(AppFont.caption)
                         .foregroundStyle(toneColor)
                 }
                 Text(note.text)
-                    .font(.system(size: 11))
+                    .font(AppFont.caption)
                     .foregroundStyle(note.tone == .secondary ? Color.secondary : toneColor)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)

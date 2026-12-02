@@ -195,8 +195,8 @@ enum AxisTicks {
 /// out, so the plot leaves exactly that much beside and below it.
 @MainActor
 enum ChartLabelMetrics {
-    static let font = NSFont.preferredFont(forTextStyle: .caption2)
-    static let spacing: CGFloat = 5
+    static let font = NSFont.systemFont(ofSize: AppFont.axisTickSize)
+    static let spacing: CGFloat = Spacing.tight
 
     static var lineHeight: CGFloat {
         (font.ascender - font.descender + font.leading).rounded(.up)
@@ -227,8 +227,8 @@ struct ChartAxes: View {
     var valueTicks: [Double]
     /// The label of a value tick (by default `AxisTicks.label`).
     var valueText: ((Double) -> String)?
-    var timeGridOpacity = 0.05
-    var valueGridOpacity = 0.06
+    var timeGridOpacity = Opacity.hover
+    var valueGridOpacity = Opacity.groupFillStrong
     var showsTimeLabels = true
     var showsValueLabels = true
     /// Swift Charts' default time axis: dashed lines running down through
@@ -261,8 +261,8 @@ struct ChartAxes: View {
                     let text = tick.formatted(.dateTime.hour().minute())
                     let x = labelsAfterDashedLines ? mapping.x(tick) + 3 + ChartLabelMetrics.width(of: text) / 2 : mapping.x(tick)
                     Text(text)
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
+                        .font(AppFont.axisTick)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize()
                         .position(x: x, y: plot.maxY + ChartLabelMetrics.spacing + ChartLabelMetrics.lineHeight / 2)
                 }
@@ -271,8 +271,8 @@ struct ChartAxes: View {
                 ForEach(valueTicks, id: \.self) { tick in
                     let text = valueText?(tick) ?? AxisTicks.label(tick, among: valueTicks)
                     Text(text)
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
+                        .font(AppFont.axisTick)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize()
                         .position(
                             x: plot.maxX + ChartLabelMetrics.spacing + ChartLabelMetrics.width(of: text) / 2,
@@ -334,15 +334,15 @@ struct ChartLegend: View {
     let entries: [(name: String, color: Color)]
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.group) {
             ForEach(entries, id: \.name) { entry in
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.tight) {
                     Circle()
                         .fill(entry.color)
                         .frame(width: 7, height: 7)
                     Text(entry.name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
             }
         }
