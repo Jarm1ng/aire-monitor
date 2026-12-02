@@ -372,7 +372,7 @@ struct ClusterDashboardView: View {
                 showUploadImporter: $dashboard.filesUploadPresented
             )
         case .terminal:
-            TerminalTabActions(session: session, manager: session.terminals)
+            TerminalTabActions(session: session, manager: session.terminals, compact: compact)
         }
     }
 
@@ -988,10 +988,14 @@ struct FilesTabActions: View {
     }
 }
 
-/// The Terminal tab's actions: text size and a new shell.
+/// The Terminal tab's actions: text size, the quick commands (one menu:
+/// My jobs, Cluster, Quota, GPU nodes, htop, each doing what its chip did)
+/// and a new shell.
 struct TerminalTabActions: View {
     @ObservedObject var session: ClusterSession
     @ObservedObject var manager: TerminalManager
+    /// The tab row is narrow: the menu shows its icon only.
+    var compact = false
 
     var body: some View {
         let clusterName = session.displayName
@@ -1015,6 +1019,31 @@ struct TerminalTabActions: View {
                 .help("Larger terminal text (⌘=)")
                 .accessibilityLabel("Larger terminal text")
             }
+
+            Menu {
+                ForEach(TerminalQuickCommand.items(for: session.profile, partitions: session.snapshot?.partitions)) { item in
+                    Button {
+                        manager.runQuickCommand(
+                            item.command,
+                            title: item.title,
+                            settings: session.settings,
+                            prefersDedicatedSession: item.opensDedicatedSession
+                        )
+                    } label: {
+                        Label(item.title, systemImage: item.systemImage)
+                    }
+                    .help(item.command)
+                }
+            } label: {
+                if compact {
+                    Image(systemName: "list.bullet.rectangle")
+                } else {
+                    Label("Commands", systemImage: "list.bullet.rectangle")
+                }
+            }
+            .fixedSize()
+            .help("Quick commands on \(clusterName): My jobs, the cluster, quota, GPU nodes, htop. Each types into the active shell unless a full-screen program is open there, or opens its own tab.")
+            .accessibilityLabel("Quick commands on \(clusterName)")
 
             Button {
                 manager.openShell(settings: session.settings)

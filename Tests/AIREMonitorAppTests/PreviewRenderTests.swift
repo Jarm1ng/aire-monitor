@@ -596,6 +596,21 @@ struct PreviewRenderTests {
                     try shot(storagePage, "\(id.rawValue)-storage")
                 }
 
+                // Terminal with tabs: two shells, a job's output and a quick
+                // command, over a manager that never starts ssh (the
+                // terminals stay "connecting" and draw nothing: stand-ins).
+                let terminalModel = makeModel(terminals: { _ in makeTestTerminalManager() })
+                terminalModel.selection = .cluster(.aire)
+                let terminalAIRE = try #require(terminalModel.session(for: .aire))
+                terminalAIRE.dashboard.selectedTab = .terminal
+                terminalAIRE.terminals.openShell(settings: terminalAIRE.settings)
+                terminalAIRE.terminals.openShell(settings: terminalAIRE.settings)
+                if let job = terminalAIRE.snapshot?.jobs.first(where: { $0.jobState.occupiesNodes && !($0.stdoutPath ?? "").isEmpty }) {
+                    terminalAIRE.terminals.openTail(job: job, settings: terminalAIRE.settings)
+                }
+                terminalAIRE.terminals.open(command: "squeue --me", title: "My jobs", settings: terminalAIRE.settings)
+                try shot(terminalModel, "aire-terminal-tabs")
+
                 // Sampling off: no usage column, the inspector says so.
                 let unsampled = makeModel()
                 unsampled.sampleJobUsage = false
@@ -783,11 +798,14 @@ struct PreviewRenderTests {
     /// Fixtures are re-stamped to "just now", so headers read "updated just
     /// now" and the charts' window (relative to the clock) holds their
     /// history instead of showing only "no points" captions.
-    private func makeModel(files: (ClusterID) -> FileBrowserModel? = { _ in nil }) -> AppModel {
+    private func makeModel(
+        files: (ClusterID) -> FileBrowserModel? = { _ in nil },
+        terminals: (ClusterID) -> TerminalManager? = { _ in nil }
+    ) -> AppModel {
         let now = Date().addingTimeInterval(-20)
         return PreviewModels.model(snapshot: { id in
             loadSnapshot(id) ?? CoreFixtures.snapshot(for: id).map { PreviewModels.restamped($0, at: now) }
-        }, files: files) { session, snapshot in
+        }, files: files, terminals: terminals) { session, snapshot in
             let history = loadHistory(session.id)
             session.installPreviewState(
                 snapshot: snapshot,
@@ -1134,10 +1152,17 @@ enum PreviewModels {
     static func model(
         snapshot: (ClusterID) -> ClusterSnapshot?,
         files: (ClusterID) -> FileBrowserModel? = { _ in nil },
+        terminals: (ClusterID) -> TerminalManager? = { _ in nil },
         configure: (ClusterSession, ClusterSnapshot?) -> Void
     ) -> AppModel {
         let sessions = ClusterCatalog.all.map { profile in
-            ClusterSession(profile: profile, isEnabled: true, hostname: nil, files: files(profile.id) ?? FileBrowserModel())
+            ClusterSession(
+                profile: profile,
+                isEnabled: true,
+                hostname: nil,
+                terminals: terminals(profile.id) ?? TerminalManager(),
+                files: files(profile.id) ?? FileBrowserModel()
+            )
         }
         let model = AppModel(
             previewSessions: sessions,

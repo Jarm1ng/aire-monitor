@@ -158,3 +158,29 @@ enum TerminalQuotaCommand {
         return result + "\""
     }
 }
+
+// MARK: - Tab label
+
+/// What a terminal tab says: its title, and for a log tail the job whose
+/// output it follows. A tab's command and kind are never changed here.
+struct TerminalTabLabel: Equatable, Sendable {
+    let text: String
+    let help: String
+    /// A tail's mark; shells and commands show their state dot only.
+    let systemImage: String?
+
+    static func make(kind: TerminalSession.Kind, title: String, clusterName: String) -> TerminalTabLabel {
+        switch kind {
+        case .shell:
+            return TerminalTabLabel(text: title, help: "A shell on the \(clusterName) login node", systemImage: nil)
+        case .tail(let jobId):
+            return TerminalTabLabel(
+                text: "Job \(jobId) output",
+                help: "Follows the output of job \(jobId) on \(clusterName) (tail -F). Closing the tab leaves the job running.",
+                systemImage: "text.alignleft"
+            )
+        case .command(let command):
+            return TerminalTabLabel(text: title, help: "\(command) on \(clusterName)", systemImage: nil)
+        }
+    }
+}
