@@ -318,6 +318,8 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// request is never silently dropped.
     private var pendingRefresh = false
     private var lastCollectorArguments: [String]?
+    /// The lease as last written and when (`writeAppState`).
+    private var lastLease: (content: LeaseContent, at: Date)?
     private var gpuAlerts = GPUFreeAlertTracker()
     private var jobBaseline: JobStateSnapshot?
     private var lastJobBaselineWrite: Date?
@@ -614,6 +616,8 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// into the new root when it has none, and moves the widget lease.
     func projectRootDidChange(from oldRoot: String) {
         lastCollectorArguments = nil
+        // The lease moves to the new root: written there whatever it says.
+        lastLease = nil
         guard hasStarted else {
             return
         }
@@ -685,14 +689,41 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// Rewrites the widget lease (app_state.json). Called when the session
     /// starts (replacing a paused/off record a previous run left behind),
     /// on every state change the widget cares about, after every refresh
-    /// attempt — the first probe included — and on the coordinator's
-    /// heartbeat while nothing else happens (paused or switched-off
-    /// clusters never refresh).
-    func writeAppState() {
+    /// attempt (the first probe included), and on the coordinator's 30 s
+    /// heartbeat (`heartbeat: true`), which also keeps the lease of a
+    /// paused or switched-off cluster (they never refresh). A call that
+    /// would write the same lease within 30 s of the last write leaves the
+    /// file alone: the widget only asks whether the lease is younger than
+    /// its 90 s window, and a rewrite after every 10 s refresh cost a disk
+    /// page (16 KB) each time for nothing.
+    func writeAppState(heartbeat: Bool = false) {
         guard hasStarted else {
             return
         }
-        cacheWriter.saveAppState(appState(live: isEnabled && isLoggedIn), to: cache)
+        let state = appState(live: isEnabled && isLoggedIn)
+        let content = LeaseContent(state)
+        let written = now()
+        if !heartbeat, let last = lastLease, last.content == content,
+           written.timeIntervalSince(last.at) < ClusterAppState.heartbeatInterval {
+            return
+        }
+        lastLease = (content, written)
+        cacheWriter.saveAppState(state, to: cache)
+    }
+
+    /// What the widget reads in the lease, its time aside.
+    private struct LeaseContent: Equatable {
+        let enabled: Bool
+        let paused: Bool
+        let live: Bool
+        let refreshInterval: Double
+
+        init(_ state: ClusterAppState) {
+            enabled = state.enabled
+            paused = state.paused
+            live = state.live
+            refreshInterval = state.refreshInterval
+        }
     }
 
     private func appState(live: Bool) -> ClusterAppState {

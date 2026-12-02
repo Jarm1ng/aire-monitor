@@ -3349,7 +3349,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let timer = Timer(timeInterval: ClusterAppState.heartbeatInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 for session in self?.sessions ?? [] {
-                    session.writeAppState()
+                    session.writeAppState(heartbeat: true)
                 }
                 self?.noteRunning()
             }

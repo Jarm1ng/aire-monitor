@@ -41,6 +41,48 @@ struct SessionTests {
         #expect(!harness.root.exists(".runtime/clusters/aire/snapshot_history.json"))
     }
 
+    @Test("The lease is rewritten when it changes, on the heartbeat and 30 s after the last write, not after every refresh")
+    func leaseWrittenWhenItChanges() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        let lease = harness.root.url.appendingPathComponent(".runtime/clusters/aire/app_state.json")
+        func writtenAt() throws -> String {
+            try #require(harness.appState()).updatedAt
+        }
+        let first = try writtenAt()
+        func inode() -> UInt64 {
+            var info = stat()
+            stat(lease.path, &info)
+            return info.st_ino
+        }
+        let firstInode = inode()
+        // Refreshes 10 s apart that change nothing in it: the file stays.
+        harness.clock.advance(10)
+        try await harness.tick()
+        harness.clock.advance(10)
+        try await harness.tick()
+        #expect(try writtenAt() == first)
+        #expect(inode() == firstInode, "an atomic rewrite would replace the file")
+        // Unchanged, but 30 s after the last write: written again.
+        harness.clock.advance(11)
+        try await harness.tick()
+        let aged = try writtenAt()
+        #expect(aged != first)
+        // A change is written at once: a second failure doubles the interval.
+        harness.backend.setFallback(.failure(transportFailure))
+        harness.clock.advance(1)
+        try await harness.tick()
+        harness.clock.advance(1)
+        try await harness.tick()
+        #expect(harness.appState()?.refreshInterval == 20)
+        #expect(try writtenAt() != aged)
+        // The heartbeat always writes.
+        let beforeHeartbeat = try writtenAt()
+        harness.clock.advance(1)
+        harness.session.writeAppState(heartbeat: true)
+        #expect(try writtenAt() != beforeHeartbeat)
+    }
+
     @Test("Three transport failures sign out, with the backoff doubling on the way")
     func threeFailuresSignOut() async throws {
         let harness = try SessionHarness()

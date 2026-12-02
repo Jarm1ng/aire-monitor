@@ -4,8 +4,9 @@ import Foundation
 ///
 /// Written atomically by the app (ClusterSession) whenever monitoring is
 /// switched on or off, paused or resumed, the session goes live or drops,
-/// after every refresh attempt (success or failure), and on a 30 s
-/// heartbeat; removed when the app quits. The desktop widget reads it to
+/// after a refresh attempt (success or failure) that changes it or comes
+/// 30 s after the last write, and on a 30 s heartbeat; removed when the
+/// app quits. The desktop widget reads it to
 /// decide who owns collection: while the lease is fresh the app is running
 /// and feeding this cluster (or deliberately not — paused, off, backing
 /// off), so the widget must never start its own collector for it. Inferring
