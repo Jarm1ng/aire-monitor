@@ -780,9 +780,14 @@ struct AutoReconnectTransitionTests {
         #expect(nothingDropped.budget.stop == .cancelled)
 
         var quitting = AutoReconnectPolicy()
-        quitting.automaticSignInLost(at: t0)
+        quitting.automaticSignInLost(at: t0, mode: .alsoWhileAway)
         #expect(quitting.budget.unansweredInARow == 1)
         #expect(quitting.budget.stop == nil)
+        // At the Mac a lost push stops everything, as a reported one does.
+        var quittingPresent = AutoReconnectPolicy()
+        quittingPresent.automaticSignInLost(at: t0, mode: .whilePresent)
+        #expect(quittingPresent.budget.unansweredInARow == 1)
+        #expect(quittingPresent.budget.stop == .unanswered)
     }
 
     @Test("The user's own sign-in taking a cluster first refunds the automatic attempt")
@@ -795,7 +800,7 @@ struct AutoReconnectTransitionTests {
         #expect(policy.mayStartAutomaticPush(for: .aire, in: present(t0, busy: true)) == .blocked(.signingIn, until: nil))
     }
 
-    @Test("A lost attempt counts as a push, in either mode; one still queued or running is never swept")
+    @Test("A lost attempt counts as a push in either mode, and stops everything at the Mac; one still queued or running is never swept")
     func lostAttempts() {
         var policy = AutoReconnectPolicy()
         policy.sessionDropped(.aire, at: t0)
@@ -805,11 +810,14 @@ struct AutoReconnectTransitionTests {
         policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), mode: .alsoWhileAway)
         #expect(policy.budget.unansweredInARow == 1)
         #expect(policy.state(of: .aire) == .pending(attempts: 1, notBefore: t0.addingTimeInterval(3600)))
-        var present = AutoReconnectPolicy()
-        present.sessionDropped(.aire, at: t0)
-        present.attemptStarted(.aire, at: t0)
-        present.sweepLostAttempts(at: t0.addingTimeInterval(3600))
-        #expect(present.budget.unansweredInARow == 1)
+        var atTheMac = AutoReconnectPolicy()
+        atTheMac.sessionDropped(.aire, at: t0)
+        atTheMac.attemptStarted(.aire, at: t0)
+        atTheMac.sweepLostAttempts(at: t0.addingTimeInterval(3600))
+        #expect(atTheMac.budget.unansweredInARow == 1)
+        #expect(atTheMac.budget.stop == .unanswered, "as a push reported unanswered at the Mac")
+        #expect(atTheMac.mayStartAutomaticPush(for: .aire, in: present(t0.addingTimeInterval(3700))) == .blocked(.budgetStopped(.unanswered), until: nil))
+        #expect(policy.budget.stop == nil, "while away it is one strike of three")
     }
 
     @Test("An old session that still answers is waited for, not counted")

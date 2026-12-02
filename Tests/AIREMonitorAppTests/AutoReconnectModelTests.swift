@@ -779,6 +779,29 @@ struct AutoReconnectReviewTests {
         #expect(saved.automaticSignInSince == nil)
     }
 
+    @Test("At the Mac, a crash or a quit during an automatic sign-in stops everything, as an unanswered push does there")
+    func presentLostAttemptsStop() async throws {
+        var state = AutoConnectState()
+        state.automaticSignInSince = at(2026, 12, 1, 9, 50)
+        let h = try ReconnectHarness(away: false, state: state, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        #expect(h.model.autoReconnect.budget.stop == .unanswered)
+
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let g = try ReconnectHarness(away: false, root: root, start: at(2026, 12, 1, 10, 0))
+        try await g.start()
+        g.presence.value = true
+        g.backend(.aire).holdLogins(true)
+        try await g.drop(.aire)
+        try await waitUntil("AIRE pushing") { g.backend(.aire).loginCalls.count == 1 }
+        g.stop()
+        let saved = AutoConnectStore(projectRoot: root.path).load()
+        #expect(saved.budget.unansweredInARow == 1)
+        #expect(saved.budget.stop == .unanswered)
+    }
+
     @Test("An automatic sign-in still recorded as running at launch (a crash) counts as one strike")
     func crashCountsAStrike() async throws {
         var state = AutoConnectState()

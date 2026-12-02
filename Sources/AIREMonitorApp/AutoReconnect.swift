@@ -636,6 +636,9 @@ struct AutoReconnectPolicy: Equatable {
             budget.pushUnanswered(at: date)
             switch mode {
             case .whilePresent:
+                // As for a push reported unanswered: at the Mac, nobody
+                // answered, so everything waits for the user.
+                budget.stop(.unanswered)
                 plans[id]?.stage = plan.attempts < Self.maximumAttempts ? .pending(notBefore: date) : .held(.attemptsUsedUp)
             case .alsoWhileAway:
                 plans[id]?.stage = .pending(notBefore: date)
@@ -895,9 +898,13 @@ struct AutoReconnectPolicy: Equatable {
 
     /// An automatic sign-in's helper was running when the app quit (or, found
     /// at the next launch, when it crashed): a push may still be on its way,
-    /// and nobody will see how it ends, so it is a strike.
-    mutating func automaticSignInLost(at date: Date) {
+    /// and nobody will see how it ends, so it is a strike. At the Mac it
+    /// also stops everything, as a push reported unanswered does there.
+    mutating func automaticSignInLost(at date: Date, mode: Mode) {
         budget.pushUnanswered(at: date)
+        if mode == .whilePresent {
+            budget.stop(.unanswered)
+        }
     }
 
     /// Wake or a new network: while away, a retry waiting out a push-free

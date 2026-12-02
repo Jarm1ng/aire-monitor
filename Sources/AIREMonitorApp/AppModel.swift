@@ -301,7 +301,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         if let lost = autoConnectState.automaticSignInSince {
             // The last run ended while an automatic sign-in's helper ran,
             // without seeing how it went: a push may have gone out.
-            policy.automaticSignInLost(at: lost)
+            let away = preferences.reconnectAutomatically && preferences.reconnectWhileAway
+            policy.automaticSignInLost(at: lost, mode: away ? .alsoWhileAway : .whilePresent)
         }
         autoReconnect = policy
         intents = autoConnectState.intents
@@ -586,7 +587,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         } else if automaticSignInSince != nil {
             // Quitting while an automatic sign-in's helper runs: a push may
             // still be on its way, and nobody will see how it ends.
-            autoReconnect.automaticSignInLost(at: clock())
+            autoReconnect.automaticSignInLost(at: clock(), mode: reconnectMode)
             automaticSignInSince = nil
         }
         persistAutoConnectState()
@@ -2333,7 +2334,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let incoming = AutoConnectStore(projectRoot: root).load()
         var theirs = AutoReconnectPolicy(budget: incoming.budget)
         if let lost = incoming.automaticSignInSince {
-            theirs.automaticSignInLost(at: lost)
+            theirs.automaticSignInLost(at: lost, mode: reconnectMode)
         }
         autoReconnect.adoptStricterBudget(theirs.budget)
         lastSavedAutoConnectState = nil
