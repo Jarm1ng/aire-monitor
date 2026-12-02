@@ -52,7 +52,10 @@ PROGRAM = os.environ.get("HPC_SESSION_PROGRAM", "hpc-session")
 # The app rewrites its status at least every 60 s: older than this, it is
 # not running (crashed, or quit without a goodbye).
 STATUS_FRESH_FOR = 180
-ANSWER_TIMEOUT = float(os.environ.get("HPC_APP_ANSWER_TIMEOUT", "10"))
+# The app starts nothing for a request more than 60 s old (it checks again
+# right before a sign-in is queued, after the master checks), so waiting
+# longer than that means the answer can no longer be "started something".
+ANSWER_TIMEOUT = float(os.environ.get("HPC_APP_ANSWER_TIMEOUT", "75"))
 POLL = float(os.environ.get("HPC_APP_POLL", "2"))
 
 
@@ -178,13 +181,18 @@ def app_running(status):
     return time.time() - updated < STATUS_FRESH_FOR
 
 
+# What became of a request the app did not answer in time.
+UNASKED = "unasked"      # taken back unread: nothing was asked of the app
+UNANSWERED = "unanswered"  # the app read it: it may have acted on it
+
+
 def send_request(kind, payload):
-    """Hands the app one request and waits for its answer; None when it
-    does not answer in time (the request is then withdrawn, so a later
-    launch never acts on it)."""
+    """Hands the app one request and waits for its answer. Returns
+    (response, None), or (None, UNASKED | UNANSWERED) when no answer came
+    in time."""
     directory = state_dir()
     if not os.path.isdir(directory):
-        return None
+        return None, UNASKED
     request_id = str(uuid.uuid4())
     request = dict(payload, id=request_id, kind=kind, createdEpoch=time.time())
     request_path = os.path.join(directory, "request.json")
@@ -194,15 +202,38 @@ def send_request(kind, payload):
     while time.time() < deadline:
         response = read_json(response_path)
         if response and response.get("id") == request_id:
-            return response
+            return response, None
         time.sleep(0.1)
-    current = read_json(request_path)
-    if current and current.get("id") == request_id:
+    return None, (UNASKED if take_back(request_path, request_id) else UNANSWERED)
+
+
+def take_back(request_path, request_id):
+    """Takes this command's request back if the app has not read it. True
+    only when it was still there, unread, and is now gone for good: the
+    rename is atomic, so the app can no longer read it."""
+    taken = "%s.taken-%s" % (request_path, request_id)
+    try:
+        os.rename(request_path, taken)
+    except OSError:
+        return False
+    mine = (read_json(taken) or {}).get("id") == request_id
+    if not mine:
+        # Another command's newer request: put it back, unless a newer one
+        # still is there.
         try:
-            os.unlink(request_path)
+            os.link(taken, request_path)
         except OSError:
             pass
-    return None
+    try:
+        os.unlink(taken)
+    except OSError:
+        pass
+    return mine
+
+
+def no_answer(outcome, unasked, unanswered):
+    complain(unasked if outcome == UNASKED else unanswered)
+    return EX_TEMPFAIL
 
 
 # --- settings ---------------------------------------------------------------
@@ -301,10 +332,13 @@ def cmd_auto_connect(args):
         complain(NOT_ANSWERING + " Nothing was changed.")
         return EX_TEMPFAIL
     if state == "answering":
-        response = send_request("settings", {"settings": changes})
+        response, outcome = send_request("settings", {"settings": changes})
         if response is None:
-            complain("Leeds HPC Monitor did not answer; nothing was changed.")
-            return EX_TEMPFAIL
+            return no_answer(
+                outcome,
+                "Leeds HPC Monitor did not answer; the request was taken back unread, so nothing was changed.",
+                "Leeds HPC Monitor took the request but did not answer: the change may have been made. "
+                "Run %s auto-connect to see." % PROGRAM)
         if response.get("result") != "accepted":
             complain(response.get("message", "the app refused the change"))
             return EX_USAGE
@@ -361,10 +395,13 @@ def cmd_reconnect(args):
     if state != "answering":
         complain("Leeds HPC Monitor is not running, so nothing can sign in. Start it, then run this again.")
         return EX_TEMPFAIL
-    response = send_request("reconnect", {"clusters": names})
+    response, outcome = send_request("reconnect", {"clusters": names})
     if response is None:
-        complain("Leeds HPC Monitor did not answer; nothing was asked of it.")
-        return EX_TEMPFAIL
+        return no_answer(
+            outcome,
+            "Leeds HPC Monitor did not answer; the request was taken back unread, so nothing was asked of it.",
+            "Leeds HPC Monitor took the request but did not answer: a sign-in (and a Duo push) may have started. "
+            "Run %s status to see." % PROGRAM)
     message = response.get("message", "")
     result = response.get("result")
     if result == "refused":

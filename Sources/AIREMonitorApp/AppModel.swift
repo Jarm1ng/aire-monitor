@@ -2907,6 +2907,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
             return refused(requestRefusalText(refusal))
         }
+        // They may have taken long enough for the command to give up
+        // waiting: past the deadline nothing starts.
+        if let appStateChannel, !appStateChannel.isWithinDeadline(request) {
+            return refused("Checking the old sessions took too long (more than \(Int(AppStateChannel.requestDeadline)) s since the request): nothing was signed in. Run hpc-session reconnect again.")
+        }
         autoReconnect.requestAccepted(at: clock())
         // On record before anything starts (each sign-in's marker is saved
         // again right before its helper runs).

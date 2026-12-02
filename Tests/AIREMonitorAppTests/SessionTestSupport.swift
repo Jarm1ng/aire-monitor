@@ -101,6 +101,7 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     private var _masterState: MasterState = .gone
     private var _masterPID: pid_t?
     private var _masterChecks = 0
+    private var _onMasterCheck: (@Sendable () -> Void)?
 
     init(snapshot: ClusterSnapshot) {
         fallbackCollect = .success(snapshot)
@@ -139,6 +140,12 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
 
     func setMasterState(_ state: MasterState) {
         locked { _masterState = state }
+    }
+
+    /// Runs during every `masterState` call (a check that takes long: the
+    /// test advances its clock here).
+    func onMasterCheck(_ hook: (@Sendable () -> Void)?) {
+        locked { _onMasterCheck = hook }
     }
 
     /// What `masterPID` answers (default nil: nothing to watch).
@@ -286,10 +293,12 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     }
 
     func masterState(settings: ConnectionSettings) async -> MasterState {
-        locked {
+        let (state, hook) = locked { () -> (MasterState, (@Sendable () -> Void)?) in
             _masterChecks += 1
-            return _masterState
+            return (_masterState, _onMasterCheck)
         }
+        hook?()
+        return state
     }
 
     func masterPID(settings: ConnectionSettings) async -> pid_t? {

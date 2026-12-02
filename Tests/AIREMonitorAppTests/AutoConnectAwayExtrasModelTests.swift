@@ -555,7 +555,7 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(night["result"] as? String == "refused")
     }
 
-    @Test("A stale request (written while the app was not running) is never acted on")
+    @Test("A stale request (written while the app was not running) is never acted on, and is answered 'refused'")
     func staleRequest() async throws {
         let folder = try stateFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -569,8 +569,40 @@ struct AutoConnectAwayExtrasModelTests {
         try await h.start()
         await settle()
         #expect(h.model.retryWaitMinutes == 15)
-        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("response.json").path))
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("request.json").path))
+        // Answered, so a command still waiting for it is told.
+        let data = try Data(contentsOf: folder.appendingPathComponent("response.json"))
+        let answer = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(answer["id"] as? String == "old")
+        #expect(answer["result"] as? String == "refused")
+        #expect((answer["message"] as? String)?.contains("too old") == true)
+    }
+
+    @Test("A request whose checks run past the deadline starts nothing, and says so")
+    func requestPastDeadline() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        // The old session's check takes past the deadline.
+        let clock = h.clock
+        let pastTheDeadline = AppStateChannel.requestDeadline + 1
+        h.backend(.calder).onMasterCheck { clock.advance(pastTheDeadline) }
+        let reads = h.credentials.reads.count
+        let late = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(late["result"] as? String == "refused")
+        #expect((late["message"] as? String)?.contains("took too long") == true)
+        await settle()
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        #expect(h.credentials.reads.count == reads, "not even the password is read")
+        // It started no two-minute wait: a prompt request is taken.
+        h.backend(.calder).onMasterCheck(nil)
+        let again = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(again["result"] as? String == "accepted")
+        try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
     }
 
     @Test("Not armed after a rebuild: one notification with Allow Now; Allow without Always Allow leaves a hint; Always Allow arms it")

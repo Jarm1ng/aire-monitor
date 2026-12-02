@@ -96,9 +96,16 @@ final class AppStateChannel {
         var readiness: String?
     }
 
-    /// A request older than this is stale (written while the app was not
-    /// running, or not answered in time): never acted on.
+    /// A request older than this when it is read is stale (written while
+    /// the app was not running, or not read in time): answered "refused",
+    /// never acted on.
     static let requestLifetime: TimeInterval = 30
+    /// Nothing is started for a request written longer ago than this:
+    /// checked again right before a sign-in is queued, after the master
+    /// checks (up to 15 s per old session). `hpc-session` waits longer than
+    /// this for the answer (75 s), so it never gives up while the app may
+    /// still start something.
+    static let requestDeadline: TimeInterval = 60
     /// How often the status is rewritten even when nothing changed, so its
     /// time proves the app is alive.
     static let statusHeartbeat: TimeInterval = 60
@@ -183,7 +190,12 @@ final class AppStateChannel {
         }
         let age = now().timeIntervalSince1970 - (request.createdEpoch ?? 0)
         guard age >= -5, age < Self.requestLifetime else {
-            Log.app.info("hpc-session request \(request.id, privacy: .public) ignored: stale")
+            Log.app.info("hpc-session request \(request.id, privacy: .public) refused: stale")
+            answer(Response(
+                id: request.id,
+                result: .refused,
+                message: "The request is too old (written \(Int(age)) s ago, perhaps while Leeds HPC Monitor was not running): nothing was done. Run it again."
+            ))
             return
         }
         guard let onRequest else {
@@ -191,15 +203,25 @@ final class AppStateChannel {
         }
         Task { @MainActor [weak self] in
             let response = await onRequest(request)
-            guard let self else {
-                return
-            }
-            do {
-                try Self.writeAtomically(JSONEncoder.prettySortedForChannel.encode(response), to: self.responseURL)
-            } catch {
-                Log.app.error("hpc-session answer not written: \(error.localizedDescription, privacy: .public)")
-            }
+            self?.answer(response)
         }
+    }
+
+    private func answer(_ response: Response) {
+        do {
+            try Self.writeAtomically(JSONEncoder.prettySortedForChannel.encode(response), to: responseURL)
+        } catch {
+            Log.app.error("hpc-session answer not written: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Whether a request is still young enough to start anything for
+    /// (`requestDeadline`).
+    func isWithinDeadline(_ request: Request) -> Bool {
+        guard let created = request.createdEpoch else {
+            return false
+        }
+        return now().timeIntervalSince1970 - created <= Self.requestDeadline
     }
 
     /// Writes the status when it changed, or when the heartbeat is due.

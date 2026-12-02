@@ -35,8 +35,11 @@ class FakeApp:
     """Holds the app's lock (`lock`, unless `holds_lock` is False), writes the
     status, answers requests with `answer(request) -> dict`."""
 
-    def __init__(self, folder, answer=None, live=None, stale=False, answers=True, lock=None, holds_lock=True):
+    def __init__(self, folder, answer=None, live=None, stale=False, answers=True, lock=None, holds_lock=True,
+                 takes_silently=False):
         self.folder = folder
+        # Reads (and removes) each request but never answers it.
+        self.takes_silently = takes_silently
         self.lock = lock if holds_lock else None
         self._lock_fd = None
         self.answer = answer or (lambda request: {"result": "accepted", "message": "ok"})
@@ -85,7 +88,10 @@ class FakeApp:
                         request = json.load(fh)
                 except (OSError, ValueError):
                     request = None
-                if request is not None and self.answers:
+                if request is not None and self.takes_silently:
+                    os.unlink(request_path)
+                    self.requests.append(request)
+                elif request is not None and self.answers:
                     os.unlink(request_path)
                     self.requests.append(request)
                     self.request_modes.append(mode)
@@ -251,9 +257,46 @@ class HpcSessionAppTests(unittest.TestCase):
         with FakeApp(self.state, lock=self.lock, answers=False):
             result = self.run_cli("reconnect", "calder")
             self.assertEqual(result.returncode, 75)
-            self.assertIn("did not answer", result.stderr)
+            self.assertIn("taken back unread, so nothing was asked of it", result.stderr)
             self.assertFalse(os.path.exists(os.path.join(self.state, "request.json")),
                              "an unanswered request must not wait for a later launch")
+            self.assertEqual([name for name in os.listdir(self.state) if name.startswith("request.json")], [])
+
+    def test_reconnect_taken_but_unanswered_never_claims_nothing_was_asked(self):
+        with FakeApp(self.state, lock=self.lock, takes_silently=True) as app:
+            result = self.run_cli("reconnect", "calder")
+        self.assertEqual(result.returncode, 75)
+        self.assertEqual(len(app.requests), 1)
+        self.assertNotIn("nothing was asked", result.stderr)
+        self.assertIn("took the request but did not answer", result.stderr)
+        self.assertIn("may have started", result.stderr)
+
+    def test_auto_connect_taken_but_unanswered(self):
+        with FakeApp(self.state, lock=self.lock, takes_silently=True):
+            result = self.run_cli("auto-connect", "retry", "60")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("may have been made", result.stderr)
+
+    def test_the_command_waits_longer_than_the_app_may_act(self):
+        # The app starts nothing for a request older than its deadline; the
+        # command's default wait for an answer must be longer.
+        import importlib.util
+        import re
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("hpc_session_app_probe", os.path.join(SCRIPTS, "hpc_session_app.py"))
+        module = importlib.util.module_from_spec(spec)
+        saved = os.environ.pop("HPC_APP_ANSWER_TIMEOUT", None)
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            if saved is not None:
+                os.environ["HPC_APP_ANSWER_TIMEOUT"] = saved
+        with open(os.path.join(os.path.dirname(SCRIPTS), "Sources", "AIREMonitorApp", "AppStateChannel.swift")) as fh:
+            swift = fh.read()
+        deadline = float(re.search(r"static let requestDeadline: TimeInterval = ([0-9.]+)", swift).group(1))
+        lifetime = float(re.search(r"static let requestLifetime: TimeInterval = ([0-9.]+)", swift).group(1))
+        self.assertGreater(module.ANSWER_TIMEOUT, deadline + 10)
+        self.assertLess(lifetime, deadline)
 
     def test_reconnect_wait_until_up(self):
         answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
