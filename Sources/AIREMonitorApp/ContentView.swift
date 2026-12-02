@@ -6,6 +6,12 @@ struct ContentView: View {
     /// Connect's sheet-or-direct decision, the sign-in sheet and the
     /// window's session-action dialog.
     @StateObject private var signInFlow: SignInFlow
+    /// The window's one cancel confirmation (list menus, the inspector).
+    @StateObject private var cancelFlow = JobCancelFlow()
+    /// The page on screen shows the inspector, and the window's width:
+    /// shrinking the window below what both need closes the inspector.
+    @State private var inspectorShown = false
+    @State private var windowWidth: CGFloat = 0
 
     init(model: AppModel) {
         self.model = model
@@ -31,6 +37,15 @@ struct ContentView: View {
     static var minimumDetailSize: CGSize {
         CGSize(width: minimumWindowSize.width - sidebarIdealWidth, height: minimumContentHeight)
     }
+    /// The narrowest window that holds a page at its minimum and the
+    /// inspector beside it. Opening the inspector on a narrower window
+    /// makes AppKit grow the window to fit; making the window narrower than
+    /// this while the inspector is open closes the inspector, as a sidebar
+    /// collapses, rather than squeezing the page.
+    static var minimumWidthWithInspector: CGFloat {
+        minimumWindowSize.width + InspectorPresentation.minimumWidth
+    }
+
     /// The root view's own minimum height. SwiftUI lays the root out under
     /// the toolbar and adds the toolbar to the window's minimum, so this is
     /// what keeps the whole window at `minimumWindowSize`.
@@ -64,9 +79,31 @@ struct ContentView: View {
             }
             .frame(minWidth: Self.minimumDetailSize.width)
             .background(DashboardBackdrop())
+            .onPreferenceChange(InspectorShownKey.self) { shown in
+                inspectorShown = shown
+            }
         }
         .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumContentHeight)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: WindowWidthKey.self, value: proxy.size.width)
+            }
+        }
+        .onPreferenceChange(WindowWidthKey.self) { width in
+            let narrowed = InspectorWidthRule.closesInspector(
+                isShown: inspectorShown,
+                from: windowWidth,
+                to: width,
+                minimum: Self.minimumWidthWithInspector
+            )
+            windowWidth = width
+            if narrowed {
+                model.inspector.isPresented = false
+            }
+        }
         .environment(\.signInFlow, signInFlow)
+        .environment(\.jobCancelFlow, cancelFlow)
+        .jobCancelConfirmation(cancelFlow)
         .sheet(item: $signInFlow.sheet, onDismiss: { signInFlow.sheetDismissed() }) { request in
             SignInSheet(
                 model: model,
@@ -85,6 +122,23 @@ struct ContentView: View {
                 signInFlow.present(refusal)
             }
         }
+    }
+}
+
+/// When a narrowing window closes the inspector: only on the way down
+/// across the minimum, never while the window grows to make room for it.
+enum InspectorWidthRule {
+    static func closesInspector(isShown: Bool, from old: CGFloat, to new: CGFloat, minimum: CGFloat) -> Bool {
+        isShown && new < old && old >= minimum && new < minimum
+    }
+}
+
+/// The window content's width, for the inspector's width rule.
+private struct WindowWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
@@ -179,9 +233,13 @@ struct ClusterDashboardView: View {
     /// Observed for the Terminal tab's badge and to keep the tab bar
     /// reachable while shells are open.
     @ObservedObject private var terminals: TerminalManager
+    /// The window's inspector (shown on the Jobs page).
+    @ObservedObject private var inspector: InspectorPresentation
 
     @Environment(\.signInFlow) private var signInFlow
-    /// Shared by Trends and Storage, so both chart the same period.
+    @Environment(\.jobCancelFlow) private var cancelFlow
+    /// Shared by the Jobs queue chart, Trends and Storage, so all chart the
+    /// same period.
     @AppStorage(TrendWindow.storageKey) private var trendWindow: TrendWindow = .hour
 
     init(model: AppModel, session: ClusterSession) {
@@ -189,6 +247,7 @@ struct ClusterDashboardView: View {
         self.session = session
         self._dashboard = ObservedObject(wrappedValue: session.dashboard)
         self._terminals = ObservedObject(wrappedValue: session.terminals)
+        self._inspector = ObservedObject(wrappedValue: model.inspector)
     }
 
     /// Tabs appear as soon as the SSH session is usable, not only once a
@@ -213,8 +272,8 @@ struct ClusterDashboardView: View {
         // the content.
         VStack(alignment: .leading, spacing: Spacing.group) {
             if showsTabs {
-                DashboardTabBar(selection: $dashboard.selectedTab, badges: tabBadges) {
-                    pageActions
+                DashboardTabBar(selection: $dashboard.selectedTab, badges: tabBadges) { compact in
+                    pageActions(compact: compact)
                 }
                 .padding(.horizontal, Spacing.pageMargin)
 
@@ -239,6 +298,15 @@ struct ClusterDashboardView: View {
         .background {
             ClusterToolbarSubtitle(session: session)
         }
+        .dashboardInspector(isPresented: inspectorPresented) {
+            JobInspector(
+                session: session,
+                dashboard: dashboard,
+                jobID: dashboard.selectedJobID,
+                actions: jobActions,
+                isSampling: samplingBinding
+            )
+        }
         .toolbar {
             clusterToolbar(presentation)
         }
@@ -246,20 +314,55 @@ struct ClusterDashboardView: View {
         .animation(AppMotion.ease, value: presentation.phase)
     }
 
+    // MARK: Inspector and job actions
+
+    /// The inspector belongs to the Jobs page; elsewhere it is hidden, and
+    /// the user's choice waits for the next visit.
+    private var hostsInspector: Bool {
+        showsTabs && dashboard.selectedTab == .jobs && session.snapshot != nil
+    }
+
+    private var inspectorPresented: Binding<Bool> {
+        Binding(
+            get: { inspector.isPresented && hostsInspector },
+            set: { inspector.isPresented = $0 }
+        )
+    }
+
+    private var samplingBinding: Binding<Bool> {
+        Binding(
+            get: { model.sampleJobUsage },
+            set: { model.sampleJobUsage = $0 }
+        )
+    }
+
+    /// Tail, browse and cancel for this cluster's jobs, from the list's
+    /// menu and the inspector alike.
+    private var jobActions: JobActions {
+        JobActions(
+            tailOutput: { job in openTailSession(for: job) },
+            browseWorkDir: { job in openFileBrowser(for: job) },
+            cancel: { job in cancelFlow?.ask(job, on: session) },
+            isGone: { job in !(session.snapshot?.jobs.contains { $0.jobId == job.jobId } ?? false) },
+            cancelStatus: { job in dashboard.cancelStatus[job.jobId] }
+        )
+    }
+
     // MARK: Page actions
 
-    /// The selected page's own actions, at the trailing end of the tab row.
+    /// The selected page's own actions, at the trailing end of the tab row;
+    /// `compact` when the row is short of room.
     @ViewBuilder
-    private var pageActions: some View {
+    private func pageActions(compact: Bool) -> some View {
         switch dashboard.selectedTab {
         case .jobs:
-            DetailsToggleButton(showDetails: $dashboard.jobsShowDetails)
+            JobsTabActions(filter: $dashboard.jobFilter, window: $trendWindow, compact: compact)
         case .partitions:
             DetailsToggleButton(showDetails: $dashboard.partitionsShowDetails)
         case .nodes:
             DetailsToggleButton(showDetails: $dashboard.nodesShowDetails)
         case .trends, .storage:
-            TrendWindowPicker(window: $trendWindow)
+            TrendWindowPicker(window: $trendWindow, isMenu: compact)
         case .files:
             FilesTabActions(
                 session: session,
@@ -298,6 +401,25 @@ struct ClusterDashboardView: View {
                 showUploadImporter: $dashboard.filesUploadPresented
             )
             .padding([.horizontal, .bottom], Spacing.pageMargin)
+        case .jobs where session.snapshot != nil:
+            // The Jobs page scrolls itself: its column header stays pinned
+            // while the list moves under it.
+            JobsDashboard(
+                profile: session.profile,
+                jobs: session.snapshot?.jobs ?? [],
+                collectedAt: session.snapshot.flatMap { SlurmTimestamp.parse($0.collectedAt) },
+                dashboard: dashboard,
+                history: session.history,
+                trendWindow: trendWindow,
+                usage: session.jobUsage,
+                isSampling: model.sampleJobUsage,
+                actions: jobActions,
+                onOpen: {
+                    withAnimation(AppMotion.ease) {
+                        inspector.isPresented = true
+                    }
+                }
+            )
         default:
             if session.snapshot == nil {
                 EmptyStateView(
@@ -325,27 +447,8 @@ struct ClusterDashboardView: View {
     private var tabContent: some View {
         switch dashboard.selectedTab {
         case .jobs:
-            JobsDashboard(
-                profile: session.profile,
-                jobs: session.snapshot?.jobs ?? [],
-                showDetails: $dashboard.jobsShowDetails,
-                selectedJob: $dashboard.selectedJob,
-                onTailOutput: { job in
-                    openTailSession(for: job)
-                },
-                onCancelJob: { job in
-                    try await session.cancelJob(job)
-                },
-                onBrowseWorkDir: { job in
-                    openFileBrowser(for: job)
-                },
-                usage: session.jobUsage,
-                usageHistory: session.jobUsageHistory,
-                isSamplingUsage: Binding(
-                    get: { model.sampleJobUsage },
-                    set: { model.sampleJobUsage = $0 }
-                )
-            )
+            // Rendered by `tabArea` (outside the shared ScrollView).
+            EmptyView()
         case .partitions:
             PartitionsDashboard(
                 profile: session.profile,
@@ -373,10 +476,7 @@ struct ClusterDashboardView: View {
                 gpuFleet: session.gpuFleet,
                 // The Storage tab's tone: space, file count, over quota.
                 storage: session.snapshot?.sortedStorage ?? [],
-                isPaused: session.isPaused,
-                // Running / pending / held, as on the overview, sidebar and
-                // menu bar (history points only know "queued").
-                queueCounts: session.snapshot.map { JobQueueCounts(jobs: $0.jobs) }
+                isPaused: session.isPaused
             )
         case .storage:
             StorageDashboard(
@@ -448,13 +548,13 @@ struct ClusterDashboardView: View {
         session.terminals.focusOrOpenShell(settings: session.settings)
     }
 
-    /// Closes the job sheet, jumps to the Files tab, and opens the job's
-    /// working directory in this cluster's file browser.
+    /// Jumps to the Files tab and opens the job's working directory in
+    /// this cluster's file browser. The job stays selected for the way
+    /// back.
     private func openFileBrowser(for job: Job) {
         guard let workDir = job.workDir, !workDir.isEmpty else {
             return
         }
-        dashboard.selectedJob = nil
         withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .files
         }
@@ -484,10 +584,9 @@ struct ClusterDashboardView: View {
         )
     }
 
-    /// Closes the job sheet, jumps to the terminal tab, and tails the job's
-    /// stdout over this cluster's SSH session.
+    /// Jumps to the terminal tab and tails the job's stdout over this
+    /// cluster's SSH session.
     private func openTailSession(for job: Job) {
-        dashboard.selectedJob = nil
         withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
@@ -522,6 +621,9 @@ struct ClusterDashboardView: View {
             // ⌘R is View > Refresh, which does the same.
             .help(refreshHelp(presentation))
             ClusterSessionMenu(model: model, session: session)
+            if hostsInspector {
+                InspectorToggleButton(inspector: inspector)
+            }
         }
     }
 
@@ -652,7 +754,9 @@ private struct HeaderGPUChip: View {
 struct DashboardTabBar<Actions: View>: View {
     @Binding var selection: DashboardTab
     var badges: [DashboardTab: DashboardTabBadge] = [:]
-    @ViewBuilder var actions: Actions
+    /// The page's actions; `true` asks for their compact form, the row's
+    /// last resort.
+    @ViewBuilder var actions: (_ compact: Bool) -> Actions
     @Namespace private var pillNamespace
 
     var body: some View {
@@ -680,9 +784,9 @@ struct DashboardTabBar<Actions: View>: View {
             Spacer(minLength: 0)
             Group {
                 if iconOnlyActions {
-                    actions.labelStyle(.iconOnly)
+                    actions(true).labelStyle(.iconOnly)
                 } else {
-                    actions
+                    actions(false)
                 }
             }
             .fixedSize()
@@ -797,6 +901,43 @@ private struct DashboardTabPill: View {
 }
 
 // MARK: - Page actions in the tab row
+
+/// The Jobs page's actions: the queue chart's window and the filter.
+/// ⌘F puts the keyboard in the filter; Escape there clears it. Compact, the
+/// window is a menu and the field narrower.
+struct JobsTabActions: View {
+    @Binding var filter: String
+    @Binding var window: TrendWindow
+    var compact = false
+
+    @FocusState private var filterFocused: Bool
+
+    static let filterWidth: CGFloat = 168
+    static let compactFilterWidth: CGFloat = 120
+
+    var body: some View {
+        HStack(spacing: Spacing.item) {
+            TrendWindowPicker(window: $window, isMenu: compact)
+            TextField("Filter", text: $filter, prompt: Text(compact ? "Filter" : "Filter jobs"))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: compact ? Self.compactFilterWidth : Self.filterWidth)
+                .focused($filterFocused)
+                .onExitCommand {
+                    filter = ""
+                }
+                .help("Filter by name, id, partition or state (⌘F)")
+                .accessibilityLabel("Filter jobs")
+            // ⌘F: the field has no shortcut of its own.
+            Button("Find") {
+                filterFocused = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+    }
+}
 
 /// The Files tab's actions: progress while changes run, Trash, New Folder
 /// and Upload. Its own view, observing the file model, so file updates

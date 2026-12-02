@@ -91,20 +91,17 @@ struct ShapeChartTests {
         #expect(plot.minY >= 0 && plot.maxY < 128 - ChartLabelMetrics.lineHeight)
     }
 
-    @Test("Usage lines join the samples that have each figure; CPU only where no GPU figure")
+    @Test("Usage lines join the samples that have each figure")
     func usageLines() {
         let start = Self.time("2026-10-13 10:00")
         func point(_ minute: Int, gpu: Double?, cpu: Double?) -> JobUsagePoint {
             JobUsagePoint(date: start.addingTimeInterval(TimeInterval(minute * 60)), gpuUtilization: gpu, gpuMemoryFraction: gpu.map { $0 / 200 }, cpuFraction: cpu, memoryFraction: 0.25)
         }
         let series = [point(0, gpu: 80, cpu: 0.5), point(1, gpu: nil, cpu: 0.4), point(2, gpu: 60, cpu: nil)]
-        let sparkline = JobUsageSparkline(series: series).lines
-        #expect(sparkline.map(\.id) == ["GPU", "GPU memory", "CPU"])
-        #expect(sparkline[0].runs.first?.map(\.value) == [80, 60])
-        #expect(sparkline[0].runs.first?.map(\.date) == [series[0].date, series[2].date])
-        #expect(sparkline[2].runs.first?.map(\.value) == [40], "CPU only for the sample without a GPU figure")
-        let detail = JobUsageDetailSection(summary: nil, series: series, isSampling: true).trendLines
+        let detail = JobUsageTrend(series: series).lines
         #expect(detail.map(\.id) == ["GPU utilisation", "GPU memory", "CPU", "Memory"])
+        #expect(detail[0].runs.first?.map(\.value) == [80, 60])
+        #expect(detail[0].runs.first?.map(\.date) == [series[0].date, series[2].date])
         #expect(detail[2].runs.first?.map(\.value) == [50, 40])
         #expect(detail[3].runs.first?.map(\.value) == [25, 25, 25])
         #expect(detail.allSatisfy { !$0.monotone })

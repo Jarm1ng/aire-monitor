@@ -90,6 +90,13 @@ struct JobListSectionTests {
         // The held job waited longest but cannot start: it goes after 31.
         #expect(sections[1].items.map(\.job.jobId) == ["31", "30"])
 
+        // Reversed, the time order still keeps held jobs last; and without
+        // submit times too.
+        let reversed = JobListSection.sections(items(jobs), sort: JobListSort(column: .time, ascending: false))
+        #expect(reversed[1].items.map(\.job.jobId) == ["31", "30"])
+        let undated = JobListSection.sections(items([pending("5", reason: "(JobHeldUser)", submittedAgo: nil), pending("90", submittedAgo: nil)]))
+        #expect(undated[0].items.map(\.job.jobId) == ["90", "5"])
+
         let onlyPending = JobListSection.sections(items([pending("31")]))
         #expect(onlyPending.map(\.kind) == [.pending])
         #expect(JobListSection.sections([]).isEmpty)
@@ -248,6 +255,25 @@ struct JobListColumnTests {
         #expect(JobListColumn.visible(forWidth: 10, showsUsage: true, showsCluster: true) == [.state, .cluster, .job, .time])
     }
 
+    @Test("Fixed columns keep their width; where takes 40 % of the rest up to 300 pt, the job column the rest")
+    func widths() {
+        let wide = JobListLayout(width: 1180, showsUsage: true, showsCluster: false)
+        #expect(wide.columns == [.state, .job, .place, .time, .usage])
+        #expect(wide.width(of: .state) == 92 && wide.width(of: .time) == 156 && wide.width(of: .usage) == 132)
+        #expect(wide.width(of: .place) == 294)
+        // Every pixel accounted for: columns, gaps and insets fill the row.
+        let total = wide.columns.reduce(0) { $0 + wide.width(of: $1) } + 4 * JobListColumn.spacing + 2 * JobListColumn.rowInset
+        #expect(total == 1180)
+        let huge = JobListLayout(width: 2400, showsUsage: false, showsCluster: false)
+        #expect(huge.width(of: .place) == JobListColumn.placeMaximumWidth)
+        let narrow = JobListLayout(width: 620, showsUsage: true, showsCluster: false)
+        #expect(narrow.columns == [.state, .job, .place, .time])
+        #expect(narrow.width(of: .place) == 128 && narrow.width(of: .job) == 192)
+        // Below the minimum the columns keep their minimums.
+        let tiny = JobListLayout(width: 100, showsUsage: false, showsCluster: false)
+        #expect(tiny.width(of: .job) == JobListColumn.job.width)
+    }
+
     @Test("The Jobs page at the minimum window keeps where; usage drops")
     @MainActor
     func minimumWindow() {
@@ -309,6 +335,33 @@ struct JobListRowTests {
     }
 }
 
+@Suite("Job list: keyboard")
+struct JobListNavigationTests {
+    @Test("Arrows move one row in display order across sections, without wrapping")
+    func arrows() {
+        let sections = JobListSection.sections(items([running("1", endsIn: 60), running("2", endsIn: 120), pending("3")]))
+        let order = JobListNavigation.order(of: sections)
+        #expect(order.map(\.jobID) == ["1", "2", "3"])
+        #expect(JobListNavigation.moved(nil, by: 1, in: order)?.jobID == "1")
+        #expect(JobListNavigation.moved(nil, by: -1, in: order)?.jobID == "3")
+        #expect(JobListNavigation.moved(order[1], by: 1, in: order)?.jobID == "3")
+        #expect(JobListNavigation.moved(order[2], by: 1, in: order)?.jobID == "3")
+        #expect(JobListNavigation.moved(order[0], by: -1, in: order)?.jobID == "1")
+        // A selection no longer listed (filtered out, or gone) starts over.
+        let gone = JobReference(clusterID: aire.id, jobID: "99")
+        #expect(JobListNavigation.moved(gone, by: 1, in: order)?.jobID == "1")
+        #expect(JobListNavigation.moved(nil, by: 1, in: []) == nil)
+    }
+
+    @Test("Ids name the cluster: the same Slurm id on two clusters is two rows")
+    func idsAcrossClusters() {
+        let a = items([running("42")], profile: aire)
+        let c = items([running("42")], profile: calder)
+        #expect(a[0].id != c[0].id)
+        #expect(a[0].id == JobReference(clusterID: aire.id, jobID: "42"))
+    }
+}
+
 @Suite("Jobs summary line")
 struct JobsSummaryLineTests {
     @Test("Running, pending and held apart, as JobQueueCounts counts them")
@@ -343,5 +396,22 @@ struct JobsSummaryLineTests {
         #expect(line.soonestEndFigure(now: now) == "in 37 min")
         #expect(line.soonestEndFigure(now: now.addingTimeInterval(3000)) == "now")
         #expect(JobsSummaryLine(items: items([pending("3")])).soonestEndFigure(now: now) == "—")
+    }
+}
+
+@Suite("Inspector width rule")
+struct InspectorWidthRuleTests {
+    @Test("Narrowing the window across the minimum closes the inspector; growing never does")
+    @MainActor
+    func narrowing() {
+        let minimum = ContentView.minimumWidthWithInspector
+        #expect(minimum == 1200)
+        #expect(InspectorWidthRule.closesInspector(isShown: true, from: 1220, to: 1199, minimum: minimum))
+        #expect(!InspectorWidthRule.closesInspector(isShown: true, from: 1220, to: 1200, minimum: minimum))
+        // AppKit growing the window to make room: never a reason to close.
+        #expect(!InspectorWidthRule.closesInspector(isShown: true, from: 880, to: 1220, minimum: minimum))
+        // Already narrow (the window is being grown in steps): not closed.
+        #expect(!InspectorWidthRule.closesInspector(isShown: true, from: 1100, to: 1000, minimum: minimum))
+        #expect(!InspectorWidthRule.closesInspector(isShown: false, from: 1440, to: 900, minimum: minimum))
     }
 }

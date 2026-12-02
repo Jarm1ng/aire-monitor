@@ -46,21 +46,32 @@ enum TrendWindow: String, CaseIterable, Identifiable {
     }
 }
 
-/// Segmented window picker shared by the Trends and Storage headers.
+/// The window picker of the pages with charts: segmented, or a menu where
+/// the tab row is short of room.
 struct TrendWindowPicker: View {
     @Binding var window: TrendWindow
+    var isMenu = false
 
     var body: some View {
+        Group {
+            if isMenu {
+                picker.pickerStyle(.menu)
+            } else {
+                picker.pickerStyle(.segmented)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .help("How much history the charts show")
+        .accessibilityLabel("Trend window")
+    }
+
+    private var picker: some View {
         Picker("Trend window", selection: $window) {
             ForEach(TrendWindow.allCases) { option in
                 Text(option.title).tag(option)
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .help("How much history the charts show")
-        .accessibilityLabel("Trend window")
     }
 }
 
@@ -282,6 +293,23 @@ struct TrendSlice {
             result.append(last)
         }
         return result
+    }
+}
+
+extension TrendSlice {
+    /// "59 min of the last hour · 1 gap", "3 h 58 min of the last 6 hours
+    /// · no gaps"; "no points in the last hour" for an empty window, where
+    /// "no gaps" would read as complete coverage. `gapCount` also counts an
+    /// outage before the window's first point and the silence after the
+    /// last once points stopped, so a minute of data after a 58-minute
+    /// outage says "1 gap".
+    func coverageCaption(_ window: TrendWindow) -> String {
+        guard !isEmpty else {
+            return "no points in \(window.phrase)"
+        }
+        let gaps = gapCount
+        let gapText = gaps == 0 ? "no gaps" : pluralized(gaps, "gap")
+        return "\(spanText(coveredSpan)) of \(window.phrase) · \(gapText)"
     }
 }
 

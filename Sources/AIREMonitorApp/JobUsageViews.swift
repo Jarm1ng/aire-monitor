@@ -1,152 +1,41 @@
 import HPCCore
 import SwiftUI
 
-// MARK: - Jobs page: "Resource use"
+// What a running job uses on its nodes, sampled about once a minute: the
+// list's three small figures (JobListView) and, in the inspector, the
+// verdict, the trend since the app started watching, and each node's GPUs,
+// CPUs and memory.
 
-/// What each running job is using, sampled on its nodes about once a minute:
-/// GPU utilisation and memory, CPUs busy against CPUs allocated, and memory
-/// against the job's limit — with a verdict, so an under-used allocation
-/// stands out at a glance.
-struct JobUsagePanel: View {
-    let rows: [JobRow]
-    let usage: [String: JobUsageSummary]
-    let history: JobUsageHistory
-    @Binding var isSampling: Bool
-    var onSelect: (Job) -> Void
+// MARK: - Trend
 
-    private var running: [JobRow] {
-        rows.filter { $0.state.occupiesNodes && !$0.job.isArrayRemainder }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.item) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionHeader(
-                    title: "Resource use",
-                    subtitle: isSampling
-                        ? "Sampled on the compute nodes about once a minute"
-                        : "Sampling is off"
-                )
-                Spacer(minLength: Spacing.item)
-                Toggle("Sample", isOn: $isSampling)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .help("Once a minute, while a job of yours runs, the login node reaches its nodes over ssh (allowed only where you have a job) and reads nvidia-smi and the job's cgroup counters. Read-only: no job steps, nothing written; nvidia-smi runs for about a second inside the job's allocation.")
-            }
-            if running.isEmpty {
-                Text("No running jobs.")
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-            } else if isSampling || !usage.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
-                    ForEach(running) { row in
-                        Button {
-                            onSelect(row.job)
-                        } label: {
-                            JobUsageCard(
-                                row: row,
-                                summary: usage[row.job.jobId],
-                                series: history.series(for: row.job.jobId)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Opens job details")
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One running job's usage: a verdict line, four meters and the GPU trend.
-struct JobUsageCard: View {
-    let row: JobRow
-    let summary: JobUsageSummary?
+/// The inspector's usage chart: GPU utilisation, GPU memory, CPU and
+/// memory, in percent, each line joining the samples that have it.
+struct JobUsageTrend: Equatable {
     let series: [JobUsagePoint]
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.item) {
-            HStack(spacing: Spacing.iconToLabel) {
-                Text(row.job.name)
-                    .font(AppFont.bodyEmphasised)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(row.job.displayJobID)
-                    .font(AppFont.caption.monospacedDigit())
-                    .foregroundStyle(AppColor.textSecondary)
-                Spacer(minLength: Spacing.tight)
-                if let summary {
-                    TimelineView(.periodic(from: .now, by: 15)) { context in
-                        Text(SessionAge.text(context.date.timeIntervalSince(summary.sampledAt)) + " ago")
-                            .font(AppFont.caption.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-
-            if let summary {
-                Label(summary.verdictText, systemImage: verdictIcon(summary))
-                    .font(AppFont.caption.weight(.medium))
-                    .foregroundStyle(verdictColor(summary))
-                    .lineLimit(2)
-
-                if summary.allocatedGPUCount > 0 || !summary.gpus.isEmpty {
-                    UsageMeterRow(
-                        title: "GPU",
-                        fraction: summary.meanGPUUtilization.map { $0 / 100 },
-                        value: summary.meanGPUUtilization.map { "\(Int($0.rounded()))%" },
-                        detail: summary.gpus.isEmpty ? nil : "\(summary.gpus.count) × \(JobUsageSummary.shortGPUName(summary.gpus.first?.name ?? ""))",
-                        color: AppColor.inUse,
-                        stacked: true
-                    )
-                    UsageMeterRow(
-                        title: "GPU mem",
-                        fraction: summary.gpuMemoryFraction,
-                        value: summary.gpuMemoryUsedMB.map(Self.gigabytes),
-                        detail: summary.gpuMemoryTotalMB.map { "of \(Self.gigabytes($0))" },
-                        color: AppColor.inUse,
-                        stacked: true
-                    )
-                }
-                UsageMeterRow(
-                    title: "CPU",
-                    fraction: summary.cpuFraction.map { min($0, 1) },
-                    value: summary.cpusBusy.map { String(format: "%.1f", $0) },
-                    detail: summary.cpusAllocated.map { "of \($0) cores" },
-                    color: AppColor.inUse,
-                    stacked: true
-                )
-                UsageMeterRow(
-                    title: "Memory",
-                    fraction: summary.memoryFraction,
-                    value: summary.memoryUsedMB.map(Self.gigabytes),
-                    detail: summary.memoryLimitMB.map { "of \(Self.gigabytes($0))" },
-                    color: AppColor.inUse,
-                    stacked: true
-                )
-                if series.count > 1 {
-                    JobUsageSparkline(series: series)
-                        .frame(height: 40)
-                }
-                ForEach(summary.notes, id: \.self) { note in
-                    Text(note)
-                        .font(AppFont.caption)
-                        .foregroundStyle(AppColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Text("Waiting for the first sample…")
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-            }
+    var lines: [ChartLine] {
+        func line(_ name: String, _ color: Color, _ value: (JobUsagePoint) -> Double?) -> ChartLine {
+            ChartLine(id: name, color: color, monotone: false, runs: [series.compactMap { point in value(point).map { (point.date, $0) } }])
         }
-        .padding(Spacing.group)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .groupSurface()
-        .accessibilityElement(children: .combine)
+        return [
+            line("GPU utilisation", ChartSeries.gpu) { $0.gpuUtilization },
+            line("GPU memory", ChartSeries.gpuMemory) { $0.gpuMemoryFraction.map { $0 * 100 } },
+            line("CPU", ChartSeries.cpu) { $0.cpuFraction.map { $0 * 100 } },
+            line("Memory", ChartSeries.memory) { $0.memoryFraction.map { $0 * 100 } }
+        ]
     }
 
-    private func verdictIcon(_ summary: JobUsageSummary) -> String {
+    /// "Average GPU utilisation 87% over the last 41 min (40 samples)."
+    static func sustainedText(_ series: [JobUsagePoint]) -> String? {
+        let values = series.compactMap(\.gpuUtilization)
+        guard values.count > 2, let first = series.first?.date, let last = series.last?.date else {
+            return nil
+        }
+        let mean = values.reduce(0, +) / Double(values.count)
+        return "Average GPU utilisation \(Int(mean.rounded()))% over the last \(SessionAge.text(last.timeIntervalSince(first))) (\(values.count) samples)."
+    }
+
+    static func verdictIcon(_ summary: JobUsageSummary) -> String {
         switch summary.gpuVerdict {
         case .wellUsed: return "checkmark.circle.fill"
         case .someIdle, .mostlyIdle: return "exclamationmark.triangle.fill"
@@ -155,15 +44,132 @@ struct JobUsageCard: View {
         }
     }
 
-    private func verdictColor(_ summary: JobUsageSummary) -> Color {
+    /// Green when the GPUs are well used, the warning colour when some or
+    /// most sit idle; plain otherwise.
+    static func verdictColor(_ summary: JobUsageSummary) -> Color {
         switch summary.gpuVerdict {
-        case .wellUsed: return .green
-        case .someIdle, .mostlyIdle: return .orange
-        case .partlyUsed: return .yellow
-        case .unknown: return .secondary
+        case .wellUsed: return StatusTone.normal.color
+        case .someIdle, .mostlyIdle: return StatusTone.warning.color
+        case .partlyUsed, .unknown: return AppColor.textPrimary
+        }
+    }
+}
+
+/// The four usage lines on a time axis, 0 to 100 %, with a legend.
+struct JobUsageTrendChart: View {
+    let trend: JobUsageTrend
+
+    var body: some View {
+        let lines = trend.lines
+        let series = trend.series
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+            GeometryReader { geometry in
+                let dates = series.map(\.date)
+                let start = dates.min() ?? Date()
+                let end = dates.max() ?? Date()
+                let valueTicks: [Double] = [0, 50, 100]
+                let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: "\(Int($0))%") }.max() ?? 0
+                let mapping = PlotMapping(
+                    plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),
+                    start: start,
+                    end: end,
+                    values: 0...100
+                )
+                ZStack(alignment: .topLeading) {
+                    ChartAxes(
+                        mapping: mapping,
+                        timeTicks: AxisTicks.dates(from: start, to: end, desiredCount: 3),
+                        valueTicks: valueTicks,
+                        valueText: { "\(Int($0))%" },
+                        timeGridOpacity: Opacity.selectionStrong,
+                        valueGridOpacity: Opacity.selection,
+                        labelsAfterDashedLines: true
+                    )
+                    ForEach(lines) { line in
+                        line.path(in: mapping)
+                            .stroke(line.color, style: StrokeStyle(lineWidth: line.lineWidth, lineCap: .round, lineJoin: .round))
+                    }
+                }
+            }
+            ChartLegend(entries: lines.map { ($0.id, $0.color) })
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Usage over the last samples")
+    }
+}
+
+// MARK: - Per node
+
+/// One node of a running job: each GPU, the CPUs and the memory.
+struct JobNodeUsageBlock: View {
+    let node: JobNodeUsage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            Text(node.node)
+                .font(AppFont.identifier.weight(.semibold))
+            ForEach(node.gpus) { gpu in
+                UsageMeterRow(
+                    title: "GPU \(gpu.index.map(String.init) ?? "?")",
+                    fraction: gpu.utilizationPercent.map { $0 / 100 },
+                    value: gpu.utilizationPercent.map { "\(Int($0.rounded()))%" },
+                    detail: gpuDetail(gpu),
+                    color: AppColor.inUse,
+                    stacked: true
+                )
+            }
+            UsageMeterRow(
+                title: "CPU",
+                fraction: node.cpusBusy.flatMap { busy in node.cpusAllocated.map { min(busy / Double(max($0, 1)), 1) } },
+                value: node.cpusBusy.map { String(format: "%.1f", $0) },
+                detail: node.cpusAllocated.map { "of \($0) cores" },
+                color: AppColor.inUse,
+                stacked: true
+            )
+            UsageMeterRow(
+                title: "Memory",
+                fraction: node.memoryUsedMB.flatMap { used in node.memoryLimitMB.map { min(used / max($0, 1), 1) } },
+                value: node.memoryUsedMB.map(JobUsageFormat.gigabytes),
+                detail: memoryDetail,
+                color: AppColor.inUse,
+                stacked: true
+            )
+            if let note = node.note {
+                Text(note)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
+    private func gpuDetail(_ gpu: GPUUsage) -> String {
+        var parts: [String] = []
+        if let used = gpu.memoryUsedMB, let total = gpu.memoryTotalMB {
+            parts.append("\(JobUsageFormat.gigabytes(used)) / \(JobUsageFormat.gigabytes(total))")
+        }
+        if let watts = gpu.powerWatts {
+            parts.append("\(Int(watts.rounded())) W")
+        }
+        if let temperature = gpu.temperatureC {
+            parts.append("\(Int(temperature.rounded()))°C")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var memoryDetail: String? {
+        var parts: [String] = []
+        if let limit = node.memoryLimitMB {
+            parts.append("of \(JobUsageFormat.gigabytes(limit))")
+        }
+        if let peak = node.memoryPeakMB {
+            parts.append("peak \(JobUsageFormat.gigabytes(peak))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+enum JobUsageFormat {
     static func gigabytes(_ megabytes: Double) -> String {
         megabytes >= 1024 ? String(format: "%.1f GB", megabytes / 1024) : "\(Int(megabytes.rounded())) MB"
     }
@@ -178,8 +184,9 @@ struct UsageMeterRow: View {
     let color: Color
     /// Fixed width for the detail text, so the bars of one block line up.
     var detailWidth: CGFloat = 96
-    /// Label and figures on one line, a full-width bar under them: for the
-    /// narrow cards, where a bar beside the text would be a stub.
+    /// Label and figures on one line, a full-width bar under them: for
+    /// narrow places such as the inspector, where a bar beside the text
+    /// would be a stub.
     var stacked = false
 
     var body: some View {
@@ -191,16 +198,17 @@ struct UsageMeterRow: View {
                             .font(AppFont.caption)
                             .foregroundStyle(AppColor.textSecondary)
                         Spacer(minLength: Spacing.tight)
-                        Text(value ?? "—")
+                        Text(value ?? missingValuePlaceholder)
                             .font(AppFont.caption.monospacedDigit().weight(.medium))
-                        if let detail {
+                        if let detail, !detail.isEmpty {
                             Text(detail)
                                 .font(AppFont.caption.monospacedDigit())
                                 .foregroundStyle(AppColor.textSecondary)
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
-                    CapsuleMeter(fraction: fraction, color: color, height: MeterSize.primary)
+                    CapsuleMeter(fraction: fraction, color: color, height: MeterSize.row)
                 }
             } else {
                 inline
@@ -218,7 +226,7 @@ struct UsageMeterRow: View {
                 .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 58, alignment: .leading)
             CapsuleMeter(fraction: fraction, color: color, height: MeterSize.row)
-            Text(value ?? "—")
+            Text(value ?? missingValuePlaceholder)
                 .font(AppFont.caption.monospacedDigit().weight(.medium))
                 .frame(minWidth: 50, alignment: .trailing)
             if let detail {
@@ -230,203 +238,5 @@ struct UsageMeterRow: View {
                     .frame(width: detailWidth, alignment: .leading)
             }
         }
-    }
-}
-
-/// GPU utilisation (and GPU memory) over the recent samples.
-struct JobUsageSparkline: View {
-    let series: [JobUsagePoint]
-
-    /// GPU utilisation and GPU memory, or CPU for samples with no GPU
-    /// figure, in percent; each line joins the samples that have it.
-    var lines: [ChartLine] {
-        [
-            ChartLine(id: "GPU", color: ChartSeries.gpu, runs: [series.compactMap { point in point.gpuUtilization.map { (point.date, $0) } }]),
-            ChartLine(id: "GPU memory", color: ChartSeries.gpuMemory.opacity(Opacity.dimmed), runs: [series.compactMap { point in point.gpuMemoryFraction.map { (point.date, $0 * 100) } }]),
-            ChartLine(id: "CPU", color: ChartSeries.cpu, runs: [series.compactMap { point in
-                point.gpuUtilization == nil ? point.cpuFraction.map { (point.date, $0 * 100) } : nil
-            }])
-        ]
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let dates = series.map(\.date)
-            let mapping = PlotMapping(
-                plot: CGRect(origin: .zero, size: geometry.size).insetBy(dx: 0, dy: 1),
-                start: dates.min() ?? Date(),
-                end: dates.max() ?? Date(),
-                values: 0...100
-            )
-            ZStack {
-                ForEach(lines) { line in
-                    line.path(in: mapping)
-                        .stroke(line.color, style: StrokeStyle(lineWidth: line.lineWidth, lineCap: .round, lineJoin: .round))
-                }
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel("Recent utilisation")
-    }
-}
-
-// MARK: - Job details
-
-/// Per node and per GPU, with the trend since the app started watching.
-struct JobUsageDetailSection: View {
-    let summary: JobUsageSummary?
-    let series: [JobUsagePoint]
-    let isSampling: Bool
-
-    var body: some View {
-        DetailSection(title: "Resource use", systemImage: "gauge.with.dots.needle.67percent") {
-            if let summary {
-                Label(summary.verdictText, systemImage: "info.circle")
-                    .font(AppFont.bodyEmphasised)
-                if let sustained = sustainedText {
-                    Text(sustained)
-                        .font(AppFont.caption)
-                        .foregroundStyle(AppColor.textSecondary)
-                }
-                if series.count > 1 {
-                    trendChart
-                        .frame(height: 120)
-                        .padding(.vertical, Spacing.tight)
-                }
-                ForEach(summary.nodes) { node in
-                    nodeBlock(node)
-                }
-            } else {
-                Text(isSampling
-                     ? "Not sampled yet — the first sample arrives within about a minute of the job starting."
-                     : "Sampling is off (Resource use on the Jobs page).")
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-            }
-        }
-    }
-
-    private var sustainedText: String? {
-        let values = series.compactMap(\.gpuUtilization)
-        guard values.count > 2, let first = series.first?.date, let last = series.last?.date else {
-            return nil
-        }
-        let mean = values.reduce(0, +) / Double(values.count)
-        return "Average GPU utilisation \(Int(mean.rounded()))% over the last \(SessionAge.text(last.timeIntervalSince(first))) (\(values.count) samples)."
-    }
-
-    /// The four metrics in percent, each line joining the samples that
-    /// have it, as `trendChart` draws them.
-    var trendLines: [ChartLine] {
-        func line(_ name: String, _ color: Color, _ value: (JobUsagePoint) -> Double?) -> ChartLine {
-            ChartLine(id: name, color: color, monotone: false, runs: [series.compactMap { point in value(point).map { (point.date, $0) } }])
-        }
-        return [
-            line("GPU utilisation", ChartSeries.gpu) { $0.gpuUtilization },
-            line("GPU memory", ChartSeries.gpuMemory) { $0.gpuMemoryFraction.map { $0 * 100 } },
-            line("CPU", ChartSeries.cpu) { $0.cpuFraction.map { $0 * 100 } },
-            line("Memory", ChartSeries.memory) { $0.memoryFraction.map { $0 * 100 } }
-        ]
-    }
-
-    private var trendChart: some View {
-        let lines = trendLines
-        return VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
-            GeometryReader { geometry in
-                let dates = series.map(\.date)
-                let start = dates.min() ?? Date()
-                let end = dates.max() ?? Date()
-                let valueTicks: [Double] = [0, 50, 100]
-                let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: "\(Int($0))%") }.max() ?? 0
-                let mapping = PlotMapping(
-                    plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),
-                    start: start,
-                    end: end,
-                    values: 0...100
-                )
-                ZStack(alignment: .topLeading) {
-                    ChartAxes(
-                        mapping: mapping,
-                        timeTicks: AxisTicks.dates(from: start, to: end, desiredCount: 4),
-                        valueTicks: valueTicks,
-                        valueText: { "\(Int($0))%" },
-                        timeGridOpacity: Opacity.selectionStrong,
-                        valueGridOpacity: Opacity.selection,
-                        labelsAfterDashedLines: true
-                    )
-                    ForEach(lines) { line in
-                        line.path(in: mapping)
-                            .stroke(line.color, style: StrokeStyle(lineWidth: line.lineWidth, lineCap: .round, lineJoin: .round))
-                    }
-                }
-            }
-            ChartLegend(entries: lines.map { ($0.id, $0.color) })
-        }
-    }
-
-    @ViewBuilder
-    private func nodeBlock(_ node: JobNodeUsage) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            Text(node.node)
-                .font(AppFont.identifier.weight(.semibold))
-            ForEach(node.gpus) { gpu in
-                UsageMeterRow(
-                    title: "GPU \(gpu.index.map(String.init) ?? "?")",
-                    fraction: gpu.utilizationPercent.map { $0 / 100 },
-                    value: gpu.utilizationPercent.map { "\(Int($0.rounded()))%" },
-                    detail: gpuDetail(gpu),
-                    color: AppColor.inUse,
-                    detailWidth: 240
-                )
-            }
-            UsageMeterRow(
-                title: "CPU",
-                fraction: node.cpusBusy.flatMap { busy in node.cpusAllocated.map { min(busy / Double(max($0, 1)), 1) } },
-                value: node.cpusBusy.map { String(format: "%.1f", $0) },
-                detail: node.cpusAllocated.map { "of \($0) cores" },
-                color: AppColor.inUse,
-                detailWidth: 240
-            )
-            UsageMeterRow(
-                title: "Memory",
-                fraction: node.memoryUsedMB.flatMap { used in node.memoryLimitMB.map { min(used / max($0, 1), 1) } },
-                value: node.memoryUsedMB.map(JobUsageCard.gigabytes),
-                detail: memoryDetail(node),
-                color: AppColor.inUse,
-                detailWidth: 240
-            )
-            if let note = node.note {
-                Text(note)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.vertical, Spacing.tight)
-    }
-
-    private func gpuDetail(_ gpu: GPUUsage) -> String {
-        var parts: [String] = []
-        if let used = gpu.memoryUsedMB, let total = gpu.memoryTotalMB {
-            parts.append("\(JobUsageCard.gigabytes(used)) / \(JobUsageCard.gigabytes(total))")
-        }
-        if let watts = gpu.powerWatts {
-            parts.append("\(Int(watts.rounded())) W")
-        }
-        if let temperature = gpu.temperatureC {
-            parts.append("\(Int(temperature.rounded()))°C")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private func memoryDetail(_ node: JobNodeUsage) -> String? {
-        var parts: [String] = []
-        if let limit = node.memoryLimitMB {
-            parts.append("of \(JobUsageCard.gigabytes(limit))")
-        }
-        if let peak = node.memoryPeakMB {
-            parts.append("peak \(JobUsageCard.gigabytes(peak))")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

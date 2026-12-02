@@ -205,6 +205,8 @@ struct MinimumWindowLayoutTests {
 )
 struct PreviewRenderTests {
     private let outputDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HPC_RENDER_PREVIEWS"] ?? "/tmp")
+    /// Job actions that do nothing, for renders.
+    static let noJobActions = JobActions(tailOutput: { _ in }, browseWorkDir: { _ in }, cancel: { _ in })
     private let dataDirectory = ProcessInfo.processInfo.environment["HPC_PREVIEW_DATA"]
 
     private static let comfortable = CGSize(width: 1440, height: 920)
@@ -286,27 +288,26 @@ struct PreviewRenderTests {
                 name: "menubar-live-\(suffix)"
             )
 
-            // Job detail sheet for the first job anywhere.
+            // The inspector for the first job anywhere.
             if let session = model.sessions.first(where: { ($0.snapshot?.jobs.isEmpty ?? true) == false }),
                let job = session.snapshot?.jobs.sorted(by: jobDisplayOrder).first {
-                let sheet = JobDetailView(profile: session.profile, job: job, onTailOutput: { _ in }, onCancelJob: { _ in }, onBrowseWorkDir: { _ in })
-                try render(sheet, size: CGSize(width: 720, height: 820), appearance: appearance, name: "\(session.id.rawValue)-job-sheet-\(suffix)")
+                let inspector = JobInspectorContent(profile: session.profile, job: job, actions: Self.noJobActions, isSampling: .constant(true))
+                try render(inspector, size: CGSize(width: InspectorPresentation.idealWidth, height: 1000), appearance: appearance, name: "\(session.id.rawValue)-job-inspector-\(suffix)")
             }
 
-            // Job sheet for a pending array remainder ("123_[2-58]"), with
-            // its running tasks passed in, as the Jobs tab does.
+            // The inspector for a pending array remainder ("123_[2-58]"),
+            // with its running tasks passed in, as the page does.
             if let session = model.sessions.first(where: { $0.snapshot?.jobs.contains(where: \.isArrayRemainder) == true }),
                let jobs = session.snapshot?.jobs,
                let remainder = jobs.first(where: \.isArrayRemainder) {
-                let sheet = JobDetailView(
+                let inspector = JobInspectorContent(
                     profile: session.profile,
                     job: remainder,
                     runningSiblings: JobsDashboard.runningSiblings(of: remainder, in: jobs),
-                    onTailOutput: { _ in },
-                    onCancelJob: { _ in },
-                    onBrowseWorkDir: { _ in }
+                    actions: Self.noJobActions,
+                    isSampling: .constant(true)
                 )
-                try render(sheet, size: CGSize(width: 720, height: 860), appearance: appearance, name: "\(session.id.rawValue)-job-sheet-array-remainder-\(suffix)")
+                try render(inspector, size: CGSize(width: InspectorPresentation.idealWidth, height: 1000), appearance: appearance, name: "\(session.id.rawValue)-job-inspector-array-remainder-\(suffix)")
             }
 
             // The status strip for each refresh failure kind, on the
@@ -442,7 +443,6 @@ struct PreviewRenderTests {
             history.record(sample, running: ["489997", "490008"])
         }
         let profile = ClusterProfile.calder
-        let jobRows = JobRow.rows(for: jobs, profile: profile)
 
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             let suffix = appearance == .darkAqua ? "dark" : "light"
@@ -460,26 +460,33 @@ struct PreviewRenderTests {
                 appearance: appearance,
                 name: "session-bar-\(suffix)"
             )
+            // The Jobs list with sampling on: the Usage column's figures.
+            let dashboardState = ClusterDashboardState()
             try render(
-                ScrollView {
-                    JobUsagePanel(rows: jobRows, usage: usage, history: history, isSampling: .constant(true), onSelect: { _ in })
-                        .padding(18)
-                },
+                JobsDashboard(
+                    profile: profile,
+                    jobs: jobs,
+                    collectedAt: now,
+                    dashboard: dashboardState,
+                    history: [],
+                    trendWindow: .hour,
+                    usage: usage,
+                    isSampling: true,
+                    actions: Self.noJobActions
+                ),
                 size: CGSize(width: 1000, height: 420),
                 appearance: appearance,
                 name: "calder-job-usage-\(suffix)"
             )
-            let sheet = JobDetailView(
+            let inspector = JobInspectorContent(
                 profile: profile,
                 job: jobs[0],
                 usage: usage["489997"],
                 usageSeries: history.series(for: "489997"),
-                isSamplingUsage: true,
-                onTailOutput: { _ in },
-                onCancelJob: { _ in },
-                onBrowseWorkDir: { _ in }
+                actions: Self.noJobActions,
+                isSampling: .constant(true)
             )
-            try render(sheet, size: CGSize(width: 720, height: 1100), appearance: appearance, name: "calder-job-sheet-usage-\(suffix)")
+            try render(inspector, size: CGSize(width: InspectorPresentation.idealWidth, height: 1300), appearance: appearance, name: "calder-job-inspector-usage-\(suffix)")
         }
     }
 
@@ -514,8 +521,8 @@ struct PreviewRenderTests {
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             let suffix = appearance == .darkAqua ? "dark" : "light"
             for (label, size) in sizes {
-                func shot(_ model: AppModel, _ name: String) throws {
-                    try renderShellWindow(model, size: size, appearance: appearance, name: "shell-\(name)-\(label)-\(suffix)")
+                func shot(_ model: AppModel, _ name: String, inspector: AnyView? = nil) throws {
+                    try renderShellWindow(model, size: size, appearance: appearance, name: "shell-\(name)-\(label)-\(suffix)", inspector: inspector)
                 }
                 func calder(of model: AppModel) throws -> ClusterSession {
                     try #require(model.session(for: .calder))
@@ -526,6 +533,27 @@ struct PreviewRenderTests {
                 try shot(live, "aire-jobs")
                 live.selection = .overview
                 try shot(live, "overview")
+
+                // The Jobs page with the inspector: a running job selected,
+                // then nothing selected; and a queue with no jobs.
+                let inspected = makeModel()
+                inspected.selection = .cluster(.aire)
+                let inspectedAIRE = try #require(inspected.session(for: .aire))
+                let aireJobs = inspectedAIRE.snapshot?.jobs ?? []
+                if let first = JobListSection.sections(JobListItem.items(for: aireJobs, profile: inspectedAIRE.profile)).first?.items.first {
+                    inspectedAIRE.dashboard.selectJob(first.job.jobId, in: aireJobs)
+                }
+                try shot(inspected, "aire-jobs-inspector", inspector: Self.jobInspector(inspectedAIRE))
+                inspected.inspector.isPresented = false
+                inspected.selection = .cluster(.calder)
+                try shot(inspected, "calder-jobs-inspector-none-selected", inspector: Self.jobInspector(try calder(of: inspected)))
+                let empty = makeModel()
+                let emptyCalder = try calder(of: empty)
+                if let snapshot = emptyCalder.snapshot {
+                    emptyCalder.installPreviewState(snapshot: PreviewModels.snapshot(snapshot, jobs: []), history: emptyCalder.history, isLoggedIn: true)
+                }
+                empty.selection = .cluster(.calder)
+                try shot(empty, "calder-jobs-none")
 
                 for state in PreviewModels.FailureState.allCases {
                     let model = makeModel()
@@ -771,7 +799,22 @@ struct PreviewRenderTests {
     /// offscreen renderer cannot draw the sidebar material, so its
     /// background is a flat stand-in, and a selected row's highlight (a
     /// material too) comes out dark.
-    private func renderShellWindow(_ model: AppModel, size: CGSize, appearance: NSAppearance.Name, name: String) throws {
+    /// The inspector a cluster's Jobs page shows, for `renderShellWindow`.
+    static func jobInspector(_ session: ClusterSession) -> AnyView {
+        AnyView(JobInspector(
+            session: session,
+            dashboard: session.dashboard,
+            jobID: session.dashboard.selectedJobID,
+            actions: noJobActions,
+            isSampling: .constant(true)
+        ))
+    }
+
+    /// The real window. With `inspector`, the inspector is opened once the
+    /// window is laid out, as the app opens it (so a narrow window grows to
+    /// fit), and `inspector` is drawn in its column: like the sidebar, the
+    /// column's material cannot be captured offscreen.
+    private func renderShellWindow(_ model: AppModel, size: CGSize, appearance: NSAppearance.Name, name: String, inspector: AnyView? = nil) throws {
         // HPC_RENDER_ONLY=<part of a name> renders just those shots.
         if let only = ProcessInfo.processInfo.environment["HPC_RENDER_ONLY"], !name.contains(only) {
             return
@@ -796,6 +839,15 @@ struct PreviewRenderTests {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         RunLoop.main.run(until: Date().addingTimeInterval(settle))
+        if inspector != nil {
+            // Offscreen the column's animation never runs: open it without.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                model.inspector.isPresented = true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(settle))
+        }
         window.contentView?.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
 
@@ -815,6 +867,20 @@ struct PreviewRenderTests {
         )
         defer { hosted.window.orderOut(nil) }
         let sidebarLayer = try #require(hosted.view.layer)
+
+        // The inspector column, drawn the same way.
+        var inspectorPaste: (frame: NSRect, layer: CALayer, window: NSWindow)?
+        if let inspector, let column = Self.inspectorColumnFrame(in: frameView) {
+            let inspectorSize = CGSize(width: column.width, height: bounds.height - ContentView.toolbarHeight)
+            let hostedInspector = LayoutHost.host(
+                inspector.environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                size: inspectorSize,
+                appearance: appearance,
+                settle: 0.8
+            )
+            inspectorPaste = (NSRect(x: column.minX, y: 0, width: column.width, height: inspectorSize.height), try #require(hostedInspector.view.layer), hostedInspector.window)
+        }
+        defer { inspectorPaste?.window.orderOut(nil) }
 
         let scale: CGFloat = 2
         let rep = try #require(NSBitmapImageRep(
@@ -848,10 +914,47 @@ struct PreviewRenderTests {
             cg.restoreGState()
             NSColor.separatorColor.setFill()
             NSRect(x: sidebarWidth, y: 0, width: 1, height: bounds.height).fill()
+            if let inspectorPaste {
+                NSColor.windowBackgroundColor.setFill()
+                inspectorPaste.frame.fill()
+                cg.saveGState()
+                cg.translateBy(x: inspectorPaste.frame.minX, y: inspectorPaste.frame.height)
+                cg.scaleBy(x: 1, y: -1)
+                inspectorPaste.layer.render(in: cg)
+                cg.restoreGState()
+                NSColor.separatorColor.setFill()
+                NSRect(x: inspectorPaste.frame.minX, y: 0, width: 1, height: inspectorPaste.frame.height).fill()
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
         let png = try #require(rep.representation(using: .png, properties: [:]))
         try png.write(to: outputDirectory.appendingPathComponent("\(name).png"))
+    }
+
+    /// The inspector column in the window's coordinates: the second pane of
+    /// the split view nested in the detail column, when it shows.
+    private static func inspectorColumnFrame(in frameView: NSView) -> NSRect? {
+        func find(_ view: NSView, insideSplit: Bool) -> NSRect? {
+            if let split = view as? NSSplitView, split.isVertical {
+                if insideSplit, split.arrangedSubviews.count == 2,
+                   let pane = split.arrangedSubviews.last, !pane.isHidden, pane.frame.width > 0 {
+                    return split.convert(pane.frame, to: frameView)
+                }
+                for subview in split.subviews {
+                    if let found = find(subview, insideSplit: true) {
+                        return found
+                    }
+                }
+                return nil
+            }
+            for subview in view.subviews {
+                if let found = find(subview, insideSplit: insideSplit) {
+                    return found
+                }
+            }
+            return nil
+        }
+        return find(frameView, insideSplit: false)
     }
 
     /// The split view's sidebar column, as laid out in the window: where
@@ -904,6 +1007,17 @@ struct PreviewRenderTests {
 /// access, no notification prompt, no refresh timers, no SSH.
 @MainActor
 enum PreviewModels {
+    /// `snapshot` with other jobs.
+    static func snapshot(_ snapshot: ClusterSnapshot, jobs: [Job]) -> ClusterSnapshot {
+        ClusterSnapshot(
+            schemaVersion: snapshot.schemaVersion, collectedAt: snapshot.collectedAt, startedAt: snapshot.startedAt,
+            durationMs: snapshot.durationMs, timings: snapshot.timings, storageSkipped: snapshot.storageSkipped,
+            cluster: snapshot.cluster, remote: snapshot.remote, jobs: jobs, partitions: snapshot.partitions,
+            nodes: snapshot.nodes, storage: snapshot.storage, errors: snapshot.errors, warnings: snapshot.warnings,
+            jobUsage: snapshot.jobUsage
+        )
+    }
+
     /// A model whose clusters start from the given snapshots; `configure`
     /// installs each session's state.
     static func model(

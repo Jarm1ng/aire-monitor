@@ -63,17 +63,15 @@ struct ReadmeScreenshotTests {
             }
 
             let job = try #require(calder.snapshot?.jobs.first { $0.jobId == Self.bigJobID })
-            // Cropped just below Resource use.
-            try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: 720, height: 724), name: "job-usage-\(suffix)") {
-                JobDetailView(
+            // The inspector for the big job, cropped below its usage.
+            try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: InspectorPresentation.idealWidth, height: 980), name: "job-usage-\(suffix)") {
+                JobInspectorContent(
                     profile: calder.profile,
                     job: job,
                     usage: calder.jobUsage[job.jobId],
                     usageSeries: calder.jobUsageHistory.series(for: job.jobId),
-                    isSamplingUsage: true,
-                    onTailOutput: { _ in },
-                    onCancelJob: { _ in },
-                    onBrowseWorkDir: { _ in }
+                    actions: JobActions(tailOutput: { _ in }, browseWorkDir: { _ in }, cancel: { _ in }),
+                    isSampling: .constant(true)
                 )
             }
 

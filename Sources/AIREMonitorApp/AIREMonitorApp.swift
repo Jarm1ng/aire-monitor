@@ -298,12 +298,18 @@ enum SingleInstanceGuard {
 @MainActor
 final class GoMenuState: ObservableObject {
     @Published private(set) var selection: SidebarSelection
+    /// Whether the inspector is shown, for View > Show/Hide Inspector.
+    @Published private(set) var inspectorShown: Bool
 
     init(model: AppModel) {
         selection = model.selection
+        inspectorShown = model.inspector.isPresented
         model.$selection
             .removeDuplicates()
             .assign(to: &$selection)
+        model.inspector.$isPresented
+            .removeDuplicates()
+            .assign(to: &$inspectorShown)
     }
 }
 
@@ -425,6 +431,13 @@ struct RefreshCommands: View {
             }
         }
         .keyboardShortcut("r", modifiers: .command)
+        Divider()
+        // The Jobs page's and the overview's inspector; the toolbar button
+        // does the same.
+        Button(state.inspectorShown ? "Hide Inspector" : "Show Inspector") {
+            model.inspector.isPresented.toggle()
+        }
+        .keyboardShortcut("i", modifiers: [.command, .option])
         Divider()
     }
 }

@@ -12,9 +12,9 @@ import HPCCore
 /// times that order the list read once, as absolute dates: the order then
 /// never shifts as the clock moves, only the texts do.
 struct JobListItem: Identifiable, Equatable, Sendable {
-    let clusterID: ClusterID
-    /// The cluster's display name, for the overview's cluster column.
-    let clusterName: String
+    /// The job's cluster: its id, name and badge for the overview's
+    /// cluster column.
+    let profile: ClusterProfile
     /// The cluster's place in the catalogue, the last tie-break of a list
     /// that mixes clusters.
     let clusterOrder: Int
@@ -30,25 +30,20 @@ struct JobListItem: Identifiable, Equatable, Sendable {
     let walltime: JobWalltime?
 
     var job: Job { row.job }
+    var clusterID: ClusterID { profile.id }
 
     /// Unique across clusters: Slurm ids are only unique within one.
-    var id: String { JobListItem.id(clusterID: clusterID, jobID: row.job.jobId) }
-
-    static func id(clusterID: ClusterID, jobID: String) -> String {
-        "\(clusterID.rawValue):\(jobID)"
-    }
+    var id: JobReference { JobReference(clusterID: profile.id, jobID: row.job.jobId) }
 
     init(
         row: JobRow,
-        clusterID: ClusterID,
-        clusterName: String,
+        profile: ClusterProfile,
         clusterOrder: Int = 0,
         usage: JobUsageSummary? = nil,
         collectedAt: Date? = nil
     ) {
         self.row = row
-        self.clusterID = clusterID
-        self.clusterName = clusterName
+        self.profile = profile
         self.clusterOrder = clusterOrder
         let job = row.job
         let onNodes = row.state.occupiesNodes
@@ -83,8 +78,7 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         JobRow.rows(for: jobs, profile: profile).map { row in
             JobListItem(
                 row: row,
-                clusterID: profile.id,
-                clusterName: profile.displayName,
+                profile: profile,
                 clusterOrder: clusterOrder,
                 usage: usage[row.job.jobId],
                 collectedAt: collectedAt
@@ -118,6 +112,13 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         }
         return "waiting " + JobListFormat.duration(seconds: Int(now.timeIntervalSince(submitDate)))
     }
+}
+
+/// One job on one cluster: Slurm ids are only unique within a cluster, so
+/// every selection and action names both.
+struct JobReference: Hashable, Sendable {
+    let clusterID: ClusterID
+    let jobID: String
 }
 
 /// Elapsed time against the limit for a job on nodes: the row's 4 pt meter
@@ -290,22 +291,32 @@ enum JobListColumn: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Fixed widths; the Job column takes what is left, never less than
-    /// its minimum.
+    /// The narrowest each column gets; the fixed ones are always this
+    /// wide (`JobListLayout` shares out the rest).
     var width: CGFloat {
         switch self {
         case .state: return 92
         case .cluster: return 76
-        case .job: return 150
-        case .place: return 150
+        case .job: return 160
+        case .place: return 120
         case .time: return 156
         case .usage: return 132
         }
     }
 
+    /// Job and where it runs share the room the fixed columns leave.
+    var isFlexible: Bool {
+        self == .job || self == .place
+    }
+
     /// The order columns leave the list when it gets narrow: usage first,
     /// then where the job runs. State, cluster, job and time always stay.
     static let dropOrder: [JobListColumn] = [.usage, .place]
+
+    /// Where the job runs takes this share of the flexible room, up to
+    /// `placeMaximumWidth`; the job column takes the rest.
+    static let placeShare: CGFloat = 0.4
+    static let placeMaximumWidth: CGFloat = 300
 
     /// Space between columns, and inside a row on either side.
     static let spacing: CGFloat = 12
@@ -332,6 +343,40 @@ enum JobListColumn: String, CaseIterable, Identifiable, Sendable {
         let widths = columns.reduce(0) { $0 + $1.width }
         let gaps = CGFloat(max(columns.count - 1, 0)) * spacing
         return widths + gaps + 2 * rowInset
+    }
+}
+
+/// The columns that fit a width, and how wide each one is: the fixed
+/// columns at their width, then where the job runs at 40 % of the room
+/// left (within its minimum and `placeMaximumWidth`) and the job column
+/// with the rest. The header and every row use the same widths, so they
+/// line up whatever the scroller.
+struct JobListLayout: Equatable, Sendable {
+    let columns: [JobListColumn]
+    let widths: [JobListColumn: CGFloat]
+
+    init(width: CGFloat, showsUsage: Bool, showsCluster: Bool) {
+        let columns = JobListColumn.visible(forWidth: width, showsUsage: showsUsage, showsCluster: showsCluster)
+        self.columns = columns
+        var widths: [JobListColumn: CGFloat] = [:]
+        let fixed = columns.filter { !$0.isFlexible }
+        for column in fixed {
+            widths[column] = column.width
+        }
+        let gaps = CGFloat(max(columns.count - 1, 0)) * JobListColumn.spacing
+        let room = width - 2 * JobListColumn.rowInset - gaps - fixed.reduce(0) { $0 + $1.width }
+        if columns.contains(.place) {
+            let place = min(max((room * JobListColumn.placeShare).rounded(.down), JobListColumn.place.width), JobListColumn.placeMaximumWidth)
+            widths[.place] = place
+            widths[.job] = max(room - place, JobListColumn.job.width)
+        } else {
+            widths[.job] = max(room, JobListColumn.job.width)
+        }
+        self.widths = widths
+    }
+
+    func width(of column: JobListColumn) -> CGFloat {
+        widths[column] ?? column.width
     }
 }
 
@@ -375,6 +420,11 @@ struct JobListSort: Equatable, Sendable {
 
     /// Whether `lhs` goes before `rhs` by `column` alone; nil on a tie.
     private static func decide(_ lhs: JobListItem, _ rhs: JobListItem, by column: JobListColumn, ascending: Bool, in kind: JobListSection.Kind) -> Bool? {
+        // In time order, held jobs end the Pending section either way: they
+        // will not start however long they have waited.
+        if column == .time, kind == .pending, lhs.row.isHeld != rhs.row.isHeld {
+            return !lhs.row.isHeld
+        }
         let leftMissing = isMissing(lhs, column, in: kind)
         let rightMissing = isMissing(rhs, column, in: kind)
         if leftMissing != rightMissing {
@@ -423,10 +473,9 @@ struct JobListSort: Equatable, Sendable {
                 // Soonest end first.
                 return compare(lhs.endDate ?? .distantFuture, rhs.endDate ?? .distantFuture)
             case .pending:
-                // Jobs that can start before held ones, then the longest
-                // waiting (earliest submitted) first.
-                return compare(lhs.row.isHeld ? 1 : 0, rhs.row.isHeld ? 1 : 0)
-                    .then(compare(lhs.submitDate ?? .distantFuture, rhs.submitDate ?? .distantFuture))
+                // The longest waiting (earliest submitted) first; held jobs
+                // were put last in `decide`.
+                return compare(lhs.submitDate ?? .distantFuture, rhs.submitDate ?? .distantFuture)
             case .other:
                 return .orderedSame
             }
@@ -553,6 +602,28 @@ struct JobsSummaryLine: Equatable, Sendable {
         }
         let seconds = Int(soonestEnd.timeIntervalSince(now))
         return seconds < 60 ? "now" : "in " + JobListFormat.duration(seconds: seconds)
+    }
+}
+
+// MARK: - Keyboard
+
+/// The arrow keys on the list: up and down move the selection one row in
+/// display order, across sections; from no selection, down takes the
+/// first row and up the last. The ends do not wrap.
+enum JobListNavigation {
+    static func moved(_ selection: JobReference?, by step: Int, in order: [JobReference]) -> JobReference? {
+        guard !order.isEmpty else {
+            return nil
+        }
+        guard let selection, let index = order.firstIndex(of: selection) else {
+            return step >= 0 ? order.first : order.last
+        }
+        return order[min(max(index + step, 0), order.count - 1)]
+    }
+
+    /// The rows in display order, as the arrow keys walk them.
+    static func order(of sections: [JobListSection]) -> [JobReference] {
+        sections.flatMap { $0.items.map(\.id) }
     }
 }
 

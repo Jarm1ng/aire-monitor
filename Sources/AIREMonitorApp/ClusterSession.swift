@@ -106,12 +106,23 @@ enum LoginOutcome: Equatable {
 
 /// Per-cluster dashboard UI state. Lives on the session (not in view
 /// @State) so switching between clusters in the sidebar keeps each
-/// cluster's tab, filters and open sheet exactly where the user left them.
+/// cluster's tab, filters and selected job exactly where the user left
+/// them.
 @MainActor
 final class ClusterDashboardState: ObservableObject {
     @Published var selectedTab: DashboardTab = .jobs
-    @Published var jobsShowDetails = false
-    @Published var selectedJob: Job?
+    /// The job selected on the Jobs page (its Slurm id): its row is
+    /// highlighted and the inspector shows it.
+    @Published private(set) var selectedJobID: String?
+    /// The selected job as last seen in a snapshot, and when. Once the job
+    /// leaves the queue the inspector shows this copy, its actions off.
+    @Published private(set) var selectedJobSighting: JobSighting?
+    /// The Jobs list's order and the tab row's filter.
+    @Published var jobSort: JobListSort = .default
+    @Published var jobFilter = ""
+    /// The last cancel of each job (by Slurm id), until the job leaves the
+    /// queue.
+    @Published var cancelStatus: [String: JobCancelStatus] = [:]
     @Published var partitionsShowDetails = false
     @Published var nodesFilter: NodeFilter = .all
     @Published var nodesShowDetails = false
@@ -119,6 +130,41 @@ final class ClusterDashboardState: ObservableObject {
     /// from the tab row's actions as well as from inside the page.
     @Published var filesNewFolderPresented = false
     @Published var filesUploadPresented = false
+
+    /// A job and when a snapshot last listed it.
+    struct JobSighting: Equatable {
+        let job: Job
+        let at: Date
+    }
+
+    /// Selects `id` (nil clears), remembering the job as `jobs` list it.
+    func selectJob(_ id: String?, in jobs: [Job], now: Date = Date()) {
+        selectedJobID = id
+        guard let id else {
+            selectedJobSighting = nil
+            return
+        }
+        if let job = jobs.first(where: { $0.jobId == id }) {
+            selectedJobSighting = JobSighting(job: job, at: now)
+        } else if selectedJobSighting?.job.jobId != id {
+            selectedJobSighting = nil
+        }
+    }
+
+    /// A new snapshot: the selected job's copy follows the queue while it
+    /// is listed, and cancel outcomes of jobs that left the queue go.
+    func noteJobs(_ jobs: [Job], now: Date = Date()) {
+        if let id = selectedJobID, let job = jobs.first(where: { $0.jobId == id }) {
+            selectedJobSighting = JobSighting(job: job, at: now)
+        }
+        if !cancelStatus.isEmpty {
+            let listed = Set(jobs.map(\.jobId))
+            let kept = cancelStatus.filter { listed.contains($0.key) }
+            if kept.count != cancelStatus.count {
+                cancelStatus = kept
+            }
+        }
+    }
 }
 
 /// The most recent failed refresh, kept until the next success. Set on every

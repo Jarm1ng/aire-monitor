@@ -19,11 +19,6 @@ struct TrendsDashboard: View {
     var storage: [StorageSummary] = []
     /// Monitoring is paused: the last point is not going to move.
     var isPaused = false
-    /// The current snapshot's queue (`JobQueueCounts(jobs:)`), so the
-    /// Queue pressure headline names held jobs apart from pending ones, as
-    /// every other surface does. History points only record running and
-    /// queued (pending + held), so without it the headline says "queued".
-    var queueCounts: JobQueueCounts? = nil
 
     @AppStorage(TrendWindow.storageKey) private var window: TrendWindow = .hour
 
@@ -82,15 +77,6 @@ struct TrendsDashboard: View {
             series: slice.series(gpuPercent),
             isPercentage: true,
             help: TrendGPUText.allocationHelp(latest, noun: gpuNoun)
-        )
-        TimeTrendCard(
-            title: "Queue pressure",
-            subtitle: TrendQueueText.subtitle(clusterName: profile.displayName),
-            value: TrendQueueText.value(latest, counts: queueCounts),
-            systemImage: "list.bullet.rectangle",
-            color: AppColor.yours,
-            series: slice.series { Double($0.runningJobs + $0.pendingJobs) },
-            help: TrendQueueText.help(hasCounts: queueCounts != nil)
         )
         TimeTrendCard(
             title: "Unavailable GPU nodes",
@@ -196,10 +182,8 @@ struct TrendsDashboard: View {
     }
 
     /// "of the last hour · no gaps", "of the last 6 hours · 2 gaps"; just
-    /// "in the last hour" for an empty window, where "no gaps" would read
-    /// as complete coverage. `gapCount` also counts an outage before the
-    /// window's first point and the silence after the last once points
-    /// stopped, so 1 minute of data after a 58-minute outage says "1 gap".
+    /// "in the last hour" for an empty window (as `coverageCaption`, whose
+    /// span is the card's value here).
     private func coverageSubtitle(_ slice: TrendSlice) -> String {
         guard !slice.isEmpty else {
             return "in \(window.phrase)"
@@ -409,35 +393,6 @@ func gpuIdleCount(_ point: TrendPoint) -> Double? {
         return nil
     }
     return Double(point.gpuIdle)
-}
-
-/// Wording of the Trends Queue pressure card. "Pending" never includes held
-/// jobs (HPCCore `JobQueueCounts`): with the current snapshot's counts the
-/// headline reads "9 running · 1 pending · 11 held", like the overview,
-/// sidebar and menu bar. A history point records only running and queued
-/// (pending + held together), so the fallback calls that figure "queued"
-/// rather than mislabelling held jobs as pending.
-enum TrendQueueText {
-    static func value(_ point: TrendPoint?, counts: JobQueueCounts?) -> String {
-        if let counts {
-            return counts.summary
-        }
-        guard let point else {
-            return missingValuePlaceholder
-        }
-        return "\(point.runningJobs) running · \(point.pendingJobs) queued"
-    }
-
-    static func subtitle(clusterName: String) -> String {
-        "Your running and queued jobs on \(clusterName), held ones included (array tasks counted individually)"
-    }
-
-    static func help(hasCounts: Bool) -> String {
-        let line = "The line counts every job you have running or queued, held jobs included."
-        return hasCounts
-            ? line + " Held jobs will not start until released, so the headline names them apart from pending ones."
-            : line + " \"Queued\" is pending and held together: held jobs will not start until released."
-    }
 }
 
 /// Headline wording of the Trends GPU cards for the newest point. A point

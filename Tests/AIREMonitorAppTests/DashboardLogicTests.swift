@@ -73,27 +73,27 @@ private let lovelaceDrained = NodeSummary(
 struct JobsDashboardLogicTests {
     @Test("An array remainder counts as the tasks it stands for")
     func arrayRemainderMultiplicity() {
-        let rows = JobRow.rows(for: [arrayRemainder, arrayTask0, arrayTask1Legacy, dependencyJob], profile: aire)
-        let summary = JobQueueSummary(rows: rows)
-        #expect(summary.running == 2)
-        #expect(summary.pending == 5) // 4 queued tasks + 1 dependency job
-        #expect(summary.onDependency == 1)
-        #expect(summary.total == 7)
-        #expect(summary.queuedArrayTasks == 4)
-        // 1 GPU per task × 4 queued tasks + 1 per running task.
-        #expect(summary.gpuJobs == 6)
-        // The legacy running task names no GPU count, so it adds a GPU job
-        // but no requested GPUs.
-        #expect(summary.gpusByModel[""] == 5)
-        #expect(summary.gpuSubtitle == "5 GPUs requested")
-        #expect(summary.totalSubtitle == "incl. 4 array tasks")
+        let items = JobListItem.items(for: [arrayRemainder, arrayTask0, arrayTask1Legacy, dependencyJob], profile: aire)
+        let line = JobsSummaryLine(items: items)
+        #expect(line.counts.running == 2)
+        #expect(line.counts.pending == 5) // 4 queued tasks + 1 dependency job
+        #expect(line.counts.total == 7)
+        // GPUs the running jobs hold: the legacy task names no GPU count.
+        #expect(line.gpuFigure == "1")
+        #expect(line.gpuLabel == "GPUs held")
+        let pending = JobListSection.sections(items).first { $0.kind == .pending }
+        #expect(pending?.jobCount == 5)
+        #expect(pending?.countText == "5 in 2 rows")
     }
 
-    @Test("Rows follow the shared display order: running, waiting, dependency, held")
+    @Test("Rows follow the shared display order; held jobs end the Pending section")
     func displayOrder() {
         let rows = JobRow.rows(for: [heldH200Job, dependencyJob, arrayRemainder, arrayTask1Legacy, arrayTask0], profile: calder)
         #expect(rows.map(\.job.jobId) == ["8248307_0", "8248307_1", "8248307", "8248381", "9863"])
-        #expect(rows.map(\.group) == [.running, .running, .waiting, .waiting, .held])
+        #expect(rows.map { JobListSection.Kind($0) } == [.running, .running, .pending, .pending, .pending])
+        let sections = JobListSection.sections(JobListItem.items(for: rows.map(\.job), profile: calder))
+        #expect(sections.map(\.kind) == [.running, .pending])
+        #expect(sections[1].items.last?.job.jobId == "9863")
     }
 
     @Test("A held job reads Held, not Pending, and its GPUs are named by model")
@@ -101,55 +101,49 @@ struct JobsDashboardLogicTests {
         let row = JobRow(job: heldH200Job, profile: calder)
         #expect(row.isHeld)
         #expect(row.statusText == "Held")
-        #expect(row.group == .held)
+        #expect(JobListSection.Kind(row) == .pending)
         #expect(row.gpuText == "2 × H200")
-        let summary = JobQueueSummary(rows: [row])
-        #expect(summary.held == 1)
-        #expect(summary.pending == 0)
-        #expect(summary.pendingSubtitle == "+1 held")
-        #expect(summary.gpuSubtitle == "2 × H200 requested")
+        let line = JobsSummaryLine(items: JobListItem.items(for: [heldH200Job], profile: calder))
+        #expect(line.counts.held == 1)
+        #expect(line.counts.pending == 0)
+        // Held jobs hold no GPUs yet.
+        #expect(line.gpuFigure == "0")
     }
 
     /// Calder's live queue: 9 running, 11 held by the user, 1 waiting for
     /// its begin time. "Pending" must mean 1 here, as on the overview,
     /// sidebar and menu bar (HPCCore `JobQueueCounts`), never 12.
-    @Test("Pending never includes held jobs: the Jobs tile agrees with JobQueueCounts")
+    @Test("Pending never includes held jobs: the summary line agrees with JobQueueCounts")
     func pendingExcludesHeld() {
         let running = (0..<9).map { Job(jobId: "6669\($0)", partition: "gpu_hopper", state: "RUNNING", reasonOrNodeList: "calder-h200-01") }
         let held = (0..<11).map { Job(jobId: "6675\($0)", partition: "gpu_hopper", state: "PENDING", reasonOrNodeList: "(JobHeldUser)") }
         let later = Job(jobId: "66927", partition: "gpu_hopper", state: "PENDING", reasonOrNodeList: "(BeginTime)")
         let jobs = running + held + [later]
-        let summary = JobQueueSummary(rows: JobRow.rows(for: jobs, profile: calder))
-        let counts = JobQueueCounts(jobs: jobs)
-        #expect(summary.running == counts.running && summary.running == 9)
-        #expect(summary.pending == counts.pending && summary.pending == 1)
-        #expect(summary.held == counts.held && summary.held == 11)
-        #expect(summary.total == 21)
-        #expect(summary.pendingSubtitle == "+11 held")
-        #expect(summary.pendingHelp == "1 job waiting for resources, priority or a dependency; 11 held jobs on top, which will not start until released.")
+        let line = JobsSummaryLine(items: JobListItem.items(for: jobs, profile: calder))
+        #expect(line.counts == JobQueueCounts(jobs: jobs))
+        #expect(line.counts.running == 9 && line.counts.pending == 1 && line.counts.held == 11)
         // Dependency jobs stay inside pending; held ones stay out.
-        let mixed = JobQueueSummary(rows: JobRow.rows(for: [dependencyJob, heldH200Job, later], profile: calder))
-        #expect(mixed.pending == 2 && mixed.onDependency == 1 && mixed.held == 1)
-        #expect(mixed.pendingSubtitle == "1 on dependency · +1 held")
+        let mixed = JobsSummaryLine(items: JobListItem.items(for: [dependencyJob, heldH200Job, later], profile: calder))
+        #expect(mixed.counts.pending == 2 && mixed.counts.held == 1)
     }
 
     @Test("An array remainder's Slurm ntasks is labelled per task, beside its queued-task count")
     func arrayTasksLabel() {
-        #expect(JobDetailView.slurmTasksLabel(for: arrayRemainder) == "ntasks (per task)")
-        #expect(JobDetailView.slurmTasksHelp(for: arrayRemainder)?.contains("4 queued tasks") == true)
-        #expect(JobDetailView.slurmTasksLabel(for: dependencyJob) == "Tasks")
-        #expect(JobDetailView.slurmTasksHelp(for: dependencyJob) == nil)
+        #expect(JobInspectorContent.slurmTasksLabel(for: arrayRemainder) == "ntasks (per task)")
+        #expect(JobInspectorContent.slurmTasksHelp(for: arrayRemainder)?.contains("4 queued tasks") == true)
+        #expect(JobInspectorContent.slurmTasksLabel(for: dependencyJob) == "Tasks")
+        #expect(JobInspectorContent.slurmTasksHelp(for: dependencyJob) == nil)
     }
 
     @Test("Suspended jobs are neither running nor pending")
     func suspended() {
         let row = JobRow(job: suspendedJob, profile: aire)
-        #expect(row.group == .other)
+        #expect(JobListSection.Kind(row) == .other)
         #expect(row.statusText == "Suspended")
-        let summary = JobQueueSummary(rows: [row])
-        #expect(summary.running == 0)
-        #expect(summary.pending == 0)
-        #expect(summary.other == 1)
+        let line = JobsSummaryLine(items: JobListItem.items(for: [suspendedJob], profile: aire))
+        #expect(line.counts.running == 0)
+        #expect(line.counts.pending == 0)
+        #expect(line.counts.other == 1)
     }
 
     @Test("A queued job's reason is never shown as its node list")
@@ -657,22 +651,19 @@ struct TrendsLogicTests {
         #expect(empty.labelsAxisTick(at: start))
     }
 
-    @Test("Queue pressure names held jobs apart from pending, or says queued without the snapshot")
-    func queuePressureText() {
-        let point = TrendPoint(
-            collectedAt: "2026-10-13T21:29:23+00:00", totalJobs: 21, runningJobs: 9, pendingJobs: 12,
-            gpuTotal: 0, gpuAllocated: 0, gpuIdle: 0, unavailableGpuNodes: 0,
-            homeUsedPercent: nil, scratchUsedPercent: nil, homeAvailableGB: nil, scratchAvailableGB: nil,
-            flashUsedPercent: nil, flashAvailableGB: nil
-        )
-        let counts = JobQueueCounts(running: 9, pending: 1, held: 11)
-        #expect(TrendQueueText.value(point, counts: counts) == "9 running · 1 pending · 11 held")
-        #expect(TrendQueueText.value(point, counts: nil) == "9 running · 12 queued")
-        #expect(TrendQueueText.value(nil, counts: nil) == missingValuePlaceholder)
-        #expect(!TrendQueueText.value(point, counts: nil).contains("pending"))
-        #expect(TrendQueueText.subtitle(clusterName: "Calder").contains("held ones included"))
-        #expect(TrendQueueText.help(hasCounts: false).contains("\"Queued\" is pending and held together"))
-        #expect(TrendQueueText.help(hasCounts: true).contains("apart from pending"))
+    @Test("The queue chart's caption: the span covered, the window and its gaps")
+    func coverageCaption() {
+        // 59 minutes of 10 s points, then a 20-minute outage in the window.
+        let early = (0..<120).map { point(Double($0) * 10, scratch: 1) }
+        let late = (0..<234).map { point(2_390 + Double($0) * 10, scratch: 1) }
+        let timeline = TrendTimeline(history: early + late)
+        let slice = timeline.slice(.hour, now: start.addingTimeInterval(4_720))
+        #expect(slice.coverageCaption(.hour) == "\(spanText(slice.coveredSpan)) of the last hour · 1 gap")
+        let unbroken = TrendTimeline(history: late).slice(.hour, now: start.addingTimeInterval(4_720))
+        #expect(unbroken.coverageCaption(.hour).hasSuffix("of the last hour · no gaps"))
+        // Paused for hours: nothing in the window, and no "no gaps".
+        let stale = timeline.slice(.hour, now: start.addingTimeInterval(4_720 + 5 * 3600))
+        #expect(stale.coverageCaption(.hour) == "no points in the last hour")
     }
 
     @Test("Missing values are gaps, never zero or bridged")
