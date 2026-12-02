@@ -138,7 +138,27 @@ public enum SlurmTimestamp {
         }
     }()
 
+    /// Answers already given, by input string. The same submit and start
+    /// times come back with every refresh, and the menu bar's digest looks
+    /// at every running job's start after each change, while a formatter
+    /// parse goes through ICU (a zone-less Slurm time fails both ISO
+    /// formatters first). The answer depends on the string alone, so a
+    /// remembered one is exact.
+    private static let recent = RecentParses()
+
+    /// How many answers `parse` keeps; it forgets them all when full.
+    static let recentParsesCapacity = 4096
+
     public static func parse(_ raw: String) -> Date? {
+        if let known = recent.answer(for: raw) {
+            return known
+        }
+        let date = parseAnew(raw)
+        recent.remember(date, for: raw, capacity: recentParsesCapacity)
+        return date
+    }
+
+    private static func parseAnew(_ raw: String) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return nil
@@ -152,6 +172,29 @@ public enum SlurmTimestamp {
             }
         }
         return nil
+    }
+
+    /// `parse`'s answers (nil ones too), shared across threads.
+    private final class RecentParses: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [String: Date?] = [:]
+
+        /// nil when `raw` was not parsed yet; `.some(nil)` when it was not
+        /// a time.
+        func answer(for raw: String) -> Date?? {
+            lock.lock()
+            defer { lock.unlock() }
+            return answers[raw]
+        }
+
+        func remember(_ date: Date?, for raw: String, capacity: Int) {
+            lock.lock()
+            defer { lock.unlock() }
+            if answers.count >= capacity {
+                answers.removeAll(keepingCapacity: true)
+            }
+            answers[raw] = .some(date)
+        }
     }
 
     /// "just now", "41 s ago", "5 min ago", "2 h ago", "3 d ago".

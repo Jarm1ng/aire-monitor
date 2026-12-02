@@ -108,7 +108,7 @@ On the rash route, every cluster's target master reaches its login host through 
 
 ### Shared sessions, Renew all and automatic sign-in
 
-- **Sharing** only adds symlinks in `~/.ssh/ctl/` and at the `ControlPath` of your own matching `~/.ssh/config` aliases. Access is unchanged: a unix socket is reachable only by your user (0600 sockets in 0700 directories), symlink or not. Any program running as you could already open the app's sockets. Sharing makes them easy to find, so `ssh -O exit <alias>` closes the app's session too. Turn sharing off to remove every link. The app never deletes anything it did not create, apart from a dead socket that ssh would unlink itself, and never touches a socket another live session holds. Alias resolution runs `ssh -G`, which evaluates your config locally (including any `Match exec`) and never connects.
+- **Sharing** only adds symlinks in `~/.ssh/ctl/` and at the `ControlPath` of your own matching `~/.ssh/config` aliases. Access is unchanged: a unix socket is reachable only by your user (0600 sockets in 0700 directories), symlink or not. Any program running as you could already open the app's sockets. Sharing makes them easy to find, so `ssh -O exit <alias>` closes the app's session too. Turn sharing off to remove every link. The app removes its own links once their master is proven gone (missing, or refusing connections), the cluster is signed out or switched off, or sharing is off; never while the master may still answer. It never deletes anything it did not create, apart from a dead socket that ssh would unlink itself, and never touches a socket another live session holds or that it cannot check. Alias resolution runs `ssh -G`, which evaluates your config locally (including any `Match exec`) and never connects.
 - **Renew all** is confirmed first and costs one Duo push per leg.
 - **Sign in again after a drop** sends the saved password and a Duo push without a click. What it never does, in either mode:
   - send anything but the saved Keychain password (never text left in the sign-in form), or a saved password that was rejected or has expired;
@@ -221,6 +221,7 @@ macOS may ask whether Leeds HPC Monitor may use your confidential information af
 | `.runtime/clusters/<id>/askpass.events` | The last login's askpass events, as fixed words | No |
 | `.runtime/clusters/<id>/askpass.fifo` | Exists only while that cluster's target master is authenticating; never a regular file | Carries the password in transit only |
 | `.runtime/clusters/<id>/askpass.log` | Only written with `HPC_DEBUG=1`, see below | Redacted |
+| `.runtime/pycache/` | Python's compiled form of the collector and the standard library modules it imports, kept between refreshes | No |
 | `.runtime/swift-build.log`, `swift-widget-build.log`, `widget-launcher.log`, `.build_bundle.lock`, `*.app` | Build and launcher output, the build lock, the assembled app bundles | No |
 | `~/.ssh/ctl/<id>-<hash>.sock`, `~/.ssh/ctl/jump-<hash>.sock` | OpenSSH ControlMaster sockets, see below | Access to the live authenticated session while it exists |
 | `~/Library/Application Support/LeedsHPCMonitor/app.lock` | Lock that keeps one app instance per user. The folder is made 0700 at launch and before every write of the per-user record | No |

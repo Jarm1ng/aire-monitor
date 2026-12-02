@@ -74,13 +74,12 @@ struct CoreSignInTargetingTests {
     func allTargets() {
         let model = makeModel([.aire: .notSignedIn(cached: true), .calder: .notSignedIn(cached: false)])
         #expect(model.sessionsNeedingSignIn.map(\.id) == [.aire, .calder])
-        #expect(model.connectAllTitle == "Connect all")
     }
 
-    @Test("A single enabled cluster is offered plain Connect")
+    @Test("A single enabled cluster is the only target")
     func singleCluster() {
         let model = makeModel([.aire: .notSignedIn(cached: false), .calder: .disabled(cached: false)])
-        #expect(model.connectAllTitle == "Connect")
+        #expect(model.sessionsNeedingSignIn.map(\.id) == [.aire])
         #expect(model.enabledSessions.map(\.id) == [.aire])
     }
 }

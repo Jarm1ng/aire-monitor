@@ -1,4 +1,3 @@
-import Charts
 import HPCCore
 import SwiftUI
 
@@ -262,30 +261,35 @@ struct JobUsageSparkline: View {
     /// indistinguishable.
     static let cpuLine = Color.green
 
+    /// GPU utilisation and GPU memory, or CPU for samples with no GPU
+    /// figure, in percent; each line joins the samples that have it.
+    var lines: [ChartLine] {
+        [
+            ChartLine(id: "GPU", color: AppTheme.gpu, runs: [series.compactMap { point in point.gpuUtilization.map { (point.date, $0) } }]),
+            ChartLine(id: "GPU memory", color: Color.indigo.opacity(0.7), runs: [series.compactMap { point in point.gpuMemoryFraction.map { (point.date, $0 * 100) } }]),
+            ChartLine(id: "CPU", color: Self.cpuLine, runs: [series.compactMap { point in
+                point.gpuUtilization == nil ? point.cpuFraction.map { (point.date, $0 * 100) } : nil
+            }])
+        ]
+    }
+
     var body: some View {
-        Chart {
-            ForEach(series) { point in
-                if let utilization = point.gpuUtilization {
-                    LineMark(x: .value("Time", point.date), y: .value("GPU %", utilization), series: .value("Metric", "GPU"))
-                        .foregroundStyle(AppTheme.gpu)
-                        .interpolationMethod(.monotone)
-                }
-                if let memory = point.gpuMemoryFraction {
-                    LineMark(x: .value("Time", point.date), y: .value("GPU %", memory * 100), series: .value("Metric", "GPU memory"))
-                        .foregroundStyle(Color.indigo.opacity(0.7))
-                        .interpolationMethod(.monotone)
-                }
-                if point.gpuUtilization == nil, let cpu = point.cpuFraction {
-                    LineMark(x: .value("Time", point.date), y: .value("GPU %", cpu * 100), series: .value("Metric", "CPU"))
-                        .foregroundStyle(Self.cpuLine)
-                        .interpolationMethod(.monotone)
+        GeometryReader { geometry in
+            let dates = series.map(\.date)
+            let mapping = PlotMapping(
+                plot: CGRect(origin: .zero, size: geometry.size).insetBy(dx: 0, dy: 1),
+                start: dates.min() ?? Date(),
+                end: dates.max() ?? Date(),
+                values: 0...100
+            )
+            ZStack {
+                ForEach(lines) { line in
+                    line.path(in: mapping)
+                        .stroke(line.color, style: StrokeStyle(lineWidth: line.lineWidth, lineCap: .round, lineJoin: .round))
                 }
             }
         }
-        .chartYScale(domain: 0...100)
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartLegend(.hidden)
+        .accessibilityElement()
         .accessibilityLabel("Recent utilisation")
     }
 }
@@ -335,39 +339,52 @@ struct JobUsageDetailSection: View {
         return "Average GPU utilisation \(Int(mean.rounded()))% over the last \(SessionAge.text(last.timeIntervalSince(first))) (\(values.count) samples)."
     }
 
-    private var trendChart: some View {
-        Chart {
-            ForEach(series) { point in
-                if let utilization = point.gpuUtilization {
-                    LineMark(x: .value("Time", point.date), y: .value("Percent", utilization), series: .value("Metric", "GPU utilisation"))
-                        .foregroundStyle(by: .value("Metric", "GPU utilisation"))
-                }
-                if let memory = point.gpuMemoryFraction {
-                    LineMark(x: .value("Time", point.date), y: .value("Percent", memory * 100), series: .value("Metric", "GPU memory"))
-                        .foregroundStyle(by: .value("Metric", "GPU memory"))
-                }
-                if let cpu = point.cpuFraction {
-                    LineMark(x: .value("Time", point.date), y: .value("Percent", cpu * 100), series: .value("Metric", "CPU"))
-                        .foregroundStyle(by: .value("Metric", "CPU"))
-                }
-                if let memory = point.memoryFraction {
-                    LineMark(x: .value("Time", point.date), y: .value("Percent", memory * 100), series: .value("Metric", "Memory"))
-                        .foregroundStyle(by: .value("Metric", "Memory"))
-                }
-            }
+    /// The four metrics in percent, each line joining the samples that
+    /// have it, as `trendChart` draws them.
+    var trendLines: [ChartLine] {
+        func line(_ name: String, _ color: Color, _ value: (JobUsagePoint) -> Double?) -> ChartLine {
+            ChartLine(id: name, color: color, monotone: false, runs: [series.compactMap { point in value(point).map { (point.date, $0) } }])
         }
-        .chartForegroundStyleScale([
-            "GPU utilisation": AppTheme.gpu,
-            "GPU memory": Color.indigo,
-            "CPU": JobUsageSparkline.cpuLine,
-            "Memory": Color.purple
-        ])
-        .chartYScale(domain: 0...100)
-        .chartYAxis {
-            AxisMarks(values: [0, 50, 100]) { value in
-                AxisGridLine()
-                AxisValueLabel { Text("\(value.as(Int.self) ?? 0)%") }
+        return [
+            line("GPU utilisation", AppTheme.gpu) { $0.gpuUtilization },
+            line("GPU memory", Color.indigo) { $0.gpuMemoryFraction.map { $0 * 100 } },
+            line("CPU", JobUsageSparkline.cpuLine) { $0.cpuFraction.map { $0 * 100 } },
+            line("Memory", Color.purple) { $0.memoryFraction.map { $0 * 100 } }
+        ]
+    }
+
+    private var trendChart: some View {
+        let lines = trendLines
+        return VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geometry in
+                let dates = series.map(\.date)
+                let start = dates.min() ?? Date()
+                let end = dates.max() ?? Date()
+                let valueTicks: [Double] = [0, 50, 100]
+                let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: "\(Int($0))%") }.max() ?? 0
+                let mapping = PlotMapping(
+                    plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),
+                    start: start,
+                    end: end,
+                    values: 0...100
+                )
+                ZStack(alignment: .topLeading) {
+                    ChartAxes(
+                        mapping: mapping,
+                        timeTicks: AxisTicks.dates(from: start, to: end, desiredCount: 4),
+                        valueTicks: valueTicks,
+                        valueText: { "\(Int($0))%" },
+                        timeGridOpacity: 0.25,
+                        valueGridOpacity: 0.15,
+                        labelsAfterDashedLines: true
+                    )
+                    ForEach(lines) { line in
+                        line.path(in: mapping)
+                            .stroke(line.color, style: StrokeStyle(lineWidth: line.lineWidth, lineCap: .round, lineJoin: .round))
+                    }
+                }
             }
+            ChartLegend(entries: lines.map { ($0.id, $0.color) })
         }
     }
 

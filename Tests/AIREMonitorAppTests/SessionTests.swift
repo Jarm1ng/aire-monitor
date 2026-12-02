@@ -30,15 +30,162 @@ struct SessionTests {
         #expect(lease.live)
         #expect(!lease.paused)
         #expect(lease.refreshInterval == HPCDefaults.refreshInterval)
-        #expect(lease.isFresh(now: harness.clock.now))
+        #expect(try lease.widgetOwnership(at: harness.clock.now) == .live(refreshInterval: HPCDefaults.refreshInterval))
 
         // The snapshot is compact (rewritten every refresh) and the history
-        // is a one-line-per-point log.
+        // is a one-line-per-point log (written a minute at a time).
         let snapshotJSON = try harness.root.contents(of: ".runtime/clusters/aire/latest_snapshot.json")
         #expect(!snapshotJSON.contains("\n  "))
+        harness.session.flushHistory()
+        harness.session.flushCacheWrites()
         let historyLog = try harness.root.contents(of: ".runtime/clusters/aire/snapshot_history.jsonl")
         #expect(historyLog.split(separator: "\n").count == 1)
         #expect(!harness.root.exists(".runtime/clusters/aire/snapshot_history.json"))
+    }
+
+    @Test("The lease is rewritten when it changes, on the heartbeat and 30 s after the last write, not after every refresh")
+    func leaseWrittenWhenItChanges() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        let lease = harness.root.url.appendingPathComponent(".runtime/clusters/aire/app_state.json")
+        func writtenAt() throws -> String {
+            try #require(harness.appState()).updatedAt
+        }
+        let first = try writtenAt()
+        func inode() -> UInt64 {
+            var info = stat()
+            stat(lease.path, &info)
+            return info.st_ino
+        }
+        let firstInode = inode()
+        // Refreshes 10 s apart that change nothing in it: the file stays.
+        harness.clock.advance(10)
+        try await harness.tick()
+        harness.clock.advance(10)
+        try await harness.tick()
+        #expect(try writtenAt() == first)
+        #expect(inode() == firstInode, "an atomic rewrite would replace the file")
+        // Unchanged, but 30 s after the last write: written again.
+        harness.clock.advance(11)
+        try await harness.tick()
+        let aged = try writtenAt()
+        #expect(aged != first)
+        // A change is written at once: a second failure doubles the interval.
+        harness.backend.setFallback(.failure(transportFailure))
+        harness.clock.advance(1)
+        try await harness.tick()
+        harness.clock.advance(1)
+        try await harness.tick()
+        #expect(harness.appState()?.refreshInterval == 20)
+        #expect(try writtenAt() != aged)
+        // The heartbeat always writes.
+        let beforeHeartbeat = try writtenAt()
+        harness.clock.advance(1)
+        harness.session.writeAppState(heartbeat: true)
+        #expect(try writtenAt() != beforeHeartbeat)
+    }
+
+    private static func stamp(_ date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
+    }
+
+    /// The points in the history log on disk.
+    private static func loggedPoints(_ harness: SessionHarness, root: TemporaryProjectRoot? = nil) -> [String] {
+        harness.session.flushCacheWrites()
+        let path = (root ?? harness.root).clusterDirectory(.aire).appendingPathComponent("snapshot_history.jsonl")
+        guard let text = try? String(contentsOf: path, encoding: .utf8) else {
+            return []
+        }
+        return text.split(separator: "\n").compactMap { line in
+            try? JSONDecoder().decode(TrendPoint.self, from: Data(line.utf8)).collectedAt
+        }
+    }
+
+    /// A successful refresh 10 s later on the test clock: one more point,
+    /// dated as far after the first probe's (2026-10-13T12:00:00Z).
+    private static func refreshLater(_ harness: SessionHarness) async throws {
+        harness.clock.advance(10)
+        let offset = harness.clock.now.timeIntervalSince(TestClock().now)
+        let first = try #require(ISO8601DateFormatter().date(from: "2026-10-13T12:00:00Z"))
+        harness.backend.setFallback(.success(makeSnapshot(collectedAt: stamp(first.addingTimeInterval(offset)))))
+        try await harness.tick()
+    }
+
+    @Test("Trend points wait in memory and reach the log a minute at a time, never later")
+    func historyWrittenAMinuteAtATime() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        #expect(harness.session.history.count == 1)
+        #expect(Self.loggedPoints(harness).isEmpty, "the first point waits too")
+        for _ in 1...5 {
+            try await Self.refreshLater(harness)
+        }
+        #expect(harness.session.history.count == 6)
+        #expect(Self.loggedPoints(harness).isEmpty, "the oldest has waited 50 s, and the next refresh is due at 60 s")
+        try await Self.refreshLater(harness)
+        #expect(Self.loggedPoints(harness).count == 7, "written once the oldest has waited a minute")
+        for _ in 1...6 {
+            try await Self.refreshLater(harness)
+        }
+        #expect(Self.loggedPoints(harness).count == 7)
+        try await Self.refreshLater(harness)
+        // Each point once, in order: the log is exactly what is in memory.
+        #expect(Self.loggedPoints(harness) == harness.session.history.map(\.collectedAt))
+        #expect(harness.session.history.count == 14)
+    }
+
+    @Test("Points waiting in memory are written as soon as refreshing stops succeeding: a failure, a drop, a pause, a switch-off")
+    func historyWrittenWhenRefreshingStops() async throws {
+        let stops: [(String, (SessionHarness) async throws -> Void)] = [
+            ("a failed refresh", { harness in
+                harness.backend.setFallback(.failure(MonitorError.processFailed("Command failed with exit 255: snapshot collection")))
+                harness.clock.advance(10)
+                try await harness.tick()
+            }),
+            ("a drop", { harness in
+                harness.backend.setFallback(.failure(MonitorError.processFailed("connection lost: SSH control master is not running (log in again from the app)")))
+                harness.clock.advance(10)
+                try await harness.tick()
+            }),
+            ("a pause", { harness in harness.session.pauseMonitoring() }),
+            ("a switch-off", { harness in harness.session.isEnabled = false })
+        ]
+        for (name, stop) in stops {
+            let harness = try SessionHarness()
+            try await harness.startAndSettle()
+            try await Self.refreshLater(harness)
+            #expect(Self.loggedPoints(harness).isEmpty, "\(name): waiting")
+            try await stop(harness)
+            #expect(Self.loggedPoints(harness) == harness.session.history.map(\.collectedAt), "\(name): written")
+            #expect(Self.loggedPoints(harness).count == 2, "\(name)")
+        }
+    }
+
+    @Test("Quit writes the points still waiting")
+    func historyWrittenAtQuit() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        try await Self.refreshLater(harness)
+        harness.session.prepareForTermination()
+        #expect(Self.loggedPoints(harness).count == 2)
+    }
+
+    @Test("Before another project root's log is read, the points waiting go to the old root's")
+    func historyWrittenBeforeRootChange() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        try await Self.refreshLater(harness)
+        let newRoot = try TemporaryProjectRoot()
+        defer { newRoot.remove() }
+        let oldRoot = harness.root.path
+        harness.host.signInConfiguration.projectRoot = newRoot.path
+        harness.session.projectRootDidChange(from: oldRoot)
+        #expect(Self.loggedPoints(harness).count == 2, "the old root keeps what it collected")
+        #expect(Self.loggedPoints(harness, root: newRoot).count == 2, "the new root starts from the points in memory")
+        try await Self.refreshLater(harness)
+        harness.session.flushHistory()
+        #expect(Self.loggedPoints(harness).count == 2, "later points go to the new root only")
+        #expect(Self.loggedPoints(harness, root: newRoot).count == 3)
     }
 
     @Test("Three transport failures sign out, with the backoff doubling on the way")
@@ -311,8 +458,8 @@ struct SessionTests {
         #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [old.controlPath])
     }
 
-    @Test("A master that turns up for the new identity after a failed sign-in retires the old identity's master")
-    func adoptedNewIdentityRetiresOldMaster() async throws {
+    @Test("A master that turns up for the new identity after a failed sign-in leaves the old identity's master alone")
+    func adoptedNewIdentityLeavesOldMaster() async throws {
         let harness = try SessionHarness()
         try await harness.startAndSettle()
         let old = try #require(harness.session.activeConnection)
@@ -324,9 +471,44 @@ struct SessionTests {
         // Signed in from a terminal, say: the probe finds the new identity's master.
         try await harness.tick()
         #expect(harness.session.isLoggedIn)
+        let new = try #require(harness.session.activeConnection)
+        #expect(new.username == "efgh5678")
+        try await harness.tick()
+        try await harness.tick()
+        await settle()
+        #expect(harness.backend.stopMasterCalls.isEmpty, "a refresh proves nothing about the old master, which still runs here")
+
+        // Disconnect signs out of the identity the session is live on.
+        await harness.session.disconnect()
+        #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [new.controlPath])
+        #expect(new.controlPath != old.controlPath)
+    }
+
+    @Test("A drop, an edit of the form, then a master for the new identity: the dropped identity's master is never closed")
+    func droppedIdentityIsNeverRetiredByRefresh() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        let old = try #require(harness.session.activeConnection)
+
+        // The refresh finds no master (perhaps wrongly: its master may well
+        // still answer), so the session drops.
+        harness.backend.setFallback(.failure(missingMaster))
+        try await harness.tick()
+        await settle()
+        #expect(!harness.session.isLoggedIn)
+        #expect(harness.session.droppedIdentity?.controlPath == old.controlPath)
+
+        // The user edits the account; a master for it answers the next probe.
+        harness.host.signInConfiguration.username = "efgh5678"
+        harness.backend.setFallback(.success(makeSnapshot(collectedAt: "2026-10-13T12:01:00Z")))
+        try await harness.tick()
+        #expect(harness.session.isLoggedIn)
         #expect(harness.session.activeConnection?.username == "efgh5678")
-        try await waitUntil("old master closed") { harness.backend.stopMasterCalls.count == 1 }
-        #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [old.controlPath])
+        for _ in 0..<3 {
+            try await harness.tick()
+        }
+        await settle()
+        #expect(harness.backend.stopMasterCalls.isEmpty, "nothing proved the dropped identity's master gone")
     }
 
     @Test("A plain sign-in under a new identity keeps the old master while a terminal runs, and closes it once none does")
@@ -386,15 +568,17 @@ struct SessionTests {
         #expect(harness.session.isLoggedIn)
         #expect(harness.session.activeConnection?.controlPath == first.controlPath)
 
-        // Once the terminal ends, only the abandoned identity is retired.
+        // Once the terminal ends, nothing is closed: not the master the
+        // session is live on, nor the abandoned identity's, which a refresh
+        // reported missing but never proved gone.
         shell.processDidExit(rawWaitStatus: 0)
         try await harness.tick()
-        try await waitUntil("abandoned master closed") { !harness.backend.stopMasterCalls.isEmpty }
         try await harness.tick()
         await settle()
-        #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [second.controlPath],
-                "the master the session is live on was closed")
+        #expect(harness.backend.stopMasterCalls.isEmpty, "a master was closed after a refresh")
         #expect(harness.session.isLoggedIn)
+        #expect(harness.session.activeConnection?.controlPath == first.controlPath)
+        #expect(second.controlPath != first.controlPath)
     }
 
     @Test("A plain sign-in under a new identity keeps the old master while a transfer runs on it")
@@ -775,16 +959,17 @@ struct SessionRefusalExplanationTests {
 
 @Suite("Widget lease")
 struct ClusterAppStateTests {
-    @Test("Fresh for max(90 s, 3 × the refresh interval)")
-    func freshnessWindow() {
+    @Test("The widget takes the app's lease as current for max(90 s, 3 × the refresh interval)")
+    func freshnessWindow() throws {
         let now = Date(timeIntervalSince1970: 1_791_000_000)
         let lease = ClusterAppState(updatedAt: now, enabled: true, paused: false, live: true, refreshInterval: 10)
-        #expect(lease.freshnessWindow == 90)
-        #expect(lease.isFresh(now: now.addingTimeInterval(89)))
-        #expect(!lease.isFresh(now: now.addingTimeInterval(91)))
+        #expect(try lease.widgetOwnership(at: now.addingTimeInterval(89)) == .live(refreshInterval: 10))
+        #expect(try lease.widgetOwnership(at: now.addingTimeInterval(91)) == WidgetAppOwnership.none)
         let backingOff = ClusterAppState(updatedAt: now, enabled: true, paused: false, live: true, refreshInterval: 60)
-        #expect(backingOff.freshnessWindow == 180)
-        #expect(backingOff.isFresh(now: now.addingTimeInterval(170)))
+        #expect(try backingOff.widgetOwnership(at: now.addingTimeInterval(170)) == .live(refreshInterval: 60))
+        #expect(try backingOff.widgetOwnership(at: now.addingTimeInterval(181)) == WidgetAppOwnership.none)
+        // The heartbeat keeps it well inside the shortest window.
+        #expect(ClusterAppState.heartbeatInterval * 3 <= 90)
     }
 
     @Test("Uses the contract's JSON keys")
@@ -1051,7 +1236,7 @@ struct SessionLeaseLifecycleTests {
 
         let lease = try #require(harness.appState())
         #expect(!lease.paused, "written at start, before the probe finishes")
-        #expect(lease.isFresh(now: harness.clock.now))
+        #expect(try lease.widgetOwnership(at: harness.clock.now).appOwnsCollection, "the widget leaves the cluster to the app")
 
         harness.backend.releaseCollections()
         try await waitUntil("probe") { harness.session.hasCompletedFirstProbe && !harness.session.refreshInFlight }

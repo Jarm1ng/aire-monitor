@@ -191,6 +191,7 @@ final class ClusterSession: ObservableObject, Identifiable {
                 // Not signed in: the next sign-in (or probe) uses whatever
                 // the form says now.
                 activeConnection = nil
+                flushHistory()
             }
             writeAppState()
         }
@@ -318,16 +319,34 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// request is never silently dropped.
     private var pendingRefresh = false
     private var lastCollectorArguments: [String]?
+    /// The lease as last written and when (`writeAppState`).
+    private var lastLease: (content: LeaseContent, at: Date)?
     private var gpuAlerts = GPUFreeAlertTracker()
     private var jobBaseline: JobStateSnapshot?
     private var lastJobBaselineWrite: Date?
     private var historyTimestamps = Set<String>()
     /// `history.count` after the last `HistoryRetention` pass.
     private var historyCountAfterRetention = 0
-    /// Lines in snapshot_history.jsonl; compaction rewrites it to `history`.
+    /// Lines in snapshot_history.jsonl, counting the points still to be
+    /// written; compaction rewrites it to `history`.
     private var historyLinesInLog = 0
-    /// The last identity this session was live under, kept after a logout
-    /// so its master can still be retired when the identity changes.
+    /// Trend points in `history` not yet in the log, and when the oldest
+    /// was taken. A line is ~280 bytes, but every write costs a disk page
+    /// (16 KB), so points are written together (`flushHistory`): once the
+    /// oldest would otherwise wait more than `historyWriteDelay` by the next
+    /// refresh, when refreshing stops succeeding (a failed refresh, a drop,
+    /// a pause, a switch-off), before the Mac sleeps, at quit, and before
+    /// the log is read for another project root. Charts read `history` in
+    /// memory, so nothing on screen waits; a crash loses at most a minute of
+    /// trend points.
+    private var unwrittenHistory: [TrendPoint] = []
+    private var unwrittenHistorySince: Date?
+    /// The longest a trend point waits in memory.
+    static let historyWriteDelay: TimeInterval = 60
+    /// The last identity this session was live under, kept after a drop:
+    /// the identity an automatic sign-in may sign in again, the master the
+    /// sharing pass keeps offering, and the one a later sign-in under
+    /// another identity retires.
     private var lastActiveConnection: ConnectionSettings?
     /// Earlier identities (account, host or route) whose masters are still
     /// up after the session moved to a new one, kept because terminals or
@@ -612,9 +631,14 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// into the new root when it has none, and moves the widget lease.
     func projectRootDidChange(from oldRoot: String) {
         lastCollectorArguments = nil
+        // The lease moves to the new root: written there whatever it says.
+        lastLease = nil
         guard hasStarted else {
             return
         }
+        // The points still in memory belong to the old root's log, before
+        // the new one is read.
+        flushHistory(to: SnapshotCache(projectRoot: oldRoot, clusterID: profile.id))
         cacheWriter.removeAppStateNow(from: SnapshotCache(projectRoot: oldRoot, clusterID: profile.id))
         let cache = self.cache
         let log = cache.loadHistoryLog()
@@ -668,7 +692,11 @@ final class ClusterSession: ObservableObject, Identifiable {
         }
         let retained = HistoryRetention.retained(history)
         if historyLinesInLog > retained.count {
+            // Every point, the unwritten ones too.
+            forgetUnwrittenHistory()
             cacheWriter.rewriteHistory(retained, to: cache)
+        } else {
+            flushHistory(to: cache)
         }
         // Both synchronous: they wait for every write queued above.
         if isPaused || !isEnabled {
@@ -683,14 +711,41 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// Rewrites the widget lease (app_state.json). Called when the session
     /// starts (replacing a paused/off record a previous run left behind),
     /// on every state change the widget cares about, after every refresh
-    /// attempt — the first probe included — and on the coordinator's
-    /// heartbeat while nothing else happens (paused or switched-off
-    /// clusters never refresh).
-    func writeAppState() {
+    /// attempt (the first probe included), and on the coordinator's 30 s
+    /// heartbeat (`heartbeat: true`), which also keeps the lease of a
+    /// paused or switched-off cluster (they never refresh). A call that
+    /// would write the same lease within 30 s of the last write leaves the
+    /// file alone: the widget only asks whether the lease is younger than
+    /// its 90 s window, and a rewrite after every 10 s refresh cost a disk
+    /// page (16 KB) each time for nothing.
+    func writeAppState(heartbeat: Bool = false) {
         guard hasStarted else {
             return
         }
-        cacheWriter.saveAppState(appState(live: isEnabled && isLoggedIn), to: cache)
+        let state = appState(live: isEnabled && isLoggedIn)
+        let content = LeaseContent(state)
+        let written = now()
+        if !heartbeat, let last = lastLease, last.content == content,
+           written.timeIntervalSince(last.at) < ClusterAppState.heartbeatInterval {
+            return
+        }
+        lastLease = (content, written)
+        cacheWriter.saveAppState(state, to: cache)
+    }
+
+    /// What the widget reads in the lease, its time aside.
+    private struct LeaseContent: Equatable {
+        let enabled: Bool
+        let paused: Bool
+        let live: Bool
+        let refreshInterval: Double
+
+        init(_ state: ClusterAppState) {
+            enabled = state.enabled
+            paused = state.paused
+            live = state.live
+            refreshInterval = state.refreshInterval
+        }
     }
 
     private func appState(live: Bool) -> ClusterAppState {
@@ -721,6 +776,7 @@ final class ClusterSession: ObservableObject, Identifiable {
     }
 
     private func suspendAfterDisable() {
+        flushHistory()
         stopBackgroundRefresh()
         stopWatchingMaster()
         refreshGeneration += 1
@@ -1702,6 +1758,10 @@ final class ClusterSession: ObservableObject, Identifiable {
         Log.refresh.info(
             "\(self.id.rawValue, privacy: .public): \(reason.rawValue, privacy: .public) refresh \(outcome, privacy: .public) in \(duration, format: .fixed(precision: 1), privacy: .public)s (storage \(requestedStorage ? "requested" : "skipped", privacy: .public)); failures \(self.consecutiveFailedRefreshes, privacy: .public), next in \(Int(self.currentRefreshInterval), privacy: .public)s"
         )
+        if outcome != "ok" {
+            // The next point may be a while: what is waiting goes now.
+            flushHistory()
+        }
         startBackgroundRefresh()
         writeAppState()
         host?.sessionCompletedRefresh(self)
@@ -2020,16 +2080,14 @@ final class ClusterSession: ObservableObject, Identifiable {
         // form was set back after the newer identity's session failed): it
         // is the live session now, never one to retire.
         supersededConnections.removeAll { $0.controlPath == requestSettings.controlPath }
-        if let earlier = lastActiveConnection,
-           earlier.controlPath != requestSettings.controlPath,
-           !supersededConnections.contains(where: { $0.controlPath == earlier.controlPath }) {
-            // Live under another identity than the one remembered — the
-            // form was edited after a failed sign-in, and a master turned up
-            // for the new one. Nothing returns to the earlier master, so it
-            // is retired like any replaced identity's (once no terminal or
-            // transfer runs; see `retireSupersededIfIdle`).
-            supersededConnections.append(earlier)
-        }
+        // Live under another identity than the one remembered (the form was
+        // edited after a drop or a failed sign-in, and a master turned up
+        // for the new one): the earlier identity's master is left alone. A
+        // refresh proves nothing about it — the drop may have been wrong —
+        // and terminals, transfers or shared `ssh` may still ride it. Only
+        // the user's own sign-in under another identity closes an earlier
+        // master (`retireEarlierIdentities`); left idle, it ends by
+        // ControlPersist's limit.
         lastActiveConnection = activeConnection
     }
 
@@ -2092,11 +2150,34 @@ final class ClusterSession: ObservableObject, Identifiable {
         history = updated
         historyLinesInLog += 1
         if historyLinesInLog > updated.count + SnapshotCache.historyCompactionSlack {
+            // The rewrite holds every point, the unwritten ones too.
+            forgetUnwrittenHistory()
             cacheWriter.rewriteHistory(updated, to: cache)
             historyLinesInLog = updated.count
         } else {
-            cacheWriter.appendHistory(point, to: cache)
+            unwrittenHistory.append(point)
+            let since = unwrittenHistorySince ?? now()
+            unwrittenHistorySince = since
+            if now().timeIntervalSince(since) + currentRefreshInterval > Self.historyWriteDelay {
+                flushHistory(to: cache)
+            }
         }
+    }
+
+    /// Writes the trend points still in memory to the log (of `cache`, or
+    /// this session's): called before sleep, and wherever refreshing stops
+    /// succeeding or the log is about to be read or left behind.
+    func flushHistory(to cache: SnapshotCache? = nil) {
+        guard !unwrittenHistory.isEmpty else {
+            return
+        }
+        cacheWriter.appendHistory(unwrittenHistory, to: cache ?? self.cache)
+        forgetUnwrittenHistory()
+    }
+
+    private func forgetUnwrittenHistory() {
+        unwrittenHistory = []
+        unwrittenHistorySince = nil
     }
 
     // MARK: - Job events
@@ -2188,6 +2269,7 @@ final class ClusterSession: ObservableObject, Identifiable {
             return
         }
         isPaused = true
+        flushHistory()
         stopBackgroundRefresh()
         refreshGeneration += 1
         refreshTask?.cancel()

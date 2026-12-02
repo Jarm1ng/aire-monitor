@@ -1,5 +1,6 @@
 import HPCCore
 import Foundation
+import OSLog
 import Testing
 @testable import AIREMonitorApp
 
@@ -20,6 +21,14 @@ private func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: In
 }
 
 /// A folder standing in for ~/Library/Application Support/LeedsHPCMonitor.
+/// This process's notice-level lines from the app's subsystem since
+/// `date`: the level macOS keeps on disk.
+private func noticeLines(since date: Date) throws -> [String] {
+    let store = try OSLogStore(scope: .currentProcessIdentifier)
+    let entries = try store.getEntries(at: store.position(date: date), matching: NSPredicate(format: "subsystem == %@", Log.subsystem))
+    return entries.compactMap { $0 as? OSLogEntryLog }.filter { $0.level == .notice }.map(\.composedMessage)
+}
+
 private func stateFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-app-state-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -702,6 +711,54 @@ struct AutoConnectAwayExtrasModelTests {
             h.model.autoConnectStatus().request?.clusters["calder"] == "password-unreadable"
         }
         #expect(h.backend(.calder).loginCalls.isEmpty)
+    }
+
+    @Test("What has to be explained later is logged at notice level: start, settings with their source, drops, sign-ins, readiness")
+    func persistedLogLines() async throws {
+        let since = Date()
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        // The Sessions card's control.
+        h.model.retryWaitMinutes = 30
+        // A request from hpc-session auto-connect.
+        let answer = try await ask(h, folder: folder, ["kind": "settings", "settings": ["reconnectWhileAway": true]])
+        #expect(answer["result"] as? String == "accepted")
+        try await waitUntil("armed") { h.model.autoConnectReadiness.isArmed }
+        h.model.publishAutoConnectStatus()
+        // A drop, signed in again by itself.
+        h.presence.value = true
+        try await h.drop(.aire)
+        try await waitUntil("signed in again") { h.session(.aire).isLoggedIn && h.backend(.aire).loginCalls.count == 1 }
+        await settle()
+
+        let lines = try noticeLines(since: since)
+        func has(_ text: String) -> Bool {
+            lines.contains { $0.contains(text) }
+        }
+        #expect(has("Leeds HPC Monitor started: version "))
+        #expect(has("Settings loaded from the preferences file: Sign in again after a drop on, Also while I'm away off, quiet hours 00:00-08:00, try again after 15 min, sharing on"))
+        #expect(has("Setting \"Try again after\": 15 min -> 30 min, from the Sessions card"))
+        #expect(has("Setting \"Also while I'm away\": off -> on, from hpc-session auto-connect"))
+        #expect(has("Signing in while away: armed (was "))
+        #expect(has("aire: dropped after "))
+        #expect(has("Sign-in of aire starting (automatic)"))
+        #expect(has("Sign-in of aire (automatic) ended: succeeded"))
+        #expect(!lines.contains { $0.contains(ReconnectHarness.saved) }, "never the password")
+        #expect(!lines.contains { $0.contains(testUsername) }, "never the account name")
+    }
+
+    @Test("The start line names the build from Info.plist, and says unknown outside a bundle")
+    func buildSummary() {
+        let info: [String: Any] = [
+            "CFBundleShortVersionString": "1.4", "CFBundleVersion": "512",
+            "HPCSourceRevision": "v1.4-3-gabc1234", "HPCBuildStamp": "stamp1"
+        ]
+        #expect(BuildInfo.summary(info) == "version 1.4 (build 512), revision v1.4-3-gabc1234, stamp stamp1")
+        #expect(BuildInfo.summary(nil) == "version unknown (build unknown), revision unknown, stamp unknown")
+        #expect(AppModel.describe(QuietHours(isEnabled: false, start: 23 * 60 + 30, end: 7 * 60)) == "off (23:30-07:00)")
     }
 
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")

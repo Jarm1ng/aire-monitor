@@ -682,6 +682,64 @@ struct AutoReconnectModelTests {
         #expect(h.sharing.lastMasters.contains { $0.name == "aire" })
     }
 
+    @Test("A drop keeps the cluster's master in the sharing pass (it may still answer); a sign-out takes it out at once")
+    func sharingKeepsDroppedMaster() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("startup pass lists AIRE") { h.sharing.lastMasters.contains { $0.name == "aire" } }
+        let socket = try #require(h.sharing.lastMasters.first { $0.name == "aire" }?.socketPath)
+        // Past the 400 ms debounce: the next pass is the drop's.
+        try await Task.sleep(for: .milliseconds(600))
+        let before = h.sharing.passCount
+        try await h.drop(.aire)
+        #expect(!h.session(.aire).isLoggedIn)
+        #expect(h.backend(.aire).loginCalls.isEmpty, "nobody at the Mac: nothing signs in")
+        try await waitUntil("a sharing pass after the drop") { h.sharing.passCount > before }
+        #expect(
+            h.sharing.lastMasters.first { $0.name == "aire" }?.socketPath == socket,
+            "the identity that dropped is still offered: its links stay while its master answers"
+        )
+        #expect(h.sharing.lastMasters.contains { $0.name == "calder" })
+        // Signing out is the user's own: its links go with the next pass,
+        // which runs at once, not with the 30 s timer.
+        let beforeSignOut = h.sharing.passCount
+        h.model.disconnect(.aire)
+        try await waitUntil("a sharing pass without AIRE", timeout: .seconds(3)) {
+            h.sharing.passCount > beforeSignOut && !h.sharing.lastMasters.contains { $0.name == "aire" }
+        }
+        #expect(h.sharing.lastMasters.contains { $0.name == "calder" })
+    }
+
+    @Test("Switching a cluster off takes its master out of the sharing pass at once, dropped or live")
+    func sharingDropsDisabledCluster() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        try await h.drop(.aire)
+        try await waitUntil("AIRE offered after its drop") { h.sharing.lastMasters.contains { $0.name == "aire" } && !h.session(.aire).isLoggedIn }
+        try await Task.sleep(for: .milliseconds(600))
+        let before = h.sharing.passCount
+        h.session(.aire).isEnabled = false
+        try await waitUntil("a sharing pass without AIRE", timeout: .seconds(3)) {
+            h.sharing.passCount > before && !h.sharing.lastMasters.contains { $0.name == "aire" }
+        }
+    }
+
+    @Test("Before the Mac sleeps, the trend points waiting in memory are written")
+    func historyWrittenBeforeSleep() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        let log = h.root.clusterDirectory(.aire).appendingPathComponent("snapshot_history.jsonl").path
+        h.session(.aire).flushCacheWrites()
+        #expect(!FileManager.default.fileExists(atPath: log), "the startup probe's point waits")
+        h.model.systemWillSleep()
+        h.session(.aire).flushCacheWrites()
+        #expect(FileManager.default.fileExists(atPath: log))
+        h.model.systemDidWake()
+    }
+
     @Test("Signing in while away keeps sharing on: on with the mode, and locked on meanwhile")
     func sharingLocked() throws {
         let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))

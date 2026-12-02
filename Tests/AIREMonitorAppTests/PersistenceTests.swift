@@ -287,7 +287,7 @@ struct SnapshotCacheTests {
         let legacyLine = #"{"collectedAt":"2026-10-13T09:00:00Z","totalJobs":3,"runningJobs":1,"pendingJobs":2,"gpuTotal":56,"gpuAllocated":40,"gpuIdle":16,"unavailableGpuNodes":0,"homeUsedPercent":41.5}"#
         try root.write(legacyLine + "\n", to: ".runtime/clusters/calder/snapshot_history.jsonl")
         let cache = SnapshotCache(projectRoot: root.path, clusterID: .calder)
-        try cache.appendHistory(point)
+        try cache.appendHistory([point])
 
         let history = cache.loadHistory()
         #expect(history.count == 2)
@@ -329,14 +329,14 @@ struct SnapshotCacheTests {
         let day = HistoryRetention.retained(Array(raw.prefix(8_640)))
         try cache.rewriteHistory(day)
         for index in 8_640..<9_000 {
-            try cache.appendHistory(point(index))
+            try cache.appendHistory([point(index)])
         }
         let anHourLater = cache.loadHistoryLog()
         #expect(anHourLater.points == HistoryRetention.retained(raw))
         #expect(anHourLater.lineCount == day.count + 360)
         #expect(!anHourLater.needsCompaction)
         for index in 9_000..<9_360 {
-            try cache.appendHistory(point(index))
+            try cache.appendHistory([point(index)])
         }
         #expect(cache.loadHistoryLog().needsCompaction)
     }

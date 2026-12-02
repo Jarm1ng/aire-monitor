@@ -258,7 +258,7 @@ flowchart LR
 
 - **Background monitoring is read-only.** It never submits or cancels jobs or touches your data. With **Sample** on (the default) it also reaches the compute nodes of your running jobs once a minute, and a first visit to a node may add that node's host key to your cluster-side `~/.ssh/known_hosts`. Only the Terminal, the file manager and the confirmed **Cancel job** can change anything, and only when you act.
 - **Your password stays out of files, logs and command lines.** It lives only in your Keychain. During sign-in it reaches the helper scripts on stdin. From there a cluster's ssh gets it through a private one-shot pipe, and on the rash route the expect helper types it at rash's ssh prompt. Every process the app starts gets an environment with any password variables removed.
-- **Sharing never takes over a live session** that is not the app's, and removes the links it made when its sessions end. `hpc-session` cannot prompt or dial a host on its own.
+- **Sharing never takes over a live session** that is not the app's, and removes the links it made once their sessions have ended (a drop does not remove them while its session still answers). `hpc-session` cannot prompt or dial a host on its own.
 - **Local data stays local.** Snapshots and logs live in `.runtime/` (ignored by git) and SSH sockets in `~/.ssh/ctl/` (plus, while sharing is on, links at your aliases' `ControlPath`), outside the checkout.
 
 Details: [SECURITY.md](SECURITY.md).

@@ -546,7 +546,6 @@ enum GPUSlotPalette {
     static let idleName = "green"
     static let partlyUsedName = "light cyan"
     static let allocatedName = "cyan"
-    static let strandedName = "grey"
     static let unavailableName = "grey with a slash"
     static let unknownName = "outlined"
 }
