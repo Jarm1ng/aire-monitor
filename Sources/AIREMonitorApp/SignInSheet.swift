@@ -385,8 +385,15 @@ struct SignInSheet: View {
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .pageRoot()
+        // The keyboard starts in the password field, or in the username
+        // while there is none.
+        .defaultFocus($focus, initialFocus)
         .onAppear {
-            focus = model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .username : .password
+            // Again once the sheet is on screen: a sheet can take its
+            // window's focus after the first pass.
+            DispatchQueue.main.async {
+                focus = initialFocus
+            }
         }
         .sessionActionConfirmation($routeConfirmation, model: model)
     }
@@ -427,11 +434,11 @@ struct SignInSheet: View {
         switch request.action {
         case .confirmed(let confirmation):
             return confirmation.kind == .renew
-                ? "Renew Every Session"
+                ? "Renew every session"
                 : "Reconnect \(SessionActionConfirmation.join(confirmation.clusterNames))"
         case .signIn(let ids):
             let names = (ids ?? model.connectTargets).compactMap { model.session(for: $0)?.displayName }
-            return names.isEmpty ? "Sign In" : "Sign In to \(SessionActionConfirmation.join(names))"
+            return names.isEmpty ? "Sign in" : "Sign in to \(SessionActionConfirmation.join(names))"
         }
     }
 
@@ -442,6 +449,10 @@ struct SignInSheet: View {
         case .signIn:
             return "Connect"
         }
+    }
+
+    private var initialFocus: Field {
+        model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .username : .password
     }
 
     /// An empty field sends the saved password when there is a usable one.
