@@ -311,8 +311,8 @@ struct SessionTests {
         #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [old.controlPath])
     }
 
-    @Test("A master that turns up for the new identity after a failed sign-in retires the old identity's master")
-    func adoptedNewIdentityRetiresOldMaster() async throws {
+    @Test("A master that turns up for the new identity after a failed sign-in leaves the old identity's master alone")
+    func adoptedNewIdentityLeavesOldMaster() async throws {
         let harness = try SessionHarness()
         try await harness.startAndSettle()
         let old = try #require(harness.session.activeConnection)
@@ -324,9 +324,44 @@ struct SessionTests {
         // Signed in from a terminal, say: the probe finds the new identity's master.
         try await harness.tick()
         #expect(harness.session.isLoggedIn)
+        let new = try #require(harness.session.activeConnection)
+        #expect(new.username == "efgh5678")
+        try await harness.tick()
+        try await harness.tick()
+        await settle()
+        #expect(harness.backend.stopMasterCalls.isEmpty, "a refresh proves nothing about the old master, which still runs here")
+
+        // Disconnect signs out of the identity the session is live on.
+        await harness.session.disconnect()
+        #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [new.controlPath])
+        #expect(new.controlPath != old.controlPath)
+    }
+
+    @Test("A drop, an edit of the form, then a master for the new identity: the dropped identity's master is never closed")
+    func droppedIdentityIsNeverRetiredByRefresh() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        let old = try #require(harness.session.activeConnection)
+
+        // The refresh finds no master (perhaps wrongly: its master may well
+        // still answer), so the session drops.
+        harness.backend.setFallback(.failure(missingMaster))
+        try await harness.tick()
+        await settle()
+        #expect(!harness.session.isLoggedIn)
+        #expect(harness.session.droppedIdentity?.controlPath == old.controlPath)
+
+        // The user edits the account; a master for it answers the next probe.
+        harness.host.signInConfiguration.username = "efgh5678"
+        harness.backend.setFallback(.success(makeSnapshot(collectedAt: "2026-10-13T12:01:00Z")))
+        try await harness.tick()
+        #expect(harness.session.isLoggedIn)
         #expect(harness.session.activeConnection?.username == "efgh5678")
-        try await waitUntil("old master closed") { harness.backend.stopMasterCalls.count == 1 }
-        #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [old.controlPath])
+        for _ in 0..<3 {
+            try await harness.tick()
+        }
+        await settle()
+        #expect(harness.backend.stopMasterCalls.isEmpty, "nothing proved the dropped identity's master gone")
     }
 
     @Test("A plain sign-in under a new identity keeps the old master while a terminal runs, and closes it once none does")
@@ -386,15 +421,17 @@ struct SessionTests {
         #expect(harness.session.isLoggedIn)
         #expect(harness.session.activeConnection?.controlPath == first.controlPath)
 
-        // Once the terminal ends, only the abandoned identity is retired.
+        // Once the terminal ends, nothing is closed: not the master the
+        // session is live on, nor the abandoned identity's, which a refresh
+        // reported missing but never proved gone.
         shell.processDidExit(rawWaitStatus: 0)
         try await harness.tick()
-        try await waitUntil("abandoned master closed") { !harness.backend.stopMasterCalls.isEmpty }
         try await harness.tick()
         await settle()
-        #expect(harness.backend.stopMasterCalls.map(\.controlPath) == [second.controlPath],
-                "the master the session is live on was closed")
+        #expect(harness.backend.stopMasterCalls.isEmpty, "a master was closed after a refresh")
         #expect(harness.session.isLoggedIn)
+        #expect(harness.session.activeConnection?.controlPath == first.controlPath)
+        #expect(second.controlPath != first.controlPath)
     }
 
     @Test("A plain sign-in under a new identity keeps the old master while a transfer runs on it")

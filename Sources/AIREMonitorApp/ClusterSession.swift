@@ -326,8 +326,10 @@ final class ClusterSession: ObservableObject, Identifiable {
     private var historyCountAfterRetention = 0
     /// Lines in snapshot_history.jsonl; compaction rewrites it to `history`.
     private var historyLinesInLog = 0
-    /// The last identity this session was live under, kept after a logout
-    /// so its master can still be retired when the identity changes.
+    /// The last identity this session was live under, kept after a drop:
+    /// the identity an automatic sign-in may sign in again, the master the
+    /// sharing pass keeps offering, and the one a later sign-in under
+    /// another identity retires.
     private var lastActiveConnection: ConnectionSettings?
     /// Earlier identities (account, host or route) whose masters are still
     /// up after the session moved to a new one, kept because terminals or
@@ -2020,16 +2022,14 @@ final class ClusterSession: ObservableObject, Identifiable {
         // form was set back after the newer identity's session failed): it
         // is the live session now, never one to retire.
         supersededConnections.removeAll { $0.controlPath == requestSettings.controlPath }
-        if let earlier = lastActiveConnection,
-           earlier.controlPath != requestSettings.controlPath,
-           !supersededConnections.contains(where: { $0.controlPath == earlier.controlPath }) {
-            // Live under another identity than the one remembered — the
-            // form was edited after a failed sign-in, and a master turned up
-            // for the new one. Nothing returns to the earlier master, so it
-            // is retired like any replaced identity's (once no terminal or
-            // transfer runs; see `retireSupersededIfIdle`).
-            supersededConnections.append(earlier)
-        }
+        // Live under another identity than the one remembered (the form was
+        // edited after a drop or a failed sign-in, and a master turned up
+        // for the new one): the earlier identity's master is left alone. A
+        // refresh proves nothing about it — the drop may have been wrong —
+        // and terminals, transfers or shared `ssh` may still ride it. Only
+        // the user's own sign-in under another identity closes an earlier
+        // master (`retireEarlierIdentities`); left idle, it ends by
+        // ControlPersist's limit.
         lastActiveConnection = activeConnection
     }
 
