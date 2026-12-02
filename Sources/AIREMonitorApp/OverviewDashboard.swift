@@ -709,7 +709,7 @@ private struct OverviewClusterFigures: View {
             SegmentedMeter(
                 segments: [
                     MeterSegment(id: "Available", value: stats.nodeCount - unavailable, color: StatusTone.normal.color),
-                    MeterSegment(id: "Unavailable", value: unavailable, color: AppColor.unavailable)
+                    .unavailable(value: unavailable)
                 ],
                 height: MeterSize.primary
             )
@@ -890,17 +890,18 @@ struct GPUPoolMeter: View {
     let pool: GPUPool
     var height: CGFloat = MeterSize.primary
 
+    nonisolated static func segments(_ pool: GPUPool) -> [MeterSegment] {
+        [
+            MeterSegment(id: "Idle", value: pool.idle, color: AppColor.idle),
+            MeterSegment(id: "In use", value: pool.allocated, color: AppColor.inUse),
+            MeterSegment(id: "Stranded", value: pool.stranded, color: AppColor.stranded),
+            .unavailable(value: pool.unavailable),
+            MeterSegment(id: "Unknown", value: pool.unknown, color: AppColor.unknown)
+        ]
+    }
+
     var body: some View {
-        SegmentedMeter(
-            segments: [
-                MeterSegment(id: "Idle", value: pool.idle, color: AppColor.idle),
-                MeterSegment(id: "In use", value: pool.allocated, color: AppColor.inUse),
-                MeterSegment(id: "Stranded", value: pool.stranded, color: AppColor.stranded),
-                MeterSegment(id: "Unavailable", value: pool.unavailable, color: AppColor.unavailable),
-                MeterSegment(id: "Unknown", value: pool.unknown, color: AppColor.unknown)
-            ],
-            height: height
-        )
+        SegmentedMeter(segments: Self.segments(pool), height: height)
     }
 }
 

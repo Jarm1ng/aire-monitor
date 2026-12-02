@@ -803,50 +803,22 @@ struct GPUPoolRow: View {
 struct GPUFleetBar: View {
     let pool: GPUPool
 
-    private struct Segment: Identifiable {
-        let id: String
-        let count: Int
-        let fill: AnyShapeStyle
-        let striped: Bool
-    }
-
-    private var segments: [Segment] {
+    /// Allocated | stranded | unavailable (hatched) | unknown | idle, in
+    /// the heatmap's colours.
+    nonisolated static func segments(_ pool: GPUPool) -> [MeterSegment] {
         [
-            Segment(id: "allocated", count: pool.allocated, fill: AnyShapeStyle(GPUSlotPalette.allocated), striped: false),
-            Segment(id: "stranded", count: pool.stranded, fill: AnyShapeStyle(GPUSlotPalette.stranded), striped: false),
-            Segment(id: "unavailable", count: pool.unavailable, fill: AnyShapeStyle(GPUSlotPalette.unavailable), striped: true),
-            Segment(id: "unknown", count: pool.unknown, fill: AnyShapeStyle(GPUSlotPalette.unknown), striped: false),
-            Segment(id: "idle", count: pool.idle, fill: AnyShapeStyle(GPUSlotPalette.idle), striped: false)
+            MeterSegment(id: "allocated", value: pool.allocated, color: GPUSlotPalette.allocated),
+            MeterSegment(id: "stranded", value: pool.stranded, color: GPUSlotPalette.stranded),
+            .unavailable(id: "unavailable", value: pool.unavailable, color: GPUSlotPalette.unavailable),
+            MeterSegment(id: "unknown", value: pool.unknown, color: GPUSlotPalette.unknown),
+            MeterSegment(id: "idle", value: pool.idle, color: GPUSlotPalette.idle)
         ]
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
-            GeometryReader { proxy in
-                let shown = segments.filter { $0.count > 0 }
-                let gaps = Spacing.hairline * CGFloat(max(shown.count - 1, 0))
-                let width = max(proxy.size.width - gaps, 1)
-                let scale = pool.total == 0 ? 0 : width / CGFloat(pool.total)
-                HStack(spacing: Spacing.hairline) {
-                    ForEach(shown) { segment in
-                        Capsule()
-                            .fill(segment.fill)
-                            .overlay {
-                                if segment.striped {
-                                    DiagonalStripes()
-                                        .stroke(Color.primary.opacity(Opacity.partial), lineWidth: 1)
-                                        .clipShape(Capsule())
-                                }
-                            }
-                            .frame(width: CGFloat(segment.count) * scale)
-                    }
-                }
-                .frame(width: proxy.size.width, alignment: .leading)
-                .background(AppColor.track, in: Capsule())
-                .clipShape(Capsule())
-            }
-            .frame(height: MeterSize.primary)
-            .animation(AppMotion.spring, value: pool)
+            SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary)
+                .animation(AppMotion.spring, value: pool)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.group) {
@@ -923,36 +895,6 @@ struct GPUFleetBar: View {
             parts.append("\(pool.unknown) with unknown allocation")
         }
         return parts.joined(separator: ", ") + " of \(pool.total)"
-    }
-}
-
-/// One diagonal line across the middle of a mark: the "unavailable" cue on
-/// a heat-map cell, a legend swatch or a GPU slot. Drawn, not set in a
-/// font, so it scales with the mark.
-struct HatchMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let side = min(rect.width, rect.height) * 0.5
-        var path = Path()
-        path.move(to: CGPoint(x: rect.midX - side / 2, y: rect.midY + side / 2))
-        path.addLine(to: CGPoint(x: rect.midX + side / 2, y: rect.midY - side / 2))
-        return path
-    }
-}
-
-/// Diagonal hatching for "unavailable" GPUs: a cue that does not depend on
-/// telling two greys apart.
-struct DiagonalStripes: Shape {
-    var spacing: CGFloat = 4
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        var x = rect.minX - rect.height
-        while x < rect.maxX {
-            path.move(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
-            x += spacing
-        }
-        return path
     }
 }
 

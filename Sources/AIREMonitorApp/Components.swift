@@ -448,6 +448,14 @@ struct MeterSegment: Identifiable {
     let id: String
     let value: Int
     let color: Color
+    /// Drawn with the hatch (`DiagonalStripes`): a share that accepts no
+    /// work. Grey alone could pass for "stranded" or "unknown".
+    var isHatched = false
+
+    /// A share that accepts no work: grey with the hatch, on every meter.
+    static func unavailable(id: String = "Unavailable", value: Int, color: Color = AppColor.unavailable) -> MeterSegment {
+        MeterSegment(id: id, value: value, color: color, isHatched: true)
+    }
 }
 
 /// A share of a whole, split into segments: capsules on the track, with
@@ -476,6 +484,13 @@ struct SegmentedMeter: View {
                     ForEach(Array(zip(visible, widths)), id: \.0.id) { segment, width in
                         Capsule()
                             .fill(segment.color)
+                            .overlay {
+                                if segment.isHatched {
+                                    DiagonalStripes()
+                                        .stroke(Color.primary.opacity(Opacity.partial), lineWidth: 1)
+                                        .clipShape(Capsule())
+                                }
+                            }
                             .frame(width: width)
                             .transition(AppMotion.appear)
                     }
@@ -545,6 +560,38 @@ struct CapsuleMeter: View {
         .accessibilityHidden(accessibilityLabel == nil)
         .accessibilityLabel(accessibilityLabel ?? "")
         .accessibilityValue(fraction.map { "\(Int(($0 * 100).rounded())) percent" } ?? "unknown")
+    }
+}
+
+// MARK: - Unavailable marks
+
+/// One diagonal line across the middle of a mark: the "unavailable" cue on
+/// a heat-map cell, a legend swatch or a GPU slot. Drawn, not set in a
+/// font, so it scales with the mark.
+struct HatchMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height) * 0.5
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX - side / 2, y: rect.midY + side / 2))
+        path.addLine(to: CGPoint(x: rect.midX + side / 2, y: rect.midY - side / 2))
+        return path
+    }
+}
+
+/// Diagonal hatching for "unavailable" GPUs: a cue that does not depend on
+/// telling two greys apart.
+struct DiagonalStripes: Shape {
+    var spacing: CGFloat = 4
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        var x = rect.minX - rect.height
+        while x < rect.maxX {
+            path.move(to: CGPoint(x: x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+            x += spacing
+        }
+        return path
     }
 }
 

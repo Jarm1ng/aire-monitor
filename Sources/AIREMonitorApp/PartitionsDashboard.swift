@@ -735,19 +735,23 @@ struct PartitionStateBar: View {
     /// Rows in display order (`PartitionGroup.sortedRows`).
     let rows: [PartitionSummary]
 
-    private var segments: [MeterSegment] {
+    /// One segment per state row, in the capacity colours; states that
+    /// accept no work (down, drained, maintenance) carry the hatch.
+    nonisolated static func segments(_ rows: [PartitionSummary]) -> [MeterSegment] {
         rows.enumerated().map { index, row in
             let info = NodeStateInfo(row.state)
+            let state = SlurmState(node: info)
             return MeterSegment(
                 id: "\(index)-\(info.legendText)",
                 value: max(row.nodeCount ?? 0, 0),
-                color: SlurmState(node: info).color
+                color: state.color,
+                isHatched: state == .unavailable
             )
         }
     }
 
     var body: some View {
-        SegmentedMeter(segments: segments, height: MeterSize.primary)
+        SegmentedMeter(segments: Self.segments(rows), height: MeterSize.primary)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Node states")
             .accessibilityValue(

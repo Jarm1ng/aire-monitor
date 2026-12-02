@@ -481,6 +481,30 @@ struct NodesDashboardLogicTests {
         #expect(GPUFleetPanel.summaryText(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)])) == "0 of 8 H200 allocated · 8 unknown")
     }
 
+    @Test("Every meter hatches the share that accepts no work, and only that share")
+    func unavailableSharesAreHatched() throws {
+        let pool = try #require(GPUFleet(nodes: [
+            h200Node("calder-h200-01", state: "mix", allocated: 5),
+            h200Node("calder-h200-02", state: "drain", allocated: 0)
+        ]).primary)
+        #expect(pool.unavailable > 0)
+        for segments in [GPUPoolMeter.segments(pool), GPUFleetBar.segments(pool)] {
+            let hatched = segments.filter(\.isHatched)
+            #expect(hatched.count == 1)
+            #expect(hatched.first?.value == pool.unavailable)
+            #expect(hatched.first.map { $0.id.lowercased() } == "unavailable")
+        }
+        let rows = [
+            PartitionSummary(partition: "gpu", nodeCount: 19, state: "mix"),
+            PartitionSummary(partition: "gpu", nodeCount: 7, state: "alloc"),
+            PartitionSummary(partition: "gpu", nodeCount: 2, state: "down$"),
+            PartitionSummary(partition: "gpu", nodeCount: 1, state: "drain"),
+            PartitionSummary(partition: "gpu", nodeCount: 3, state: "idle")
+        ]
+        #expect(PartitionStateBar.segments(rows).map(\.isHatched) == [false, false, true, true, false])
+        #expect(MeterSegment.unavailable(value: 4).color == AppColor.unavailable)
+    }
+
     @Test("The GPU ring is the in-use colour of the bar beside it, at any load")
     func ringColour() {
         // Only a quota's ring (Storage) follows a status tone; a busy GPU
