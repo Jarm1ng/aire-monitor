@@ -185,8 +185,7 @@ final class AppStateChannel {
     /// rename lands as a write on the folder.
     func start() {
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try PrivateFolder.prepare(directory)
         } catch {
             Log.app.error("hpc-session channel unavailable: \(error.localizedDescription, privacy: .public)")
             return

@@ -409,6 +409,25 @@ struct AutoConnectStoreTests {
         #expect(AutoConnectStore(userDirectory: folder).url.lastPathComponent == "push_budget.json")
     }
 
+    @Test("The per-user folder is 0700 before the per-user record is written into it, whoever made it first")
+    func privateFolderMode() throws {
+        let parent = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        // Made by an older build's instance guard, with the default mode.
+        let existing = parent.appendingPathComponent("existing", isDirectory: true)
+        try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try AutoConnectStore(userDirectory: existing).save(AutoConnectState())
+        #expect(try FileManager.default.attributesOfItem(atPath: existing.path)[.posixPermissions] as? Int == 0o700)
+        let record = existing.appendingPathComponent("push_budget.json").path
+        #expect(try FileManager.default.attributesOfItem(atPath: record)[.posixPermissions] as? Int == 0o600)
+        // Not there yet: made 0700.
+        let fresh = parent.appendingPathComponent("fresh/LeedsHPCMonitor", isDirectory: true)
+        try AutoConnectStore(userDirectory: fresh).save(AutoConnectState())
+        #expect(try FileManager.default.attributesOfItem(atPath: fresh.path)[.posixPermissions] as? Int == 0o700)
+        // Every store answers the no-prompt read itself (no default).
+        #expect(EmptyCredentialStore().password(for: "x", allowingUI: false) == .success(nil))
+    }
+
     @Test("The app creates .runtime 0700 and writes the record 0600, leaving no temporary file")
     func modes() throws {
         let root = try temporaryRoot()

@@ -780,7 +780,13 @@ struct AutoConnectStore {
     /// Its intents stay empty; they belong to the root.
     init(userDirectory: URL) {
         url = userDirectory.appendingPathComponent("push_budget.json")
+        privateFolder = userDirectory
     }
+
+    /// The per-user folder, made 0700 before every write (whoever created
+    /// it first, the instance guard of an older build say, may have used
+    /// the default mode).
+    private var privateFolder: URL?
 
     /// The two records as one: the stricter budget, either in-flight
     /// marker, either deny, and the root's intents. A checkout can only
@@ -838,7 +844,29 @@ struct AutoConnectStore {
 
     /// Written 0600 (atomically), in a `.runtime` the app creates 0700.
     func save(_ state: AutoConnectState) throws {
+        if let privateFolder {
+            try PrivateFolder.prepare(privateFolder)
+        }
         try JSONFile.writeData(JSONEncoder.prettySorted.encode(state), to: url, mode: 0o600)
+    }
+}
+
+/// The app's per-user folder (`~/Library/Application Support/
+/// LeedsHPCMonitor`): `app.lock`, the per-user record and the hpc-session
+/// channel. Only the user may list or write it.
+enum PrivateFolder {
+    /// Creates `folder` 0700, or makes an existing one 0700.
+    static func prepare(_ folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(folder.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if info.st_mode & 0o777 != 0o700 {
+            guard chmod(folder.path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
     }
 }
 

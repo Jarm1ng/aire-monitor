@@ -268,6 +268,9 @@ enum KeychainError: LocalizedError, Equatable {
 protocol CredentialStore: Sendable {
     func password(for account: String) -> Result<String?, KeychainError>
     /// The same read, without the access prompt when `allowingUI` is false.
+    /// Every store says how it keeps that promise: there is deliberately no
+    /// default, so no store can fall back to the plain read (which may
+    /// prompt) by accident.
     func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError>
     func save(_ password: String, for account: String) throws
     func delete(account: String) throws
@@ -277,10 +280,6 @@ protocol CredentialStore: Sendable {
 }
 
 extension CredentialStore {
-    func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError> {
-        password(for: account)
-    }
-
     func silentRead(for account: String) -> KeychainSilentRead {
         switch password(for: account, allowingUI: false) {
         case .success(.some):

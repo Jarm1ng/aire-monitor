@@ -33,6 +33,7 @@ enum SidebarSelection: Hashable {
 /// A credential store with nothing in it (previews).
 struct EmptyCredentialStore: CredentialStore {
     func password(for account: String) -> Result<String?, KeychainError> { .success(nil) }
+    func password(for account: String, allowingUI: Bool) -> Result<String?, KeychainError> { .success(nil) }
     func save(_ password: String, for account: String) throws {}
     func delete(account: String) throws {}
     func exists(account: String) -> Bool { false }
