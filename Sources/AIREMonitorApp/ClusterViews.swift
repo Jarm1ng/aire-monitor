@@ -402,6 +402,17 @@ extension View {
     /// route picker route through this, so none of them can end a live
     /// session, a terminal or a transfer silently.
     func sessionActionConfirmation(_ pending: Binding<SessionActionConfirmation?>, model: AppModel) -> some View {
+        sessionActionConfirmation(pending, perform: { model.perform($0) })
+    }
+
+    /// The same dialog with the confirm and cancel actions given: the main
+    /// window's `SignInFlow`, which asks for a password first when a
+    /// confirmed Reconnect or Renew has none to send.
+    func sessionActionConfirmation(
+        _ pending: Binding<SessionActionConfirmation?>,
+        perform: @escaping (SessionActionConfirmation) -> Void,
+        cancel: @escaping () -> Void = {}
+    ) -> some View {
         confirmationDialog(
             pending.wrappedValue?.title ?? "",
             isPresented: Binding(
@@ -412,9 +423,13 @@ extension View {
             presenting: pending.wrappedValue
         ) { confirmation in
             Button(confirmation.confirmTitle, role: .destructive) {
-                model.perform(confirmation)
+                pending.wrappedValue = nil
+                perform(confirmation)
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {
+                pending.wrappedValue = nil
+                cancel()
+            }
         } message: { confirmation in
             Text(confirmation.message)
         }
@@ -427,7 +442,7 @@ extension View {
 struct ClusterSessionMenu: View {
     let model: AppModel
     @ObservedObject var session: ClusterSession
-    @Binding var confirmation: SessionActionConfirmation?
+    @Environment(\.signInFlow) private var signInFlow
 
     var body: some View {
         let name = session.displayName
@@ -443,7 +458,7 @@ struct ClusterSessionMenu: View {
             Divider()
 
             Button {
-                confirmation = model.reconnectConfirmation([session.id])
+                signInFlow?.confirm(model.reconnectConfirmation([session.id]))
             } label: {
                 Label("Reconnect \(name)…", systemImage: "arrow.triangle.2.circlepath")
             }
@@ -451,7 +466,7 @@ struct ClusterSessionMenu: View {
             .help("Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)")
 
             Button {
-                confirmation = model.disconnectOrConfirm(session.id)
+                signInFlow?.confirm(model.disconnectOrConfirm(session.id))
             } label: {
                 Label("Disconnect \(name)…", systemImage: "bolt.horizontal.circle")
             }

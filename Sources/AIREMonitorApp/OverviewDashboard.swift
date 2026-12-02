@@ -23,7 +23,7 @@ struct OverviewDashboard: View {
     /// stay within reach and a long array-job backlog does not cost
     /// hundreds of rows on every 10-second refresh.
     @State private var showAllJobs = false
-    @State private var confirmation: SessionActionConfirmation?
+    @Environment(\.signInFlow) private var signInFlow
 
     static let collapsedJobLimit = 8
 
@@ -46,7 +46,7 @@ struct OverviewDashboard: View {
                         ClusterOverviewCard(
                             model: model,
                             session: session,
-                            onConnect: { confirmation = model.signInOrConfirm([session.id]) }
+                            onConnect: { signInFlow?.connect([session.id]) }
                         )
                     }
                 }
@@ -72,7 +72,6 @@ struct OverviewDashboard: View {
         .animation(AppMotion.ease, value: digest.reporting.count)
         .animation(AppMotion.ease, value: digest.attention.count)
         .animation(AppMotion.ease, value: showAllJobs)
-        .sessionActionConfirmation($confirmation, model: model)
     }
 
     // MARK: Toolbar

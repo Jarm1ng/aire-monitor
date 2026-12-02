@@ -32,6 +32,7 @@ struct ConnectionSidebar: View {
     /// (to change the route, the account or a host).
     @State private var showsFullForm = false
     @State private var confirmation: SessionActionConfirmation?
+    @Environment(\.signInFlow) private var signInFlow
 
     var body: some View {
         // Scrolls so the form never clips at the 680pt minimum window height.
@@ -107,7 +108,7 @@ struct ConnectionSidebar: View {
                     isSelected: model.selection == .cluster(session.id),
                     shortcutHint: index < 9 ? "⌘\(index + 1)" : nil,
                     onSelect: { model.selection = .cluster(session.id) },
-                    onConnect: { confirmation = model.signInOrConfirm([session.id]) }
+                    onConnect: { signInFlow?.connect([session.id]) }
                 )
             }
         }
@@ -762,29 +763,6 @@ struct ClusterSidebarSummary: Equatable {
         }
         self.lines = lines
         self.spoken = spoken.joined(separator: "; ")
-    }
-}
-
-private struct ClusterAdvancedRow: View {
-    @ObservedObject var session: ClusterSession
-    let isLocked: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
-            Toggle(isOn: $session.isEnabled) {
-                ClusterTitle(profile: session.profile, font: AppFont.bodyEmphasised)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .disabled(isLocked)
-
-            LabeledContent("\(session.displayName) host") {
-                TextField(session.profile.defaultHostname, text: $session.hostname)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(!session.isEnabled || isLocked)
-            }
-        }
-        .padding(.vertical, Spacing.hairline)
     }
 }
 

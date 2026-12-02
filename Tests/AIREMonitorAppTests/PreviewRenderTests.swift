@@ -469,6 +469,35 @@ struct PreviewRenderTests {
         }
     }
 
+    @Test("Render the sign-in sheet: empty, and after a rejected password")
+    func renderSignInSheet() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            let cases: [(name: String, username: String, reason: SignInSheetReason)] = [
+                ("empty", "", .noUsername),
+                ("rejected", "user1", .refused("AIRE rejected the password. Check it and sign in again.")),
+            ]
+            for item in cases {
+                let model = makeModel()
+                model.username = item.username
+                for session in model.sessions {
+                    session.installPreviewState(snapshot: session.snapshot, isLoggedIn: false, statusMessage: "Not signed in")
+                }
+                let sheet = SignInSheet(
+                    model: model,
+                    request: SignInSheetRequest(action: .signIn(nil), reason: item.reason),
+                    onCancel: {},
+                    onConnect: {}
+                )
+                .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
+                let height = NSHostingController(rootView: sheet)
+                    .sizeThatFits(in: CGSize(width: SignInSheet.width, height: 10_000)).height
+                try render(sheet, size: CGSize(width: SignInSheet.width, height: ceil(height)), appearance: appearance, name: "sign-in-sheet-\(item.name)-\(suffix)")
+            }
+        }
+    }
+
     @Test("Render the Files tab over a fake remote")
     func renderFiles() async throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)

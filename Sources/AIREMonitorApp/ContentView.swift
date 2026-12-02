@@ -3,6 +3,14 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    /// Connect's sheet-or-direct decision, the sign-in sheet and the
+    /// window's session-action dialog.
+    @StateObject private var signInFlow: SignInFlow
+
+    init(model: AppModel) {
+        self.model = model
+        _signInFlow = StateObject(wrappedValue: SignInFlow(model: model))
+    }
 
     /// The smallest main window. Every cluster tab, sign-in screen and the
     /// overview must fit the detail column at this size; the layout tests
@@ -40,6 +48,25 @@ struct ContentView: View {
             .background(DashboardBackdrop())
         }
         .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height)
+        .environment(\.signInFlow, signInFlow)
+        .sheet(item: $signInFlow.sheet) { request in
+            SignInSheet(
+                model: model,
+                request: request,
+                onCancel: { signInFlow.cancel() },
+                onConnect: { signInFlow.submit(request) }
+            )
+        }
+        .sessionActionConfirmation(
+            $signInFlow.confirmation,
+            perform: { signInFlow.perform($0) },
+            cancel: { signInFlow.dialogCancelled() }
+        )
+        .onChange(of: model.passwordRefusal) { _, refusal in
+            if let refusal {
+                signInFlow.present(refusal)
+            }
+        }
     }
 }
 
@@ -135,7 +162,7 @@ struct ClusterDashboardView: View {
     /// reachable while shells are open.
     @ObservedObject private var terminals: TerminalManager
 
-    @State private var confirmation: SessionActionConfirmation?
+    @Environment(\.signInFlow) private var signInFlow
     /// Shared by Trends and Storage, so both chart the same period.
     @AppStorage(TrendWindow.storageKey) private var trendWindow: TrendWindow = .hour
 
@@ -168,7 +195,7 @@ struct ClusterDashboardView: View {
                 ClusterStatusStrip(
                     session: session,
                     presentation: presentation,
-                    onConnect: { confirmation = model.signInOrConfirm([session.id]) },
+                    onConnect: { signInFlow?.connect([session.id]) },
                     onCancelSignIn: { session.cancelLogin() }
                 )
 
@@ -178,7 +205,7 @@ struct ClusterDashboardView: View {
 
                 tabArea(presentation)
             } else {
-                ConnectHeroView(model: model, session: session, confirmation: $confirmation)
+                ConnectHeroView(model: model, session: session)
             }
         }
         .padding(Spacing.pageMargin)
@@ -191,7 +218,6 @@ struct ClusterDashboardView: View {
         }
         .animation(AppMotion.ease, value: showsTabs)
         .animation(AppMotion.ease, value: presentation.phase)
-        .sessionActionConfirmation($confirmation, model: model)
     }
 
     // MARK: Page actions
@@ -466,7 +492,7 @@ struct ClusterDashboardView: View {
             .disabled(session.isRefreshing || !presentation.allowsRefresh)
             .keyboardShortcut("r", modifiers: .command)
             .help(refreshHelp(presentation))
-            ClusterSessionMenu(model: model, session: session, confirmation: $confirmation)
+            ClusterSessionMenu(model: model, session: session)
         }
     }
 
@@ -891,9 +917,9 @@ struct TerminalTabActions: View {
 struct ConnectHeroView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var session: ClusterSession
-    @Binding var confirmation: SessionActionConfirmation?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.signInFlow) private var signInFlow
 
     var body: some View {
         let presentation = session.presentation
@@ -1034,7 +1060,7 @@ struct ConnectHeroView: View {
     @ViewBuilder
     private func connectButton(isPrimary: Bool) -> some View {
         let button = Button {
-            confirmation = model.signInOrConfirm([session.id])
+            signInFlow?.connect([session.id])
         } label: {
             Label("Connect to \(session.displayName)", systemImage: "person.crop.circle.badge.checkmark")
         }

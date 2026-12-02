@@ -87,6 +87,21 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// that cannot be written, sign-in input errors). Cluster problems live
     /// on each session's own `errorMessage`. Dismiss with `dismissError()`.
     @Published var errorMessage: String?
+    /// The last sign-in the user started (Connect, Sign In Now) that a
+    /// cluster refused for its password, rejected or expired: the sign-in
+    /// sheet opens again with this message. A plain record for the UI; it
+    /// changes nothing about how sign-ins run. Cleared by
+    /// `dismissPasswordRefusal()` and by the next successful sign-in.
+    @Published private(set) var passwordRefusal: PasswordRefusal?
+
+    struct PasswordRefusal: Equatable {
+        let message: String
+        let at: Date
+    }
+
+    func dismissPasswordRefusal() {
+        set(\.passwordRefusal, nil)
+    }
 
     /// Human-readable notification permission state for the sidebar
     /// ("Allowed", "Denied — …", "Request failed: …").
@@ -1358,11 +1373,22 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 if !typedPassword.isEmpty, password == typedPassword {
                     password = ""
                 }
+                if !automatic, origin != .requested {
+                    set(\.passwordRefusal, nil)
+                }
                 lastDrops[id] = nil
                 // Terminal and Claude sessions ride this session again now,
                 // not at the next pass.
                 scheduleSharingPass()
             case .passwordRejected, .passwordExpired, .jumpHostFailed, .duoNotApproved:
+                if origin == .manual || origin == .savedPasswordOnly, outcome == .passwordRejected || outcome == .passwordExpired {
+                    set(\.passwordRefusal, PasswordRefusal(
+                        message: outcome == .passwordExpired
+                            ? "The password has expired (seen while signing in to \(session.displayName)). Change it first, then sign in with the new one."
+                            : "\(session.displayName) rejected the password. Check it and sign in again.",
+                        at: clock()
+                    ))
+                }
                 if usedSavedPassword, outcome == .passwordRejected || outcome == .passwordExpired {
                     // Never send a known-bad saved password again (each
                     // attempt counts toward the account lockout). A Duo
