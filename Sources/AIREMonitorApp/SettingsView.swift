@@ -448,15 +448,12 @@ struct RetryWaitControl: View {
     @Binding var minutes: Int
 
     var body: some View {
-        HStack(spacing: Spacing.iconToLabel) {
-            Text("Try again after")
-            Picker("Try again after", selection: $minutes) {
-                ForEach(PushBudget.retryWaitChoices, id: \.self) { choice in
-                    Text("\(choice) min").tag(choice)
-                }
+        // A labelled picker: the form puts the label at the leading edge
+        // and the menu at the trailing one, like its neighbours.
+        Picker("Try again after", selection: $minutes) {
+            ForEach(PushBudget.retryWaitChoices, id: \.self) { choice in
+                Text("\(choice) min").tag(choice)
             }
-            .labelsHidden()
-            .fixedSize()
         }
         .help(Self.help)
     }
@@ -464,36 +461,39 @@ struct RetryWaitControl: View {
     static let help = "After a Duo push nobody answers, the next automatic push waits this long, the one after three times as long, and a third unanswered push stops automatic sign-in until you sign in. Coming back to the Mac during a wait tries at once."
 }
 
-/// "Quiet hours [00:00] to [08:00]": no automatic sign-in in between. Times
-/// are the Mac's wall clock, so a window may cross midnight.
+/// "Quiet hours": a switch row like its neighbours, then, as a dependent
+/// setting on the row under it, "From [00:00] to [08:00]" and what that
+/// means. No automatic sign-in in between. Times are the Mac's wall
+/// clock, so a window may cross midnight.
 struct QuietHoursControls: View {
     @Binding var quietHours: QuietHours
 
     var body: some View {
+        Toggle("Quiet hours", isOn: $quietHours.isEnabled)
+            .help("No automatic sign-in between these times (your Mac's local time), even if the Mac seems in use; a session that drops then signs in again when they end.")
         VStack(alignment: .leading, spacing: Spacing.tight) {
             HStack(spacing: Spacing.iconToLabel) {
-                Toggle("Quiet hours", isOn: $quietHours.isEnabled)
-                    .toggleStyle(.checkbox)
-                    .fixedSize()
-                    .help("No automatic sign-in between these times (your Mac's local time), even if the Mac seems in use; a session that drops then signs in again when they end.")
+                Text("From")
                 DatePicker("Quiet hours start", selection: time(\.start), displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .datePickerStyle(.field)
                     .fixedSize()
-                    .disabled(!quietHours.isEnabled)
                 Text("to")
-                    .foregroundStyle(AppColor.textSecondary)
                 DatePicker("Quiet hours end", selection: time(\.end), displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .datePickerStyle(.field)
                     .fixedSize()
-                    .disabled(!quietHours.isEnabled)
+                Spacer(minLength: 0)
             }
+            .foregroundStyle(quietHours.isEnabled ? AppColor.textPrimary : AppColor.textSecondary)
+            .disabled(!quietHours.isEnabled)
             Text(Self.caption(quietHours))
                 .font(AppFont.caption)
                 .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // Indented under its switch: it depends on it.
+        .padding(.leading, Spacing.groupLarge)
     }
 
     static func caption(_ quietHours: QuietHours) -> String {
