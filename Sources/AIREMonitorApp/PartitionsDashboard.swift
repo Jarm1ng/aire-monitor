@@ -35,14 +35,6 @@ struct PartitionsDashboard: View {
         let totals = PartitionTotals(partitions: partitions, nodes: nodes)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            PageHeader(
-                title: "\(profile.displayName) partitions",
-                subtitle: "Capacity by queue, state, walltime and resource class",
-                systemImage: "square.grid.2x2"
-            ) {
-                DetailsToggleButton(showDetails: $showDetails)
-            }
-
             HStack(alignment: .top, spacing: Spacing.group) {
                 MetricView(
                     title: "Partitions",

@@ -36,13 +36,12 @@ struct NodesDashboard: View {
         let coverage = NodeMetricCoverage(nodes: nodes)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            PageHeader(
-                title: "\(profile.displayName) nodes",
-                subtitle: headerSubtitle(grouping),
-                systemImage: "server.rack"
-            ) {
-                DetailsToggleButton(showDetails: $showDetails)
-            }
+            Text(headerSubtitle(grouping))
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(headerSubtitle(grouping))
 
             // One group needs no filter: "All" and it would be the same view.
             // The filter sits on its own row rather than in the header: AIRE

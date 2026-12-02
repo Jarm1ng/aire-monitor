@@ -115,6 +115,10 @@ final class ClusterDashboardState: ObservableObject {
     @Published var partitionsShowDetails = false
     @Published var nodesFilter: NodeFilter = .all
     @Published var nodesShowDetails = false
+    /// The Files tab's New Folder sheet and Upload file importer, opened
+    /// from the tab row's actions as well as from inside the page.
+    @Published var filesNewFolderPresented = false
+    @Published var filesUploadPresented = false
 }
 
 /// The most recent failed refresh, kept until the next success. Set on every

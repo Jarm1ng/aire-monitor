@@ -589,7 +589,7 @@ struct PreviewRenderTests {
         }
         #expect(files.listing != nil, "the fake listing never arrived: \(files.banner?.message ?? "no banner")")
         try render(
-            FilesDashboard(session: session, files: files)
+            FilesDashboard(session: session, files: files, showNewFolderSheet: .constant(false), showUploadImporter: .constant(false))
                 .padding(18)
                 .background(DashboardBackdrop()),
             size: Self.comfortableDetail,

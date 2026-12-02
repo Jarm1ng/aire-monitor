@@ -136,6 +136,8 @@ struct ClusterDashboardView: View {
     @ObservedObject private var terminals: TerminalManager
 
     @State private var confirmation: SessionActionConfirmation?
+    /// Shared by Trends and Storage, so both chart the same period.
+    @AppStorage(TrendWindow.storageKey) private var trendWindow: TrendWindow = .hour
 
     init(model: AppModel, session: ClusterSession) {
         self.model = model
@@ -170,10 +172,9 @@ struct ClusterDashboardView: View {
                     onCancelSignIn: { session.cancelLogin() }
                 )
 
-                DashboardTabBar(
-                    selection: $dashboard.selectedTab,
-                    badges: tabBadges
-                )
+                DashboardTabBar(selection: $dashboard.selectedTab, badges: tabBadges) {
+                    pageActions
+                }
 
                 tabArea(presentation)
             } else {
@@ -191,6 +192,32 @@ struct ClusterDashboardView: View {
         .animation(AppMotion.ease, value: showsTabs)
         .animation(AppMotion.ease, value: presentation.phase)
         .sessionActionConfirmation($confirmation, model: model)
+    }
+
+    // MARK: Page actions
+
+    /// The selected page's own actions, at the trailing end of the tab row.
+    @ViewBuilder
+    private var pageActions: some View {
+        switch dashboard.selectedTab {
+        case .jobs:
+            DetailsToggleButton(showDetails: $dashboard.jobsShowDetails)
+        case .partitions:
+            DetailsToggleButton(showDetails: $dashboard.partitionsShowDetails)
+        case .nodes:
+            DetailsToggleButton(showDetails: $dashboard.nodesShowDetails)
+        case .trends, .storage:
+            TrendWindowPicker(window: $trendWindow)
+        case .files:
+            FilesTabActions(
+                session: session,
+                files: session.files,
+                showNewFolderSheet: $dashboard.filesNewFolderPresented,
+                showUploadImporter: $dashboard.filesUploadPresented
+            )
+        case .terminal:
+            TerminalTabActions(session: session, manager: session.terminals)
+        }
     }
 
     // MARK: Tab content
@@ -213,7 +240,9 @@ struct ClusterDashboardView: View {
                 },
                 onOpenVim: { path in
                     openVimSession(for: path)
-                }
+                },
+                showNewFolderSheet: $dashboard.filesNewFolderPresented,
+                showUploadImporter: $dashboard.filesUploadPresented
             )
         default:
             if session.snapshot == nil {
@@ -608,37 +637,54 @@ private struct FirstSnapshotPlaceholder: View {
 
 // MARK: - Tab bar
 
-/// The tab switcher: segments on the group fill, the selected one on the
-/// neutral selection fill (never the cluster's colour), replacing the stock TabView.
-/// When the window is too narrow for every title it drops titles (keeping
-/// the selected one as long as possible) instead of breaking labels
-/// mid-word ("Parti-tions"); icon-only pills keep their title as tooltip and
-/// accessibility label.
-struct DashboardTabBar: View {
+/// The tab row under the toolbar: the seven tabs, slim, with no card or
+/// fill of their own (the selected tab on the neutral selection fill), and
+/// the selected page's actions at the trailing end. When the row is too
+/// narrow it drops tab titles (keeping the selected one as long as
+/// possible), then the actions' titles, instead of breaking labels
+/// mid-word ("Parti-tions"); icon-only tabs and actions keep their title
+/// as tooltip and accessibility label.
+struct DashboardTabBar<Actions: View>: View {
     @Binding var selection: DashboardTab
     var badges: [DashboardTab: DashboardTabBadge] = [:]
+    @ViewBuilder var actions: Actions
     @Namespace private var pillNamespace
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            pills(titles: .all)
-            pills(titles: .selectedOnly)
-            pills(titles: .none)
-        }
-        // VoiceOver gets a real segmented control (a tab group with
-        // "Jobs, selected, 1 of 7"), not seven loose buttons.
-        .accessibilityRepresentation {
-            Picker("Dashboard sections", selection: $selection) {
-                ForEach(DashboardTab.allCases) { tab in
-                    Text(accessibilityTitle(for: tab)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
+            row(titles: .all, iconOnlyActions: false)
+            row(titles: .selectedOnly, iconOnlyActions: false)
+            row(titles: .none, iconOnlyActions: false)
+            row(titles: .none, iconOnlyActions: true)
         }
     }
 
-    /// Which pills keep their title as the bar narrows: all of them, then
+    private func row(titles: TitleMode, iconOnlyActions: Bool) -> some View {
+        HStack(spacing: Spacing.item) {
+            pills(titles: titles)
+                // VoiceOver gets a real segmented control (a tab group with
+                // "Jobs, selected, 1 of 7"), not seven loose buttons.
+                .accessibilityRepresentation {
+                    Picker("Dashboard sections", selection: $selection) {
+                        ForEach(DashboardTab.allCases) { tab in
+                            Text(accessibilityTitle(for: tab)).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            Spacer(minLength: 0)
+            Group {
+                if iconOnlyActions {
+                    actions.labelStyle(.iconOnly)
+                } else {
+                    actions
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    /// Which tabs keep their title as the row narrows: all of them, then
     /// only the selected one (so the user still reads where they are), then
     /// none.
     private enum TitleMode {
@@ -648,7 +694,7 @@ struct DashboardTabBar: View {
     }
 
     private func pills(titles: TitleMode) -> some View {
-        HStack(spacing: Spacing.tight) {
+        HStack(spacing: Spacing.hairline) {
             ForEach(DashboardTab.allCases) { tab in
                 DashboardTabPill(
                     tab: tab,
@@ -663,8 +709,6 @@ struct DashboardTabBar: View {
                 }
             }
         }
-        .padding(Spacing.tight)
-        .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
         .fixedSize()
     }
 
@@ -704,8 +748,8 @@ private struct DashboardTabPill: View {
             .foregroundStyle(isSelected ? Color.primary : AppColor.textSecondary)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, Spacing.group)
-            .padding(.vertical, Spacing.iconToLabel)
+            .padding(.horizontal, Spacing.item)
+            .padding(.vertical, Spacing.tight)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
@@ -744,8 +788,96 @@ private struct DashboardTabPill: View {
                 .font(AppFont.caption.weight(.semibold).monospacedDigit())
         }
         .foregroundStyle(badge.tone.map { $0.color.legibleText(in: colorScheme) } ?? AppColor.textSecondary)
-        .padding(.horizontal, Spacing.iconToLabel)
-        .padding(.vertical, Spacing.hairline)
+    }
+}
+
+// MARK: - Page actions in the tab row
+
+/// The Files tab's actions: progress while changes run, Trash, New Folder
+/// and Upload. Its own view, observing the file model, so file updates
+/// re-render the row's buttons and not the whole cluster page.
+struct FilesTabActions: View {
+    @ObservedObject var session: ClusterSession
+    @ObservedObject var files: FileBrowserModel
+    @Binding var showNewFolderSheet: Bool
+    @Binding var showUploadImporter: Bool
+
+    var body: some View {
+        let clusterName = session.displayName
+        HStack(spacing: Spacing.item) {
+            if files.isMutating {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("Changes in progress on \(clusterName)")
+                    .accessibilityLabel("Changes in progress")
+            }
+
+            Button {
+                files.isTrashPresented = true
+            } label: {
+                Label("Trash", systemImage: "trash")
+            }
+            .disabled(!session.isLoggedIn)
+            .help("Review, restore and empty what you moved to the trash on \(clusterName)")
+
+            Button {
+                showNewFolderSheet = true
+            } label: {
+                Label("New Folder", systemImage: "folder.badge.plus")
+            }
+            .disabled(files.currentPath.isEmpty)
+            .help("Create a folder in the current \(clusterName) directory")
+
+            Button {
+                showUploadImporter = true
+            } label: {
+                Label("Upload", systemImage: "square.and.arrow.up")
+            }
+            .disabled(files.currentPath.isEmpty)
+            .help("Upload local files to the current \(clusterName) directory")
+        }
+        .buttonStyle(.bordered)
+    }
+}
+
+/// The Terminal tab's actions: text size and a new shell.
+struct TerminalTabActions: View {
+    @ObservedObject var session: ClusterSession
+    @ObservedObject var manager: TerminalManager
+
+    var body: some View {
+        let clusterName = session.displayName
+        HStack(spacing: Spacing.item) {
+            HStack(spacing: Spacing.tight) {
+                Button {
+                    manager.adjustFontSize(by: -1)
+                } label: {
+                    Image(systemName: "textformat.size.smaller")
+                }
+                .keyboardShortcut("-", modifiers: .command)
+                .help("Smaller terminal text (⌘−)")
+                .accessibilityLabel("Smaller terminal text")
+
+                Button {
+                    manager.adjustFontSize(by: 1)
+                } label: {
+                    Image(systemName: "textformat.size.larger")
+                }
+                .keyboardShortcut("=", modifiers: .command)
+                .help("Larger terminal text (⌘=)")
+                .accessibilityLabel("Larger terminal text")
+            }
+
+            Button {
+                manager.openShell(settings: session.settings)
+            } label: {
+                Image(systemName: "plus")
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            .help("New shell on \(clusterName) (⌘⏎)")
+            .accessibilityLabel("New shell on \(clusterName)")
+        }
+        .buttonStyle(.bordered)
     }
 }
 

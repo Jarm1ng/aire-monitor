@@ -23,9 +23,11 @@ struct FilesDashboard: View {
     /// vim on the given file over this cluster's session.
     var onOpenVim: (@MainActor (String) -> Void)? = nil
 
-    @State private var showNewFolderSheet = false
+    /// Opened from the tab row (`FilesTabActions`) and from the context
+    /// menu; ClusterDashboardView binds them to its dashboard state.
+    @Binding var showNewFolderSheet: Bool
+    @Binding var showUploadImporter: Bool
     @State private var renameTarget: RemoteFileEntry?
-    @State private var showUploadImporter = false
     @State private var trashCandidates: [RemoteFileEntry] = []
     @State private var showTrashConfirmation = false
     @State private var deleteCandidates: [RemoteFileEntry] = []
@@ -40,14 +42,6 @@ struct FilesDashboard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.group) {
-            PageHeader(
-                title: "Files",
-                subtitle: "Browse and manage your \(clusterName) files over its live SSH session",
-                systemImage: "folder"
-            ) {
-                headerActions
-            }
-
             toolbarRow
             shortcutRow
             bannerRow
@@ -210,44 +204,6 @@ struct FilesDashboard: View {
     }
 
     // MARK: Header actions
-
-    private var headerActions: some View {
-        HStack(spacing: Spacing.item) {
-            if files.isMutating {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("Changes in progress on \(clusterName)")
-                    .accessibilityLabel("Changes in progress")
-            }
-
-            Button {
-                files.isTrashPresented = true
-            } label: {
-                Label("Trash", systemImage: "trash")
-            }
-            .buttonStyle(.bordered)
-            .disabled(!session.isLoggedIn)
-            .help("Review, restore and empty what you moved to the trash on \(clusterName)")
-
-            Button {
-                showNewFolderSheet = true
-            } label: {
-                Label("New Folder", systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.bordered)
-            .disabled(files.currentPath.isEmpty)
-            .help("Create a folder in the current \(clusterName) directory")
-
-            Button {
-                showUploadImporter = true
-            } label: {
-                Label("Upload", systemImage: "square.and.arrow.up")
-            }
-            .buttonStyle(.bordered)
-            .disabled(files.currentPath.isEmpty)
-            .help("Upload local files to the current \(clusterName) directory")
-        }
-    }
 
     // MARK: Toolbar
 

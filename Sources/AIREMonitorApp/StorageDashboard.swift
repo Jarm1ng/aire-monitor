@@ -21,38 +21,16 @@ struct StorageDashboard: View {
         storage.filter { $0.overQuota == true }.count
     }
 
-    /// "AIRE quotas and filesystem headroom · home, scratch and flash",
-    /// listing whatever spaces the collector actually reported.
-    private var subtitle: String {
-        let base = "\(profile.displayName) quotas and filesystem headroom"
-        let names = storage.map { $0.label.lowercased() }
-        guard !names.isEmpty else {
-            return base
-        }
-        return "\(base) · \(ListFormatter.localizedString(byJoining: names))"
-    }
-
     var body: some View {
         // Parsed once per history version, windowed like the Trends tab.
         let slice = TrendTimeline.cached(for: history).slice(window)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            PageHeader(
-                title: "Storage",
-                subtitle: subtitle,
-                systemImage: "internaldrive"
-            ) {
-                HStack(spacing: Spacing.item) {
-                    if overQuotaCount > 0 {
-                        InfoChip(
-                            label: "Over quota",
-                            value: "\(overQuotaCount)",
-                            systemImage: "exclamationmark.triangle.fill",
-                            tone: .critical
-                        )
-                    }
-                    TrendWindowPicker(window: $window)
-                }
+            if overQuotaCount > 0 {
+                StatusDotLabel(
+                    text: overQuotaCount == 1 ? "1 space over quota" : "\(overQuotaCount) spaces over quota",
+                    color: StatusTone.critical.color
+                )
             }
 
             if storage.isEmpty {

@@ -22,26 +22,6 @@ struct TerminalDashboard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.group) {
-            PageHeader(
-                title: "Terminal",
-                subtitle: "Interactive shells on \(clusterName) over the app's live SSH session",
-                systemImage: "terminal"
-            ) {
-                HStack(spacing: Spacing.item) {
-                    fontSizeControls
-
-                    Button {
-                        manager.openShell(settings: session.settings)
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("New shell on \(clusterName) (⌘⏎)")
-                    .accessibilityLabel("New shell on \(clusterName)")
-                }
-            }
-
             if manager.sessions.isEmpty {
                 emptyHintBar
             } else {
@@ -137,29 +117,6 @@ struct TerminalDashboard: View {
         .frame(minHeight: 28, alignment: .leading)
         .transition(.opacity)
         .accessibilityElement(children: .combine)
-    }
-
-    private var fontSizeControls: some View {
-        HStack(spacing: Spacing.tight) {
-            Button {
-                manager.adjustFontSize(by: -1)
-            } label: {
-                Image(systemName: "textformat.size.smaller")
-            }
-            .keyboardShortcut("-", modifiers: .command)
-            .help("Smaller terminal text (⌘−)")
-            .accessibilityLabel("Smaller terminal text")
-
-            Button {
-                manager.adjustFontSize(by: 1)
-            } label: {
-                Image(systemName: "textformat.size.larger")
-            }
-            .keyboardShortcut("=", modifiers: .command)
-            .help("Larger terminal text (⌘=)")
-            .accessibilityLabel("Larger terminal text")
-        }
-        .buttonStyle(.bordered)
     }
 
     // MARK: Quick commands
