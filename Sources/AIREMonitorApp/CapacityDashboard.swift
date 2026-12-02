@@ -147,6 +147,7 @@ struct CapacityStartSection: View {
                             .frame(width: column == .partition ? partitionWidth : column.width, alignment: .leading)
                     }
                 }
+                .jobListRowWidth()
                 .padding(.horizontal, JobListColumn.rowInset)
                 .padding(.vertical, Spacing.iconToLabel)
                 .overlay(alignment: .bottom) {
@@ -190,6 +191,7 @@ private struct CapacityStartRowView: View {
                     .frame(width: column == .partition ? partitionWidth : column.width, alignment: .leading)
             }
         }
+        .jobListRowWidth()
         .padding(.horizontal, JobListColumn.rowInset)
         .padding(.vertical, Spacing.iconToLabel)
         .background {
@@ -644,6 +646,7 @@ private struct CapacityNodeList: View {
                 }
                 Spacer(minLength: 0)
             }
+            .jobListRowWidth()
             .padding(.horizontal, JobListColumn.rowInset)
             .padding(.vertical, Spacing.iconToLabel)
             .overlay(alignment: .bottom) {
@@ -705,6 +708,7 @@ private struct CapacityNodeListRow: View {
                 .frame(width: CapacityNodeList.width(.memory), alignment: .leading)
             Spacer(minLength: 0)
         }
+        .jobListRowWidth()
         .font(AppFont.supporting.monospacedDigit())
         .foregroundStyle(AppColor.textPrimary)
         .padding(.horizontal, JobListColumn.rowInset)
@@ -781,6 +785,7 @@ struct CapacityUnavailableSection: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .textSelection(.enabled)
                             }
+                            .jobListRowWidth()
                             .padding(.horizontal, JobListColumn.rowInset)
                             .padding(.vertical, Spacing.tight)
                             .accessibilityElement(children: .combine)
