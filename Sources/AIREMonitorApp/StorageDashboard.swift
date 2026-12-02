@@ -14,7 +14,8 @@ struct StorageDashboard: View {
     let storage: [StorageSummary]
     let history: [TrendPoint]
 
-    /// Shared with the Trends tab, so both chart the same period.
+    /// Shared with the Jobs and Capacity pages, so every chart covers the
+    /// same period.
     @AppStorage(TrendWindow.storageKey) private var window: TrendWindow = .hour
 
     private var overQuotaCount: Int {
@@ -42,11 +43,9 @@ struct StorageDashboard: View {
             } else {
                 StorageColumnsLayout(minimumColumnWidth: 290, spacing: Spacing.group) {
                     ForEach(storage) { item in
-                        StorageCard(item: item, trend: trendSeries(for: item, in: slice))
+                        StorageCard(item: item, trend: trendSeries(for: item, in: slice), window: window)
                     }
                 }
-
-                StorageComparison(storage: storage)
             }
         }
     }
@@ -74,9 +73,13 @@ struct StorageDashboard: View {
     }
 }
 
+/// One space: what it is and how it is measured, used / free / limit as
+/// figures over one meter in the status colour, the file count against its
+/// limit, and the usage history with the 75 % and 90 % lines.
 struct StorageCard: View {
     let item: StorageSummary
     var trend: TrendSeries? = nil
+    var window: TrendWindow = .hour
 
     private var percent: Double {
         min(max(item.usedPercent ?? 0, 0), 100)
@@ -145,24 +148,25 @@ struct StorageCard: View {
                     }
                 }
                 Spacer(minLength: 0)
-                ringMeter
-                    .frame(width: 74, height: 74)
             }
 
-            HStack(spacing: Spacing.item) {
-                StorageStat(title: "Used", value: formatGB(item.usedGB), color: tone == .normal ? .primary : statusColor)
-                StorageStat(title: "Free", value: formatGB(item.availableGB), color: isOverQuota ? StatusTone.critical.color : .primary)
-                StorageStat(title: limitTitle, value: formatGB(item.limitGB), color: AppColor.textSecondary)
-            }
-
-            if let trend {
-                TimeTrendChart(series: trend, color: statusColor, isPercentage: true, thresholds: storageThresholds, compact: true)
-                    .equatable()
-                    .frame(height: 86)
-            }
+            figures
+            usageMeter
 
             if let fileLimit = item.fileLimit ?? item.fileQuota, fileLimit > 0 {
                 StorageFileBar(count: item.fileCount, limit: fileLimit)
+            }
+
+            if let trend {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    TimeTrendChart(series: trend, color: statusColor, isPercentage: true, thresholds: storageThresholds, compact: true)
+                        .equatable()
+                        .frame(height: 86)
+                    Text("Space used, \(window.phrase) · warning from 75 %, critical from 90 %")
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.textSecondary)
+                        .lineLimit(2)
+                }
             }
         }
         // Fill the row height StorageColumnsLayout offers, so neighbouring
@@ -175,22 +179,59 @@ struct StorageCard: View {
         .accessibilityValue(accessibilitySummary)
     }
 
-    /// A ring for known usage; a dashed placeholder when the collector could
-    /// not read this space (a required volume is still reported, with nulls),
-    /// so "unknown" never masquerades as "0% used".
+    /// Used, free and the limit as figures, hairlines between; the free
+    /// figure turns critical over quota.
+    private var figures: some View {
+        HStack(alignment: .top, spacing: Spacing.group) {
+            figure("Used", formatGB(item.usedGB), color: tone == .normal ? AppColor.textPrimary : statusColor)
+            Divider()
+                .frame(height: 30)
+            figure("Free", formatGB(item.availableGB), color: isOverQuota ? StatusTone.critical.color : AppColor.textPrimary)
+            Divider()
+                .frame(height: 30)
+            figure(limitTitle, formatGB(item.limitGB), color: AppColor.textSecondary)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private func figure(_ title: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.hairline) {
+            Text(value)
+                .font(AppFont.sectionTitle.monospacedDigit())
+                .foregroundStyle(color.legibleText(in: colorScheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(title)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+    }
+
+    /// One 6 pt meter in the status colour, with the share; a dashed note
+    /// when the collector could not read the space, so "unknown" never
+    /// passes for "0 % used".
     @ViewBuilder
-    private var ringMeter: some View {
+    private var usageMeter: some View {
         if item.usedPercent != nil {
-            RingMeter(value: percent / 100, color: statusColor, label: isOverQuota ? "over" : "used")
-        } else {
-            ZStack {
-                Circle()
-                    .stroke(Color.primary.opacity(Opacity.selectionStrong), style: StrokeStyle(lineWidth: 9, dash: [4, 4]))
-                Text(missingValuePlaceholder)
-                    .font(AppFont.bodyEmphasised)
-                    .foregroundStyle(AppColor.textSecondary)
+            HStack(spacing: Spacing.item) {
+                CapsuleMeter(fraction: percent / 100, color: statusColor, height: MeterSize.primary)
+                Text(isOverQuota ? "over quota" : percentText(item.usedPercent))
+                    .font(AppFont.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(tone == .normal ? AppColor.textSecondary : statusColor.legibleText(in: colorScheme))
+                    .fixedSize()
             }
-            .accessibilityLabel("Usage not available")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Space used")
+            .accessibilityValue(isOverQuota ? "over quota" : percentText(item.usedPercent))
+        } else {
+            Text("Usage not available")
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
         }
     }
 
@@ -236,7 +277,7 @@ struct StorageCard: View {
         return parts.joined(separator: ", ")
     }
 
-    // MARK: Shared presentation rules (also used by StorageComparison)
+    // MARK: Shared presentation rules
 
     /// The status colour of a space: the shared tone (space or file count,
     /// whichever is closer to its limit; over quota is critical). Green
@@ -379,32 +420,6 @@ private struct StorageColumnsLayout: Layout {
     }
 }
 
-struct StorageStat: View {
-    let title: String
-    let value: String
-    let color: Color
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.hairline) {
-            Text(title)
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-            Text(value)
-                .font(AppFont.bodyEmphasised.monospacedDigit())
-                .foregroundStyle(color.legibleText(in: colorScheme))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .groupSurface(padding: Spacing.item)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(value)
-    }
-}
-
 struct StorageFileBar: View {
     let count: Int?
     let limit: Int
@@ -430,78 +445,5 @@ struct StorageFileBar: View {
             .foregroundStyle(AppColor.textSecondary)
             CapsuleMeter(fraction: ratio, color: tone.color, height: MeterSize.row, accessibilityLabel: "File count usage")
         }
-    }
-}
-
-struct StorageComparison: View {
-    let storage: [StorageSummary]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.group) {
-            SectionHeader(title: "Space balance", subtitle: "Used share of each space's limit · warning from 75 %, critical from 90 %")
-            // A Grid sizes the label column to the longest label, so
-            // "Scratch" or a future "Project flash" never truncates while the
-            // bars still line up.
-            Grid(alignment: .leading, horizontalSpacing: Spacing.group, verticalSpacing: Spacing.group) {
-                ForEach(storage) { item in
-                    GridRow {
-                        Label {
-                            Text(item.label)
-                        } icon: {
-                            Image(systemName: item.kind.systemImage)
-                                .foregroundStyle(AppColor.textSecondary)
-                        }
-                            .font(AppFont.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .accessibilityHidden(true)
-                        usageBar(for: item)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(item.label) usage")
-                            .accessibilityValue(accessibilityValue(for: item))
-                        Text(pressureText(for: item))
-                            .font(AppFont.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(item.usageTone == .normal || item.usageTone == .unavailable ? Color.primary : item.usageTone.color)
-                            .gridColumnAlignment(.trailing)
-                            .accessibilityHidden(true)
-                        Text("\(formatGB(item.usedGB)) / \(formatGB(item.limitGB))")
-                            .font(AppFont.caption.monospacedDigit())
-                            .foregroundStyle(AppColor.textSecondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .gridColumnAlignment(.trailing)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-        }
-        .groupSurface()
-    }
-
-    /// "63%", or "95% files" when the file count is the closer limit, so
-    /// the figure agrees with the colour beside it.
-    private func pressureText(for item: StorageSummary) -> String {
-        if item.fileCountDominates, let files = item.fileUsedPercent {
-            return "\(percentText(files)) files"
-        }
-        return percentText(item.usedPercent)
-    }
-
-    private func usageBar(for item: StorageSummary) -> some View {
-        CapsuleMeter(
-            fraction: item.usedPercent.map { min(max($0 / 100, 0), 1) } ?? 0,
-            color: StorageCard.statusColor(for: item).opacity(Opacity.solid)
-        )
-        .frame(maxWidth: .infinity)
-    }
-
-    private func accessibilityValue(for item: StorageSummary) -> String {
-        var value = percentText(item.usedPercent)
-        if item.overQuota == true {
-            value += ", over quota"
-        } else if item.fileCountDominates, let files = item.fileUsedPercent {
-            value += ", \(Int(files.rounded())) percent of the file limit"
-        }
-        return value
     }
 }

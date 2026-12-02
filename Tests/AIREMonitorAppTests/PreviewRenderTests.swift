@@ -587,6 +587,14 @@ struct PreviewRenderTests {
                 capacity.selection = .cluster(.aire)
                 try shot(capacity, "aire-capacity-gpu-partition")
 
+                // Storage: one block per space.
+                let storagePage = makeModel()
+                for id in [ClusterID.aire, .calder] {
+                    storagePage.session(for: id)?.dashboard.selectedTab = .storage
+                    storagePage.selection = .cluster(id)
+                    try shot(storagePage, "\(id.rawValue)-storage")
+                }
+
                 // Sampling off: no usage column, the inspector says so.
                 let unsampled = makeModel()
                 unsampled.sampleJobUsage = false
