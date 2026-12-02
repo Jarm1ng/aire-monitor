@@ -1057,6 +1057,30 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("A late read that returns after the user signed in with a new password keeps nothing: the old password is never sent")
+    func lateReadAfterANewPassword() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.model.keychainTimeouts = (attended: 0.3, unattended: 0.3)
+        try await h.start()
+        h.presence.value = true
+        h.credentials.holdReads()
+        try await h.drop(.aire)
+        try await waitUntil("the read gave up waiting") { h.model.keychainNeedsUser }
+        // Nobody signs in by themselves meanwhile; the user signs Calder in
+        // with a new password (its save waits behind the read).
+        h.presence.value = false
+        h.model.password = "new-password"
+        h.model.signIn([.calder])
+        try await waitUntil("signed in with the new one") { h.backend(.calder).loginCalls.count == 1 && h.session(.calder).isLoggedIn }
+        // Now the prompt is answered: the read finds the old one.
+        h.credentials.releaseReads()
+        try await waitUntil("the late read came back") { !h.model.keychainNeedsUser }
+        await settle()
+        #expect(!h.model.holdsLatePassword, "what may be the old password is not kept")
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+    }
+
     @Test("A Keychain prompt nobody answers never holds up a sign-in the user starts")
     func keychainPromptNeverBlocks() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))

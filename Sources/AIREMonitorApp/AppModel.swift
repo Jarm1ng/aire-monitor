@@ -272,6 +272,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
     static let latePasswordLifetime: TimeInterval = 120
     private var latePasswordTimer: Timer?
+    /// Moves on whenever the password may have changed: one saved,
+    /// forgotten or flagged rejected, or a sign-in the user started. A late
+    /// read that began before such a change found what may be the old
+    /// password, which is never kept.
+    private var passwordEpoch = 0
 
     /// Test hooks: whether a late read's password is held, and when its
     /// timer drops it.
@@ -858,6 +863,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let attended = !isAwayModeOn || isUserPresent()
         // A late read's password, for this account's next automatic sign-in
         // only; any sign-in drops it.
+        if origin == .manual || origin == .savedPasswordOnly {
+            // The user's own sign-in: a read still out may return what
+            // their sign-in is about to replace.
+            passwordEpoch += 1
+        }
+        let epoch = passwordEpoch
         var reusedPassword: String?
         if let late = latePassword {
             latePassword = nil
@@ -894,7 +905,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                         timeout: keychainRead.timeout
                     ) { late in
                         Task { @MainActor in
-                            self?.lateKeychainRead(late, user: account)
+                            self?.lateKeychainRead(late, user: account, epoch: epoch)
                         }
                     }
                 } else {
@@ -1037,13 +1048,18 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// A read that gave up waiting (behind a prompt) finally returned: the
     /// user answered the prompt. Allowed: the clusters waiting on it try at
     /// once. Denied: they wait for the user.
-    private func lateKeychainRead(_ lookup: SavedPasswordLookup, user: String) {
+    private func lateKeychainRead(_ lookup: SavedPasswordLookup, user: String, epoch: Int) {
         keychainReadInFlight = false
         switch lookup {
         case .found(let password):
             // Used by the next automatic sign-in instead of a second read
-            // (and a second prompt, after "Allow" rather than "Always").
-            latePassword = (user: user, password: password, at: clock())
+            // (and a second prompt, after "Allow" rather than "Always"),
+            // unless the password may have changed since the read began.
+            if epoch == passwordEpoch {
+                latePassword = (user: user, password: password, at: clock())
+            } else {
+                Log.keychain.info("A late Keychain read returned after the password changed: what it found is not kept")
+            }
             keychainFound()
         case .denied, .failed:
             keychainDenied = true
@@ -1573,8 +1589,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     private func persistPasswordIfNeeded(typedPassword: String, loginPassword: String, account user: String) {
-        // A password is being saved: a late read's copy has had its day.
+        // A password is being saved: a late read's copy has had its day,
+        // and so has any read still out.
         latePassword = nil
+        passwordEpoch += 1
         guard rememberPassword else {
             return
         }
@@ -1633,6 +1651,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
 
     func forgetSavedPassword() {
         latePassword = nil
+        passwordEpoch += 1
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let accounts = [keychainAccount(for: user)] + legacyKeychainAccounts(for: user)
         let credentials = self.credentials
@@ -1691,6 +1710,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
 
     private func flagSavedPasswordRejected(account user: String) {
         latePassword = nil
+        passwordEpoch += 1
         defaults.set(true, forKey: Self.rejectedPasswordKeyPrefix + user)
         set(\.savedPasswordRejected, true)
         keychainWarning = "The saved password was rejected — type the new password."
