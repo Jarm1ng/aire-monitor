@@ -663,6 +663,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         endIntent(for: id)
         autoReconnect.forget(id)
         lastDrops[id] = nil
+        dropIdentities[id] = nil
         Task {
             await session.disconnect(stopJumpIfUnused: stopJump)
         }
@@ -1101,6 +1102,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                         self.session(for: remaining)?.cancelQueuedLogin(reason: "Not signed in: \(requestRefusalText(refusal))")
                     }
                     return
+                }
+                // Only what dropped, as it was: never a cluster paused since,
+                // nor another account, host or route.
+                guard !session.isPaused, isDroppedIdentity(id, session.settings(using: configuration)) else {
+                    Log.sharing.info("Requested sign-in of \(id.rawValue, privacy: .public) dropped: paused, or the account, host or route changed since the drop")
+                    session.cancelQueuedLogin(reason: "Not signed in: \(session.displayName) was paused or changed since it dropped; sign in at the Mac")
+                    continue
                 }
                 requestedWhileStopped = autoReconnect.budget.stop != nil
                 // As for an automatic sign-in: recorded before the helper
@@ -1953,10 +1961,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             intent.droppedAt = date
             intents[session.id.rawValue] = intent
         }
+        // The identity that dropped: the only one an automatic sign-in or
+        // `hpc-session reconnect` may sign in again.
+        dropIdentities[session.id] = session.droppedIdentity?.controlPath
         // A paused cluster is not signed in again behind the user's back
         // (a sign-in would resume it).
         if reconnectAutomatically, !session.isPaused {
-            dropIdentities[session.id] = session.droppedIdentity?.controlPath
             autoReconnect.sessionDropped(session.id, at: date)
             if keychainDenied {
                 autoReconnect.holdForDeniedKeychain(session.id)
@@ -2832,7 +2842,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     return refused("There is no cluster called \(name).")
                 }
                 guard session.isEnabled else {
-                    return refused("\(session.displayName) is switched off in Leeds HPC Monitor.")
+                    return refused("\(session.displayName) is switched off in Leeds HPC Monitor: switch it on and sign in at the Mac.")
                 }
                 targets.append(session)
             }
@@ -2853,9 +2863,16 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         var verdicts: [String: String] = [:]
         var toSignIn: [ClusterSession] = []
+        var heldTexts: [String] = []
         for session in targets {
             if session.isLoggedIn {
                 verdicts[session.id.rawValue] = "already-up"
+                continue
+            }
+            // Only what dropped is signed in again, as it was.
+            if let hold = requestHold(session) {
+                verdicts[session.id.rawValue] = "signed-out"
+                heldTexts.append(hold)
                 continue
             }
             // Local only. A master that answers is left alone (the next
@@ -2873,12 +2890,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         let alreadyUp = targets.filter { verdicts[$0.id.rawValue] == "already-up" }.map(\.displayName)
         let unchecked = targets.filter { verdicts[$0.id.rawValue] == "unchecked" }.map(\.displayName)
-        let alreadyText = [
+        let alreadyText = ([
             alreadyUp.isEmpty ? "" : "\(alreadyUp.joined(separator: " and ")) \(alreadyUp.count == 1 ? "is" : "are") already signed in.",
             unchecked.isEmpty ? "" : "The old \(unchecked.joined(separator: " and ")) session\(unchecked.count == 1 ? "" : "s") could not be checked, so \(unchecked.count == 1 ? "it was" : "they were") not signed in (Leeds HPC Monitor looks again by itself).",
-        ].filter { !$0.isEmpty }.joined(separator: " ")
+        ] + heldTexts).filter { !$0.isEmpty }.joined(separator: " ")
         guard !toSignIn.isEmpty else {
-            if !unchecked.isEmpty {
+            if !unchecked.isEmpty || !heldTexts.isEmpty {
                 return AppStateChannel.Response(id: request.id, result: .refused, message: alreadyText, clusters: verdicts)
             }
             return AppStateChannel.Response(id: request.id, result: .alreadyUp, message: alreadyText, clusters: verdicts)
@@ -2906,6 +2923,25 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         Log.sharing.info("hpc-session reconnect accepted: \(names.joined(separator: ", "), privacy: .public)")
         publishAutoConnectStatus()
         return AppStateChannel.Response(id: request.id, result: .accepted, message: message, clusters: verdicts)
+    }
+
+    /// Why a request may not sign `session` in, or nil: it signs in again
+    /// only a cluster that dropped, as it was (`isDroppedIdentity`), never
+    /// one the user signed out, paused or switched off.
+    private func requestHold(_ session: ClusterSession) -> String? {
+        guard session.isEnabled else {
+            return "\(session.displayName) is switched off in Leeds HPC Monitor: switch it on and sign in at the Mac."
+        }
+        if session.isPaused {
+            return "\(session.displayName) is paused in Leeds HPC Monitor: resume it, or sign in at the Mac."
+        }
+        guard lastDrops[session.id] != nil || autoReconnect.plan(of: session.id) != nil else {
+            return "\(session.displayName) was signed out by you (or never signed in): sign in at the Mac."
+        }
+        guard isDroppedIdentity(session.id, session.configuredSettings) else {
+            return "\(session.displayName)'s account, host or route changed since it dropped: sign in at the Mac."
+        }
+        return nil
     }
 
     func requestRefusalText(_ refusal: AutoReconnectPolicy.RequestRefusal) -> String {

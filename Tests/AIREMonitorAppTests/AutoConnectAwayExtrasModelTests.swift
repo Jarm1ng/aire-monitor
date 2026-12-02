@@ -420,6 +420,102 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(next["result"] as? String == "accepted")
     }
 
+    @Test("hpc-session reconnect signs in again only what dropped, as it was: never a cluster the user signed out, paused or switched off, nor another account")
+    func reconnectOnlyWhatDropped() async throws {
+        // Signed out by the user.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            h.model.disconnect(.calder)
+            try await waitUntil("signed out") { !h.session(.calder).isLoggedIn }
+            await settle()
+            let named = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+            #expect(named["result"] as? String == "refused")
+            #expect((named["message"] as? String)?.contains("signed out by you") == true)
+            #expect((named["clusters"] as? [String: String])?["calder"] == "signed-out")
+            let unnamed = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+            #expect(unnamed["result"] as? String == "nothing-to-do")
+            #expect(h.backend(.calder).loginCalls.isEmpty)
+        }
+        // Paused after it dropped: not signed in, and still paused.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.calder)
+            h.session(.calder).pauseMonitoring()
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+            #expect(answer["result"] as? String == "refused")
+            #expect((answer["message"] as? String)?.contains("is paused") == true)
+            await settle()
+            #expect(h.backend(.calder).loginCalls.isEmpty)
+            #expect(h.session(.calder).isPaused)
+        }
+        // Paused while queued behind another cluster: skipped, still paused.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.aire)
+            try await h.drop(.calder)
+            h.backend(.aire).holdLogins(true)
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+            #expect(answer["result"] as? String == "accepted")
+            try await waitUntil("AIRE pushing") { h.backend(.aire).loginCalls.count == 1 }
+            h.session(.calder).pauseMonitoring()
+            h.backend(.aire).releaseLogins()
+            try await h.waitForChain()
+            #expect(h.session(.aire).isLoggedIn)
+            #expect(h.backend(.calder).loginCalls.isEmpty)
+            #expect(h.session(.calder).isPaused)
+        }
+        // The account changed since the drop: nothing read, nothing signed in.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.aire)
+            h.model.username = "someone-else"
+            await settle()
+            let reads = h.credentials.reads.count
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["aire"]])
+            #expect(answer["result"] as? String == "refused")
+            #expect((answer["message"] as? String)?.contains("sign in at the Mac") == true, "\(answer["message"] ?? "")")
+            await settle()
+            #expect(h.backend(.aire).loginCalls.isEmpty)
+            #expect(h.credentials.reads.count == reads)
+        }
+        // Switched off.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.calder)
+            h.session(.calder).isEnabled = false
+            await settle()
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+            #expect(answer["result"] as? String == "refused")
+            #expect((answer["message"] as? String)?.contains("switched off") == true)
+            #expect(h.backend(.calder).loginCalls.isEmpty)
+        }
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()

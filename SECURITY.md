@@ -135,7 +135,7 @@ On the rash route, every cluster's target master reaches its login host through 
 - `scripts/hpc-session` never authenticates. It uses `BatchMode`, no config file and `ProxyCommand=false`, so a vanished master fails instead of dialling the host.
 - **`hpc-session reconnect` (the local trigger).** It asks the running app to sign dropped clusters in with the saved password, which sends Duo pushes.
   - **Who can use it:** any process running as you. It writes one request file in `~/Library/Application Support/LeedsHPCMonitor` (0700; the files are 0600 and replaced atomically). The app watches that folder. Nothing listens on the network, and another user cannot reach the folder.
-  - **What it can make the app do:** exactly what Connect does, with the saved password only, for named or dropped clusters:
+  - **What it can make the app do:** exactly what Connect does, with the saved password only, for clusters that dropped, signed in again as they were (the same account, host and route). It never signs in a cluster you signed out, paused or switched off:
     - It is allowed in quiet hours, during a retry wait and while automatic sign-in is paused because pushes went unanswered.
     - It never overrides your "no": after a declined push (or one whose answer could not be told), a sign-in you cancelled, or a record of earlier pushes that could not be read, it is refused until you sign in at the Mac, and the refusal says why. Its own success never lifts any of these.
     - It sends no password over the channel; the command never sees one.
