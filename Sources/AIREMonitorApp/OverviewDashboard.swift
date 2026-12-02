@@ -371,9 +371,10 @@ struct OverviewClusterBlock: View {
             } else {
                 placeholder(presentation)
             }
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // As tall as its content and no taller: a block beside a taller one
+        // ends where its last row ends instead of carrying an empty band.
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .groupSurface(padding: Spacing.groupLarge)
         .animation(AppMotion.ease, value: presentation.phase)
         .accessibilityElement(children: .contain)
@@ -665,7 +666,7 @@ private struct OverviewFigureRow<Figure: View>: View {
 
 /// Friendly stand-in for a card's figures while there is no snapshot to
 /// show. Deliberately shaped like content, not like zeroed metrics, and
-/// only as tall as its text: the card's spacer takes any slack.
+/// only as tall as its text.
 private struct OverviewCardPlaceholder<Action: View>: View {
     let systemImage: String
     let title: String
@@ -705,7 +706,7 @@ private struct OverviewCardPlaceholder<Action: View>: View {
             Spacer(minLength: 0)
         }
         .padding(Spacing.groupLarge)
-        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
     }
@@ -738,11 +739,11 @@ struct GPUPoolMeter: View {
 
 // MARK: - Layouts
 
-/// Adaptive grid whose cells in a row share the row's height. `LazyVGrid`
-/// sizes each cell to its own content, which leaves side-by-side cluster
-/// cards ragged; this proposes the tallest height in the row to every
-/// cell, so cards with flexible frames line up, and still stacks into one
-/// column when the window is narrow.
+/// Adaptive grid: as many columns of at least `minimumColumnWidth` as fit,
+/// rows as tall as their tallest cell, one column when the window is
+/// narrow. It proposes the row's height to every cell; the cluster blocks
+/// take only their content's height, top-aligned, so a block beside a
+/// taller one has no empty band under its last row.
 private struct OverviewAdaptiveGrid: Layout {
     var minimumColumnWidth: CGFloat
     var spacing: CGFloat
