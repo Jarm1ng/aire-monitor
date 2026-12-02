@@ -167,6 +167,9 @@ final class DashboardWindowPresenter: NSObject, NSWindowDelegate {
 
     private func makeWindow(model: AppModel) -> NSWindow {
         let hostingController = NSHostingController(rootView: DashboardRootView(gate: renderGate, model: model))
+        // The pages' toolbars, titles and subtitles become the window's own
+        // unified toolbar.
+        hostingController.sceneBridgingOptions = [.toolbars, .title]
         let dashboardWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1220, height: 820),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -174,7 +177,7 @@ final class DashboardWindowPresenter: NSObject, NSWindowDelegate {
             defer: false
         )
         dashboardWindow.title = "Leeds HPC Monitor"
-        dashboardWindow.titlebarAppearsTransparent = true
+        dashboardWindow.toolbarStyle = .unified
         dashboardWindow.isReleasedWhenClosed = false
         dashboardWindow.contentViewController = hostingController
         dashboardWindow.delegate = self

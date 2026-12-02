@@ -34,8 +34,6 @@ struct OverviewDashboard: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-                header(digest)
-
                 if !digest.attention.isEmpty {
                     OverviewAttentionPanel(lines: digest.attention, onOpen: openCluster)
                         .transition(AppMotion.slide(.top))
@@ -55,47 +53,36 @@ struct OverviewDashboard: View {
             }
             .padding(Spacing.pageMargin)
         }
+        .navigationTitle("Overview")
+        .background {
+            // The subtitle carries relative ages ("updated 12 s ago"); the
+            // timeline keeps them ticking between refreshes, and while every
+            // cluster is paused or offline, when nothing else repaints.
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Color.clear
+                    .navigationSubtitle(digest.summary(now: context.date))
+            }
+            .accessibilityHidden(true)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                refreshAllButton
+            }
+        }
         .animation(AppMotion.ease, value: digest.reporting.count)
         .animation(AppMotion.ease, value: digest.attention.count)
         .animation(AppMotion.ease, value: showAllJobs)
         .sessionActionConfirmation($confirmation, model: model)
     }
 
-    // MARK: Header
-
-    private func header(_ digest: OverviewDigest) -> some View {
-        // The subtitle carries relative ages ("updated 12 s ago"); the
-        // timeline keeps them ticking between refreshes, and while every
-        // cluster is paused or offline, when nothing else repaints the page.
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            PageHeader(
-                title: "Overview",
-                subtitle: digest.summary(now: context.date),
-                systemImage: "rectangle.3.group"
-            ) {
-                refreshAllButton
-            }
-        }
-    }
+    // MARK: Toolbar
 
     private var refreshAllButton: some View {
         Button {
             model.refreshAll()
         } label: {
-            HStack(spacing: Spacing.iconToLabel) {
-                if model.isAnyRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                }
-                Text("Refresh all")
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+            Label(model.isAnyRefreshing ? "Refreshing" : "Refresh all", systemImage: "arrow.clockwise")
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
         // Only clusters that can be refreshed: a never-signed-in cluster
         // would just paint "control master is not running" in red.
         .disabled(!model.enabledSessions.contains { $0.presentation.allowsRefresh })

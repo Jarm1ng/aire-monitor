@@ -162,8 +162,6 @@ struct ClusterDashboardView: View {
         let showsTabs = showsTabs
 
         VStack(alignment: .leading, spacing: Spacing.group) {
-            header(presentation)
-
             if showsTabs {
                 ClusterStatusStrip(
                     session: session,
@@ -183,6 +181,13 @@ struct ClusterDashboardView: View {
             }
         }
         .padding(Spacing.pageMargin)
+        .navigationTitle(session.displayName)
+        .background {
+            ClusterToolbarSubtitle(session: session)
+        }
+        .toolbar {
+            clusterToolbar(presentation)
+        }
         .animation(AppMotion.ease, value: showsTabs)
         .animation(AppMotion.ease, value: presentation.phase)
         .sessionActionConfirmation($confirmation, model: model)
@@ -405,71 +410,35 @@ struct ClusterDashboardView: View {
         session.terminals.openTail(job: job, settings: session.settings)
     }
 
-    // MARK: Header
+    // MARK: Toolbar
 
-    /// One compact pinned row: identity, where the data comes from, the
-    /// idle GPU pools, connection state and the session controls. The tab
-    /// bar is the only other pinned element, so content starts high.
-    private func header(_ presentation: ClusterPresentation) -> some View {
-        HStack(alignment: .center, spacing: Spacing.group) {
-            ClusterBadge(profile: session.profile, size: 34)
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(session.displayName)
-                    .font(AppFont.sectionTitle)
-                    .lineLimit(1)
-                if let snapshot = session.snapshot, session.isEnabled {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        Text(headerSubtitle(for: snapshot, now: context.date))
-                            .font(AppFont.caption)
-                            .foregroundStyle(session.isLoggedIn ? AppColor.textSecondary : Color.orange)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                            .help(headerTooltip(for: snapshot))
-                    }
-                } else {
-                    Text("\(session.settings.hostname) · \(session.profile.tagline)")
-                        .font(AppFont.caption)
-                        .foregroundStyle(AppColor.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+    /// The window toolbar on a cluster page: the idle GPU chips, the
+    /// connection state (only when not live: "Live" needs no word),
+    /// Refresh and the cluster's session actions. The title is the
+    /// cluster's name; the subtitle (`ClusterToolbarSubtitle`) says where
+    /// the data comes from and how old it is. The account lives in the
+    /// session bar.
+    @ToolbarContentBuilder
+    private func clusterToolbar(_ presentation: ClusterPresentation) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if session.isEnabled, session.snapshot != nil, !session.gpuFleet.pools.isEmpty {
+                // Per GPU model, never one summed "H200 + L40" figure; the
+                // toolbar moves what does not fit into its overflow menu.
+                HeaderGPUChips(fleet: session.gpuFleet, limit: 2, isCompact: false)
             }
-            .layoutPriority(1)
-
-            Spacer(minLength: Spacing.item)
-
-            if session.isEnabled, session.snapshot != nil {
-                // Per GPU model, never one summed "H200 + L40" figure. Drops
-                // to the largest pool, then to nothing, before the title or
-                // the controls would have to truncate.
-                ViewThatFits(in: .horizontal) {
-                    HeaderGPUChips(fleet: session.gpuFleet, limit: 2, isCompact: false)
-                    HeaderGPUChips(fleet: session.gpuFleet, limit: 1, isCompact: false)
-                    HeaderGPUChips(fleet: session.gpuFleet, limit: 1, isCompact: true)
-                    Color.clear.frame(width: 0, height: 0)
-                }
+            if presentation.phase != .live {
+                ConnectionStatePill(presentation: presentation)
             }
-
-            ConnectionStatePill(presentation: presentation)
-
             Button {
                 session.refresh()
             } label: {
                 Label(session.isRefreshing ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
-                    .lineLimit(1)
-                    .fixedSize()
             }
             .disabled(session.isRefreshing || !presentation.allowsRefresh)
-            .buttonStyle(.bordered)
-            .controlSize(.large)
             .keyboardShortcut("r", modifiers: .command)
             .help(refreshHelp(presentation))
-
             ClusterSessionMenu(model: model, session: session, confirmation: $confirmation)
-                .controlSize(.large)
         }
-        .animation(AppMotion.ease, value: session.isRefreshing)
     }
 
     private func refreshHelp(_ presentation: ClusterPresentation) -> String {
@@ -487,18 +456,42 @@ struct ClusterDashboardView: View {
             return "Sign in to \(session.displayName) to refresh"
         }
     }
+}
 
-    private func headerSubtitle(for snapshot: ClusterSnapshot, now: Date) -> String {
-        let updated = SlurmTimestamp.relativeText(snapshot.collectedAt, reference: now)
-        let staleness = session.isLoggedIn ? "updated \(updated)" : "cached data from \(updated)"
-        let host = snapshot.remote.hostname.isEmpty ? session.settings.hostname : snapshot.remote.hostname
-        return [host, snapshot.remote.user, staleness]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+// MARK: - Toolbar subtitle
+
+/// The cluster page's window subtitle: "login node · updated 12 s ago"
+/// ("cached data from …" while not signed in), or the host and the
+/// cluster's tagline before the first snapshot. Its own view, ticking
+/// every 15 s, so the age keeps moving while nothing refreshes (paused,
+/// offline) without re-rendering the page.
+struct ClusterToolbarSubtitle: View {
+    @ObservedObject var session: ClusterSession
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            Color.clear
+                .navigationSubtitle(Self.text(session: session, now: context.date))
+        }
+        .accessibilityHidden(true)
     }
 
-    private func headerTooltip(for snapshot: ClusterSnapshot) -> String {
-        "Collected \(SlurmTimestamp.absoluteText(snapshot.collectedAt)) • remote time \(SlurmTimestamp.absoluteText(snapshot.remote.remoteTime))"
+    @MainActor
+    static func text(session: ClusterSession, now: Date) -> String {
+        guard session.isEnabled, let snapshot = session.snapshot else {
+            return "\(session.settings.hostname) · \(session.profile.tagline)"
+        }
+        let host = snapshot.remote.hostname.isEmpty ? session.settings.hostname : snapshot.remote.hostname
+        return text(host: host, collectedAt: snapshot.collectedAt, isLoggedIn: session.isLoggedIn, now: now)
+    }
+
+    /// "login3.aire… · updated 12 s ago"; "… · cached data from 3 h ago"
+    /// while not signed in. The account name is not in it.
+    @MainActor
+    static func text(host: String, collectedAt: String, isLoggedIn: Bool, now: Date) -> String {
+        let updated = SlurmTimestamp.relativeText(collectedAt, reference: now)
+        let staleness = isLoggedIn ? "updated \(updated)" : "cached data from \(updated)"
+        return [host, staleness].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
