@@ -94,6 +94,36 @@ struct JobListItem: Identifiable, Equatable, Sendable {
     /// that a held job reads "Held" (it will not start until released).
     var stateWord: String { row.statusText }
 
+    /// Whether the state word only repeats its section's header: "Running"
+    /// under Running, "Pending" under Pending, and on a list without
+    /// headers (the overview's My jobs) plain running and pending alike.
+    /// Such a word is drawn in the secondary text colour, its dot keeping
+    /// the tone; Held, Completing, Failed, Timeout and the rest keep the
+    /// toned word, which says something the header does not. `section` is
+    /// nil on a list that shows no headers.
+    func stateWordRepeatsHeader(in section: JobListSection.Kind?) -> Bool {
+        var plainRunning = false
+        var plainPending = false
+        switch row.state {
+        case .running:
+            plainRunning = true
+        case .pending:
+            plainPending = !row.isHeld
+        default:
+            break
+        }
+        switch section {
+        case .running:
+            return plainRunning
+        case .pending:
+            return plainPending
+        case .other:
+            return false
+        case nil:
+            return plainRunning || plainPending
+        }
+    }
+
     /// Where it runs ("gpu · gpu003"), or why it waits.
     var placeText: String {
         if row.state.occupiesNodes || row.reason == nil {

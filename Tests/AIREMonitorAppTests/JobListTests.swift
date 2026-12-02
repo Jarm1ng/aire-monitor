@@ -285,6 +285,28 @@ struct JobListColumnTests {
 
 @Suite("Job list: row wording")
 struct JobListRowTests {
+    @Test("A state word that only repeats its section's header is not toned")
+    func stateWordTone() {
+        let list = items([
+            running("1"),
+            Job(jobId: "2", partition: "gpu", state: "COMPLETING", reasonOrNodeList: "gpu001", nodeList: "gpu001"),
+            pending("3"),
+            pending("4", reason: "(JobHeldUser)"),
+            Job(jobId: "5", partition: "gpu", state: "FAILED", reasonOrNodeList: "gpu001")
+        ])
+        func repeats(_ id: String, _ section: JobListSection.Kind?) -> Bool? {
+            list.first { $0.job.jobId == id }?.stateWordRepeatsHeader(in: section)
+        }
+        #expect(repeats("1", .running) == true)
+        #expect(repeats("2", .running) == false, "Completing says more than the Running header")
+        #expect(repeats("3", .pending) == true)
+        #expect(repeats("4", .pending) == false, "Held says more than the Pending header")
+        #expect(repeats("5", .other) == false)
+        // A list without headers (the overview): plain running and pending.
+        #expect(repeats("1", nil) == true && repeats("3", nil) == true)
+        #expect(repeats("2", nil) == false && repeats("4", nil) == false && repeats("5", nil) == false)
+    }
+
     @Test("Walltime reads elapsed of limit, warning from 90 %")
     func walltime() {
         let wall = JobWalltime(elapsed: "23:21:00", limit: "1-00:00:00")
