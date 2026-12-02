@@ -259,11 +259,12 @@ struct PreviewRenderTests {
                 }
                 session.dashboard.selectedTab = .capacity
                 try render(ContentView(model: model), size: Self.minimum, appearance: appearance, name: "\(session.id.rawValue)-capacity-min-\(suffix)")
-                // A little above the minimum, to compare how the header
-                // and filters reflow once there is room (AIRE's five node
-                // groups once pushed the header past the column here).
+                // A little above the minimum, to compare how the start
+                // rows and the node map's controls reflow once there is
+                // room (AIRE's four node classes step the controls down at
+                // the minimum).
                 for width in [1100, 1220] {
-                    try render(ContentView(model: model), size: CGSize(width: width, height: 760), appearance: appearance, name: "\(session.id.rawValue)-nodes-\(width)x760-\(suffix)")
+                    try render(ContentView(model: model), size: CGSize(width: width, height: 760), appearance: appearance, name: "\(session.id.rawValue)-capacity-\(width)x760-\(suffix)")
                 }
             }
             model.selection = .overview
