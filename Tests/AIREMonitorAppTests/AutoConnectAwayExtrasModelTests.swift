@@ -32,6 +32,7 @@ private func noticeLines(since date: Date) throws -> [String] {
 private func stateFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-app-state-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    TemporaryFolders.track(url)
     return url
 }
 
