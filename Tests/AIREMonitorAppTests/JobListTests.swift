@@ -468,4 +468,19 @@ struct JobCancelWordingTests {
         #expect(array.message.contains("Running tasks (8248307_0, 8248307_1, 8248307_2, 8248307_3 and 2 more) keep running."))
         #expect(JobCancelWording.statusText(.sent, clusterName: "AIRE") == "scancel sent to AIRE — the job list refreshes shortly")
     }
+
+    @Test("A cancel is sent only for a job the queue still lists, and never twice at once")
+    func gate() {
+        let job = running("8248690", name: "train")
+        let other = pending("8248700")
+        #expect(JobCancelGate.decide(job, listed: [job, other], status: nil) == .send)
+        // A failed or sent cancel can be asked again while the job is listed.
+        #expect(JobCancelGate.decide(job, listed: [job], status: .failed("scancel: error")) == .send)
+        #expect(JobCancelGate.decide(job, listed: [job], status: .sent) == .send)
+        #expect(JobCancelGate.decide(job, listed: [job], status: .cancelling) == .alreadyCancelling)
+        // The job left while the dialog was up, or there is no snapshot.
+        #expect(JobCancelGate.decide(job, listed: [other], status: nil) == .gone)
+        #expect(JobCancelGate.decide(job, listed: [], status: nil) == .gone)
+        #expect(JobCancelGate.goneMessage(job) == "Job 8248690 is no longer in the queue; nothing was sent.")
+    }
 }
