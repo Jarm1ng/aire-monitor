@@ -99,6 +99,31 @@ struct JobCancelWording: Equatable, Sendable {
     }
 }
 
+/// Whether a cancel may be sent now. Decided when the confirmation opens and
+/// again when it is confirmed, as the job sheet did: scancel only ever runs
+/// for a job the cluster's current queue still lists.
+enum JobCancelGate: Equatable, Sendable {
+    case send
+    /// A cancel of this job is on its way already.
+    case alreadyCancelling
+    /// The job left the queue (or there is no queue to look at): nothing
+    /// is sent.
+    case gone
+
+    /// `listed` is the cluster's current jobs; `status` the job's last
+    /// cancel, if any.
+    static func decide(_ job: Job, listed: [Job], status: JobCancelStatus?) -> JobCancelGate {
+        if status == .cancelling {
+            return .alreadyCancelling
+        }
+        return listed.contains { $0.jobId == job.jobId } ? .send : .gone
+    }
+
+    static func goneMessage(_ job: Job) -> String {
+        "Job \(job.jobId) is no longer in the queue; nothing was sent."
+    }
+}
+
 /// The window's one cancel confirmation. Any surface asks (`ask`), the
 /// window shows the alert, and the outcome lands on the job's cluster
 /// (`ClusterDashboardState.cancelStatus`).
@@ -113,12 +138,12 @@ final class JobCancelFlow: ObservableObject {
     @Published var request: Request?
 
     /// Asks before cancelling `job` on `session`'s cluster; nothing while a
-    /// cancel of it is already on its way.
+    /// cancel of it is already on its way, or once it has left the queue.
     func ask(_ job: Job, on session: ClusterSession) {
-        guard session.dashboard.cancelStatus[job.jobId] != .cancelling else {
+        let jobs = session.snapshot?.jobs ?? []
+        guard JobCancelGate.decide(job, listed: jobs, status: session.dashboard.cancelStatus[job.jobId]) == .send else {
             return
         }
-        let jobs = session.snapshot?.jobs ?? []
         request = Request(
             session: session,
             wording: JobCancelWording(
@@ -134,7 +159,15 @@ final class JobCancelFlow: ObservableObject {
         let session = request.session
         let job = request.wording.job
         let dashboard = session.dashboard
-        guard dashboard.cancelStatus[job.jobId] != .cancelling else {
+        // The queue can change while the dialog is up: look again, and send
+        // nothing for a job that has left it.
+        switch JobCancelGate.decide(job, listed: session.snapshot?.jobs ?? [], status: dashboard.cancelStatus[job.jobId]) {
+        case .send:
+            break
+        case .alreadyCancelling:
+            return
+        case .gone:
+            dashboard.cancelStatus[job.jobId] = .failed(JobCancelGate.goneMessage(job))
             return
         }
         dashboard.cancelStatus[job.jobId] = .cancelling

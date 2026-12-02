@@ -22,6 +22,7 @@ struct JobListHeaderRow: View {
                     .jobListColumn(column, in: layout)
             }
         }
+        .jobListRowWidth()
         .padding(.horizontal, JobListColumn.rowInset)
         .padding(.vertical, Spacing.iconToLabel)
         .overlay(alignment: .bottom) {
@@ -97,11 +98,21 @@ extension JobListColumn {
     }
 }
 
-private extension View {
+extension View {
     /// The column's width in `layout`; usage figures sit at its trailing
     /// edge.
-    func jobListColumn(_ column: JobListColumn, in layout: JobListLayout) -> some View {
+    fileprivate func jobListColumn(_ column: JobListColumn, in layout: JobListLayout) -> some View {
         frame(width: layout.width(of: column), alignment: column == .usage ? .trailing : .leading)
+    }
+
+    /// A row laid out at explicit column widths takes the width it is
+    /// given and asks for no minimum of its own. Otherwise the widths of
+    /// the last layout become the page's minimum, and a page that must
+    /// narrow (the inspector opening beside it) keeps its old width and
+    /// pushes the inspector out of the window; the next layout measures
+    /// the new width and fits the columns to it.
+    func jobListRowWidth() -> some View {
+        frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -152,6 +163,7 @@ struct JobListRowView: View, Equatable {
                     .jobListColumn(column, in: layout)
             }
         }
+        .jobListRowWidth()
         .padding(.horizontal, JobListColumn.rowInset)
         .padding(.vertical, Spacing.iconToLabel)
         .background {
