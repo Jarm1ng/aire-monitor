@@ -716,7 +716,7 @@ struct DefaultPartitionMark: View {
     var body: some View {
         StatusCapsule(
             text: "Default",
-            color: group.isDefaultWithoutUsableNodes ? StatusTone.warning.color : .secondary,
+            color: group.isDefaultWithoutUsableNodes ? StatusTone.warning.color : AppColor.textSecondary,
             help: group.defaultHelp
         )
         .accessibilityLabel("Default partition")

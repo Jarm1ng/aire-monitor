@@ -152,7 +152,7 @@ struct StorageCard: View {
             HStack(spacing: Spacing.item) {
                 StorageStat(title: "Used", value: formatGB(item.usedGB), color: tone == .normal ? .primary : statusColor)
                 StorageStat(title: "Free", value: formatGB(item.availableGB), color: isOverQuota ? StatusTone.critical.color : .primary)
-                StorageStat(title: limitTitle, value: formatGB(item.limitGB), color: .secondary)
+                StorageStat(title: limitTitle, value: formatGB(item.limitGB), color: AppColor.textSecondary)
             }
 
             if let trend {

@@ -110,7 +110,9 @@ private struct ClusterSidebarRow: View {
     }
 
     /// On the selected row of the focused list the system draws white text
-    /// on the accent colour; the hierarchical styles follow it there.
+    /// on the accent colour; the hierarchical styles follow it there. The
+    /// one place the system's secondary style stays: AppColor.textSecondary
+    /// is grey and would not.
     private var secondaryText: AnyShapeStyle {
         prominence == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(AppColor.textSecondary)
     }

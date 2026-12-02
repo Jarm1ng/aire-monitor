@@ -111,7 +111,7 @@ struct StalenessBadge: View {
     @MainActor
     private func ageColor(reference: Date) -> Color {
         guard let collected = SlurmTimestamp.parse(collectedAt) else {
-            return .secondary
+            return AppColor.textSecondary
         }
         let age = reference.timeIntervalSince(collected)
         if age < 60 {

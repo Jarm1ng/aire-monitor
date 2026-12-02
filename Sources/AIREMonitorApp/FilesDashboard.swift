@@ -518,7 +518,7 @@ struct FilesDashboard: View {
     /// the legible text shade: a plain system orange caption measures about
     /// 2:1 on the light window background (and plain `.secondary` about 4:1).
     static func itemsSummaryColor(truncated: Bool, in scheme: ColorScheme) -> Color {
-        (truncated ? Color.orange : Color.secondary).legibleText(in: scheme)
+        truncated ? Color.orange.legibleText(in: scheme) : AppColor.textSecondary
     }
 
     private var footer: some View {

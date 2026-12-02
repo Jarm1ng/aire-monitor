@@ -462,8 +462,8 @@ extension TerminalStatusPresentation.Tone {
     var color: SwiftUI.Color {
         switch self {
         case .live: return StatusTone.normal.color
-        case .progress: return .secondary
-        case .neutral: return .secondary
+        case .progress: return AppColor.textSecondary
+        case .neutral: return AppColor.textSecondary
         case .warning: return StatusTone.warning.color
         case .failure: return StatusTone.critical.color
         }
