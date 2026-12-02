@@ -107,7 +107,8 @@ final class DashboardRenderGate: ObservableObject {
     @Published var isRendering = true
 }
 
-private struct DashboardRootView: View {
+/// Internal for the soak benchmark, which hosts it as the app does.
+struct DashboardRootView: View {
     @ObservedObject var gate: DashboardRenderGate
     let model: AppModel
 
