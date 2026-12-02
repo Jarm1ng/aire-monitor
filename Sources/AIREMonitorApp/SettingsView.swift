@@ -502,7 +502,7 @@ struct QuietHoursControls: View {
         .padding(.leading, Spacing.groupLarge)
     }
 
-    static func caption(_ quietHours: QuietHours) -> String {
+    nonisolated static func caption(_ quietHours: QuietHours) -> String {
         guard quietHours.isEnabled else {
             return "No quiet hours: a Duo push may come at any time of day or night."
         }
@@ -513,7 +513,7 @@ struct QuietHoursControls: View {
     }
 
     /// A minute of the day in the user's time format ("08:00", "8:00 AM").
-    static func clock(_ minute: Int) -> String {
+    nonisolated static func clock(_ minute: Int) -> String {
         QuietHours.localClock(minute, calendar: .autoupdatingCurrent)
     }
 

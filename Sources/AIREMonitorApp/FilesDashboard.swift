@@ -575,7 +575,7 @@ struct FilesDashboard: View {
     /// line is the only sign the folder holds more than is shown, so it uses
     /// the legible text shade: a plain system orange caption measures about
     /// 2:1 on the light window background (and plain `.secondary` about 4:1).
-    static func itemsSummaryColor(truncated: Bool, in scheme: ColorScheme) -> Color {
+    nonisolated static func itemsSummaryColor(truncated: Bool, in scheme: ColorScheme) -> Color {
         truncated ? Color.orange.legibleText(in: scheme) : AppColor.textSecondary
     }
 

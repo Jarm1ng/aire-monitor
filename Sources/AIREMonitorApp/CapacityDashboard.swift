@@ -570,7 +570,7 @@ struct NodeCellView: View {
     }
 
     /// The capacity roles: idle, in use (paler when partly), out of service.
-    static func fill(_ state: NodeCellState) -> Color {
+    nonisolated static func fill(_ state: NodeCellState) -> Color {
         switch state {
         case .idle: return GPUSlotPalette.idle
         case .partlyUsed: return GPUSlotPalette.partlyUsed

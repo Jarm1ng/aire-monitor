@@ -507,7 +507,7 @@ struct CaptionedTrendChart: View {
     let accessibilityLabel: String
 
     /// Whether the plot is drawn: only with a point in the window.
-    static func drawsPlot(_ series: TrendSeries) -> Bool {
+    nonisolated static func drawsPlot(_ series: TrendSeries) -> Bool {
         !series.isEmpty
     }
 
