@@ -240,6 +240,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// (not a decline or a cancel), and when: a session found live soon
     /// after was that push's success (`AutoReconnectPolicy.lateSuccess`).
     private var chargedAutomaticAttempts: [ClusterID: Date] = [:]
+    /// The password a read found after its sign-in had given up on it (the
+    /// user answered the prompt late). Kept only for the very next
+    /// automatic sign-in of that account, so "Allow" (rather than "Always
+    /// Allow") does not raise the prompt a second time; dropped once used,
+    /// at any other sign-in, or after `latePasswordLifetime`.
+    private var latePassword: (user: String, password: String, at: Date)?
+    static let latePasswordLifetime: TimeInterval = 120
     /// The last save of `.runtime/auto_connect.json` failed (a full disk,
     /// say). A push could not be counted then, so no automatic sign-in
     /// starts until a save works again (`Context.isStateUnsaved`).
@@ -744,8 +751,20 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         // may not show the access prompt at all, and either way it gives up
         // after a while, the prompt (if any) staying up for the user.
         let attended = !isAwayModeOn || isUserPresent()
+        // A late read's password, for this account's next automatic sign-in
+        // only; any sign-in drops it.
+        var reusedPassword: String?
+        if let late = latePassword {
+            latePassword = nil
+            if useSavedPassword, case .automatic = origin, late.user == account,
+               clock().timeIntervalSince(late.at) <= Self.latePasswordLifetime {
+                reusedPassword = late.password
+            }
+        }
         let keychainRead: (allowingUI: Bool, timeout: TimeInterval)?
         switch origin {
+        case _ where reusedPassword != nil:
+            keychainRead = nil
         case .automatic:
             keychainRead = (allowingUI: attended, timeout: attended ? keychainTimeouts.attended : keychainTimeouts.unattended)
         case .requested:
@@ -758,7 +777,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         loginChain = Task { [weak self] in
             var loginPassword: String? = typedPassword
-            if useSavedPassword {
+            if let reusedPassword {
+                loginPassword = reusedPassword
+            } else if useSavedPassword {
                 let lookup: SavedPasswordLookup
                 if let keychainRead {
                     lookup = await Self.readSavedPassword(
@@ -768,7 +789,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                         timeout: keychainRead.timeout
                     ) { late in
                         Task { @MainActor in
-                            self?.lateKeychainRead(late)
+                            self?.lateKeychainRead(late, user: account)
                         }
                     }
                 } else {
@@ -903,10 +924,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// A read that gave up waiting (behind a prompt) finally returned: the
     /// user answered the prompt. Allowed: the clusters waiting on it try at
     /// once. Denied: they wait for the user.
-    private func lateKeychainRead(_ lookup: SavedPasswordLookup) {
+    private func lateKeychainRead(_ lookup: SavedPasswordLookup, user: String) {
         keychainReadInFlight = false
         switch lookup {
-        case .found:
+        case .found(let password):
+            // Used by the next automatic sign-in instead of a second read
+            // (and a second prompt, after "Allow" rather than "Always").
+            latePassword = (user: user, password: password, at: clock())
             keychainFound()
         case .denied, .failed:
             autoReconnect.keychainAnswered(allowed: false, at: clock())
@@ -2093,6 +2117,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     func considerAutomaticSignIn(now: Date? = nil) {
         let now = now ?? clock()
         let mode = reconnectMode
+        if let late = latePassword, now.timeIntervalSince(late.at) > Self.latePasswordLifetime {
+            latePassword = nil
+        }
         defer {
             announcePauseIfNeeded()
             announceReadinessIfNeeded()

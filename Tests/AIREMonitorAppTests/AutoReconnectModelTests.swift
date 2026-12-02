@@ -718,6 +718,24 @@ struct AutoReconnectModelTests {
         #expect(h.credentials.promptAllowed.contains(true))
     }
 
+    @Test("A password a late read found is used by the next automatic sign-in: 'Allow' never prompts twice")
+    func latePasswordReused() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.model.keychainTimeouts = (attended: 0.3, unattended: 0.3)
+        try await h.start()
+        h.presence.value = true
+        h.credentials.holdReads()
+        try await h.drop(.aire)
+        try await waitUntil("the read gave up waiting") { h.model.keychainNeedsUser }
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        // The user answers the prompt late, with "Allow".
+        h.credentials.releaseReads()
+        try await waitUntil("signed in with what the late read found") { h.backend(.aire).loginCalls.count == 1 }
+        #expect(h.backend(.aire).loginCalls.first?.password == ReconnectHarness.saved)
+        #expect(h.credentials.promptAllowed.filter { $0 }.count == 1, "no second read that could prompt")
+    }
+
     @Test("A Keychain prompt nobody answers never holds up a sign-in the user starts")
     func keychainPromptNeverBlocks() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
