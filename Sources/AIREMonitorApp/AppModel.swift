@@ -236,6 +236,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// ever signs that identity in again: after an edit, the saved password
     /// and a push must not go to whatever the fields hold now.
     private var dropIdentities: [ClusterID: String] = [:]
+    /// Automatic attempts counted as a push that did not end in a session
+    /// (not a decline or a cancel), and when: a session found live soon
+    /// after was that push's success (`AutoReconnectPolicy.lateSuccess`).
+    private var chargedAutomaticAttempts: [ClusterID: Date] = [:]
     /// The last save of `.runtime/auto_connect.json` failed (a full disk,
     /// say). A push could not be counted then, so no automatic sign-in
     /// starts until a save works again (`Context.isStateUnsaved`).
@@ -1047,6 +1051,18 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     duo: session.lastLoginDuo,
                     mode: reconnectMode
                 )
+            }
+            // A push counted as not ending in a session (never a decline or
+            // a cancel): if the session turns up live soon, it did after all.
+            switch (outcome, session.lastLoginDuo) {
+            case (.succeeded, _), (.cancelled, _), (.skipped, _):
+                chargedAutomaticAttempts[id] = nil
+            case (_, .unanswered), (_, .unproven), (_, .approved):
+                if automatic {
+                    chargedAutomaticAttempts[id] = clock()
+                }
+            default:
+                chargedAutomaticAttempts[id] = nil
             }
             if forceReplace, outcome != .skipped {
                 if case .succeeded = outcome {} else {
@@ -1902,6 +1918,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         relaunchChecked.insert(session.id)
         lastDrops[session.id] = nil
+        if let charged = chargedAutomaticAttempts.removeValue(forKey: session.id),
+           clock().timeIntervalSince(charged) <= AutoReconnectPolicy.lostAttemptAfter,
+           !session.isLoggingIn {
+            Log.sharing.info("\(session.id.rawValue, privacy: .public): live soon after an automatic attempt counted as unanswered: its push was approved after all")
+            autoReconnect.lateSuccess()
+        }
         autoReconnect.forget(session.id)
         intents[session.id.rawValue] = AutoConnectState.Intent(
             route: live.useJumpHost ? .rashJump : .directVPN,

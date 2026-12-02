@@ -952,6 +952,14 @@ struct AutoReconnectPolicy: Equatable {
         }
     }
 
+    /// A session came up soon after an automatic attempt that was counted
+    /// as a push not ending in a session (the helper was given up on, say,
+    /// during a slow verify): its push was approved after all, so it counts
+    /// as the approved success it was. A cancel still stands.
+    mutating func lateSuccess() {
+        budget.pushApproved()
+    }
+
     /// An automatic sign-in's helper was running when the app quit (or, found
     /// at the next launch, when it crashed): a push may still be on its way,
     /// and nobody will see how it ends, so it is a strike. At the Mac it

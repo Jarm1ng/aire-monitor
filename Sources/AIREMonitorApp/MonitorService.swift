@@ -401,8 +401,10 @@ struct MonitorService: Sendable {
         environment["HPC_REUSE_ONLY"] = "0"
         environment["HPC_RENEW_JUMP_HOST"] = "0"
         environment["HPC_LOGIN_DEBUG_LOG"] = "\(settings.runtimeDirectory)/login_debug.log"
-        // Per-prompt expect timeout; the watchdogs below derive from it.
+        // Per-prompt expect timeout and the starter's verify time; the
+        // watchdog derives from both.
         environment["HPC_TIMEOUT"] = String(HPCDefaults.loginPromptTimeout)
+        environment["HPC_VERIFY_TIMEOUT"] = String(HPCDefaults.loginVerifyTimeout)
         return environment
     }
 

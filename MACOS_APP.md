@@ -259,7 +259,7 @@ The sequence:
 
 There is no keepalive: nothing exercises, supervises or restarts a master, so a dead one can never turn into a reconnect loop.
 
-Each leg runs under a 240-second process watchdog (`HPCDefaults.loginWatchdog`, `HPC_TIMEOUT` plus 60 s), a backstop for a hung helper. The combined stdout and stderr of both legs is appended to the cluster's `login_debug.log`, and the expect helper writes its own event log to the same file. After sign-in, refreshes, terminals, file operations and `scancel` all multiplex over the cluster's socket and can never prompt. Their client options come from `SSHMuxOptions`: `-S` (or `-o ControlPath=` for scp), `User`, `BatchMode=yes`, `PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`, `ConnectTimeout=5` and `ControlMaster=no`. `runRemoteCommand` and `runTransfer` first run `requireLiveMaster` (`ssh -O check`, 5 s), because a dead master makes OpenSSH silently dial the host directly, bypassing the jump host.
+Each leg runs under a 330-second process watchdog (`HPCDefaults.loginWatchdog`: `HPC_TIMEOUT` plus `HPC_VERIFY_TIMEOUT` plus 60 s), a backstop for a hung helper. It outlasts the cluster leg's own worst case, so a push approved late and followed by a slow verify is never killed and taken for unanswered. If an automatic attempt was counted as a push that did not end in a session (unanswered, or approved and then failed) and the cluster is found live within 10 minutes, that push counts as the approved success it was (`AutoReconnectPolicy.lateSuccess`); a decline or a cancel is never lifted this way. The combined stdout and stderr of both legs is appended to the cluster's `login_debug.log`, and the expect helper writes its own event log to the same file. After sign-in, refreshes, terminals, file operations and `scancel` all multiplex over the cluster's socket and can never prompt. Their client options come from `SSHMuxOptions`: `-S` (or `-o ControlPath=` for scp), `User`, `BatchMode=yes`, `PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`, `ConnectTimeout=5` and `ControlMaster=no`. `runRemoteCommand` and `runTransfer` first run `requireLiveMaster` (`ssh -O check`, 5 s), because a dead master makes OpenSSH silently dial the host directly, bypassing the jump host.
 
 ### Environment contract (`HPC_*`)
 
@@ -281,6 +281,7 @@ Set by `MonitorService` for both legs and for adoption:
 | `HPC_REUSE_ONLY` | `1` only for adoption, otherwise `0`: adopt a healthy master or exit 4, with no password, teardown or Duo |
 | `HPC_LOGIN_DEBUG_LOG` | `.runtime/clusters/<id>/login_debug.log` |
 | `HPC_TIMEOUT` | `180`: the starter's deadline for connect, password and Duo (its default is 150), and the expect helper's per-prompt limit (its default is 120) |
+| `HPC_VERIFY_TIMEOUT` | `90`: how long the starter waits for a master that just authenticated to answer (its default is 90 too; set so the watchdog is derived from both) |
 | `HPC_SKIP_TARGET` | `1`, jump leg only |
 | `HPC_REPORT_DUO` | `1` for sign-ins (not adoption): each leg ends with one `HPC-DUO:` line (see below) |
 
@@ -288,7 +289,7 @@ The mode flags are always set explicitly, so values exported in the shell that l
 
 `hpc_stop_master.zsh` gets `HPC_PROJECT_ROOT`, `HPC_RUNTIME_DIR`, `HPC_CONTROL_PATH`, `HPC_HOSTNAME`, `HPC_USERNAME`, `HPC_TARGET_LABEL`, `HPC_USE_JUMP_HOST`, `HPC_JUMP_HOSTNAME`, `HPC_JUMP_CONTROL_PATH` (rash route only, as a guard: a control path equal to it is refused with exit 2) and `HPC_STOP_JUMP_IF_UNUSED` (always set; `1` only for a Disconnect that leaves the jump master unused).
 
-Honoured by the scripts but not set by the app: `HPC_JUMP_PROBE_TIMEOUT` (jump health probe, default 10 s), `HPC_VERIFY_TIMEOUT` (default 90 s), `HPC_SSH_VERBOSE=1` (`-vv` in the master log) and `HPC_DEBUG=1` (redacted askpass prompt log).
+Honoured by the scripts but not set by the app: `HPC_JUMP_PROBE_TIMEOUT` (jump health probe, default 10 s), `HPC_SSH_VERBOSE=1` (`-vv` in the master log) and `HPC_DEBUG=1` (redacted askpass prompt log).
 
 ### Shared jump master policy
 

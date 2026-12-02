@@ -372,6 +372,41 @@ struct AutoReconnectModelTests {
         #expect(AutoConnectStore(projectRoot: third.path).load().budget.unansweredInARow == 2)
     }
 
+    @Test("A session found live soon after an automatic attempt counted as unanswered was that push's success")
+    func lateSuccess() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        // The helper was given up on (a slow verify after a late approval).
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("watchdog"), duo: .unanswered)))
+        try await h.drop(.aire)
+        try await waitUntil("tried") { h.backend(.aire).loginCalls.count == 1 }
+        try await h.waitForChain()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        // The master came up after all: the next probe finds it.
+        h.clock.advance(60)
+        h.schedulers[.aire]!.fire()
+        try await waitUntil("live") { h.session(.aire).isLoggedIn }
+        await settle()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 0, "counted as the approved success it was")
+
+        // A cancel is never lifted this way.
+        let g = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { g.stop() }
+        try await g.start()
+        g.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("watchdog"), duo: .unanswered)))
+        try await g.drop(.aire)
+        try await waitUntil("tried") { g.backend(.aire).loginCalls.count == 1 }
+        try await g.waitForChain()
+        g.model.cancelLogins()
+        #expect(g.model.autoReconnect.budget.stop == .cancelled)
+        g.clock.advance(60)
+        g.schedulers[.aire]!.fire()
+        try await waitUntil("live") { g.session(.aire).isLoggedIn }
+        await settle()
+        #expect(g.model.autoReconnect.budget.stop == .cancelled)
+    }
+
     @Test("Clusters queued behind a push-free failure wait as long as it does, instead of repeating it at once")
     func notAttemptedTakeTheFailedWait() async throws {
         let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0), route: .rashJump)

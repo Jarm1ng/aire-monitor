@@ -116,6 +116,9 @@ struct CoreDefaultsTests {
         // A healthy collection or login must never be killed by its caller.
         #expect(HPCDefaults.collectorWatchdog > TimeInterval(HPCDefaults.collectorTimeout))
         #expect(HPCDefaults.loginWatchdog > TimeInterval(HPCDefaults.loginPromptTimeout))
+        // The cluster leg may take its whole prompt budget and then its whole
+        // verify time: a push approved late is not killed as unanswered.
+        #expect(HPCDefaults.loginWatchdog > TimeInterval(HPCDefaults.loginPromptTimeout + HPCDefaults.loginVerifyTimeout))
     }
 
     @Test("Refresh cadence and staleness thresholds are consistent")

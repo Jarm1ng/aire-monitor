@@ -161,11 +161,17 @@ public enum HPCDefaults {
     /// `HPC_TIMEOUT` for the login helpers: the starter's deadline for
     /// connect + password + Duo, and the expect helper's per-prompt limit.
     public static let loginPromptTimeout = 180
+    /// `HPC_VERIFY_TIMEOUT` for the target starter: how long a master that
+    /// just authenticated may take to answer before the sign-in fails.
+    public static let loginVerifyTimeout = 90
     /// The caller's watchdog, only a backstop for a hung helper: the helpers
-    /// enforce their own deadline, and a jump leg (per prompt) that ends near
-    /// its limit must not be killed while Duo is being approved. Sign-in can
-    /// be cancelled, so a generous margin costs little.
-    public static var loginWatchdog: TimeInterval { TimeInterval(loginPromptTimeout) + 60 }
+    /// enforce their own deadlines. It outlasts the cluster leg's own worst
+    /// case (connect, password and Duo within `loginPromptTimeout`, then up
+    /// to `loginVerifyTimeout` for the new master to answer), so a push
+    /// approved late, followed by a slow verify, is never killed and taken
+    /// for an unanswered one. Sign-in can be cancelled, so a generous
+    /// margin costs little.
+    public static var loginWatchdog: TimeInterval { TimeInterval(loginPromptTimeout + loginVerifyTimeout) + 60 }
     /// A snapshot older than this is no longer being refreshed by the app.
     public static let snapshotStaleAfter: TimeInterval = 30
     /// Age at which cached data is shown as old (red).
