@@ -687,6 +687,11 @@ struct AutoConnectState: Codable, Equatable {
     /// sign-in asks again by itself, across launches too, until a read
     /// finds the password or the user signs in.
     var keychainDenied = false
+    /// When this build last ran in this checkout (refreshed every few
+    /// minutes and at quit). At launch, files only the app writes that are
+    /// newer than this mean another build ran since (a rollback), so the
+    /// intents are stale.
+    var lastRunAt: Date?
 
     init() {}
 
@@ -695,6 +700,7 @@ struct AutoConnectState: Codable, Equatable {
         case intents
         case automaticSignInSince
         case keychainDenied
+        case lastRunAt
     }
 
     /// The budget and the in-flight marker are strict: one that is there
@@ -707,6 +713,29 @@ struct AutoConnectState: Codable, Equatable {
         intents = (try? container.decodeIfPresent([String: Intent].self, forKey: .intents)) ?? [:]
         automaticSignInSince = try container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
         keychainDenied = try container.decodeIfPresent(Bool.self, forKey: .keychainDenied) ?? false
+        lastRunAt = try? container.decodeIfPresent(Date.self, forKey: .lastRunAt)
+    }
+
+    /// How long after `lastRunAt` the app's own last writes may still land
+    /// (the heartbeat is refreshed every 5 minutes).
+    static let lastRunSlack: TimeInterval = 10 * 60
+
+    /// Whether another build (an older one after a rollback) ran in this
+    /// checkout since `lastRun`: a cluster's job-state baseline or history
+    /// log, which only the app writes (never the widget), changed later.
+    static func anotherAppRan(since lastRun: Date, projectRoot: String) -> Bool {
+        let clusters = URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/clusters")
+        let limit = lastRun.addingTimeInterval(lastRunSlack)
+        let manager = FileManager.default
+        for directory in (try? manager.contentsOfDirectory(atPath: clusters.path)) ?? [] {
+            for name in ["job_state.json", "snapshot_history.jsonl", "snapshot_history.json"] {
+                let path = clusters.appendingPathComponent(directory).appendingPathComponent(name).path
+                if let modified = (try? manager.attributesOfItem(atPath: path))?[.modificationDate] as? Date, modified > limit {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// What a record that exists but cannot be read loads as: stopped until

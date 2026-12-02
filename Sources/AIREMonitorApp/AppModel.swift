@@ -261,6 +261,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// relaunch does not ask again by itself either): new drops are held
     /// until a read finds the password or the user signs in.
     private var keychainDenied = false
+    /// This build's run heartbeat in this checkout (`AutoConnectState.lastRunAt`).
+    private var lastRunAt: Date?
     /// Whether the Mac is fully awake: false from "will sleep" until the
     /// full wake. A dark wake (Power Nap) posts no wake, so nothing
     /// automatic starts in one.
@@ -385,6 +387,15 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         autoReconnect = policy
         intents = autoConnectState.intents
+        if let lastRun = autoConnectState.lastRunAt,
+           !autoConnectState.intents.isEmpty,
+           AutoConnectState.anotherAppRan(since: lastRun, projectRoot: projectRoot) {
+            // Another build ran here since (a rollback): what it left signed
+            // in or signed out is unknown, so these intents count nothing.
+            Log.sharing.info("Another build of the app ran since this one last did: the clusters left signed in then count as no drop")
+            intents = [:]
+        }
+        lastRunAt = autoConnectState.lastRunAt
         keychainDenied = autoConnectState.keychainDenied
         keychainNeedsUser = autoConnectState.keychainDenied
         lastSavedAutoConnectState = autoConnectState
@@ -472,6 +483,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             session.start()
         }
         startHeartbeat()
+        noteRunning(force: true)
         notificationService.onAction = { [weak self] action in
             self?.handleNotificationAction(action)
         }
@@ -487,6 +499,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     func prepareForTermination() {
         isTerminating = true
         cancelLogins(byUser: false)
+        noteRunning(force: true)
         // `hpc-session` sees at once that nothing can sign in now.
         appStateChannel?.withdrawStatus()
         appStateChannel?.stop()
@@ -2046,6 +2059,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         state.intents = intents
         state.automaticSignInSince = automaticSignInSince
         state.keychainDenied = keychainDenied
+        state.lastRunAt = lastRunAt
         guard state != lastSavedAutoConnectState else {
             return true
         }
@@ -2888,6 +2902,18 @@ final class AppModel: ObservableObject, ClusterSessionHost {
 
     // MARK: - Widget lease heartbeat
 
+    /// Refreshes this build's run heartbeat at start, every 5 minutes and at
+    /// quit, so a later launch can tell whether another build ran in
+    /// between. The real clock: it is compared with files' modification
+    /// times.
+    private func noteRunning(force: Bool = false) {
+        let now = Date()
+        if force || lastRunAt.map({ now.timeIntervalSince($0) >= 5 * 60 }) ?? true {
+            lastRunAt = now
+            persistAutoConnectState()
+        }
+    }
+
     /// Paused and switched-off clusters never refresh, so their lease would
     /// expire and the widget would start collecting behind the user's back.
     private func startHeartbeat() {
@@ -2897,6 +2923,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 for session in self?.sessions ?? [] {
                     session.writeAppState()
                 }
+                self?.noteRunning()
             }
         }
         timer.tolerance = 5

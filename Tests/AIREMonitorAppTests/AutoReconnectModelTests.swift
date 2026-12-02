@@ -716,6 +716,39 @@ struct AutoReconnectModelTests {
         #expect(second.model.reconnectNext(for: .aire) == .waiting(.keychain))
     }
 
+    @Test("Clusters left signed in before another build ran here (a rollback) count as no drop")
+    func staleIntentsAfterRollback() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        try await waitUntil("intents written") { AutoConnectStore(projectRoot: root.path).load().intents.count == 2 }
+        first.stop()
+        var state = AutoConnectStore(projectRoot: root.path).load()
+        #expect(state.lastRunAt != nil, "this build's heartbeat")
+        // An older build ran here since this one last did: it refreshed, and
+        // only the app writes a cluster's history log.
+        state.lastRunAt = Date().addingTimeInterval(-3600)
+        try AutoConnectStore(projectRoot: root.path).save(state)
+        let history = root.clusterDirectory(.aire).appendingPathComponent("snapshot_history.jsonl").path
+        #expect(FileManager.default.fileExists(atPath: history))
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: history)
+
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore(projectRoot: root.path).load(),
+            start: at(2026, 12, 1, 11, 0),
+            live: false
+        )
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        await settle()
+        #expect(second.model.lastDrops.isEmpty, "no drop counted at launch")
+        #expect(second.backend(.aire).loginCalls.isEmpty)
+        #expect(second.backend(.calder).loginCalls.isEmpty)
+    }
+
     @Test("Relaunch: no drop for a cluster the user disconnected, or with signing in while away off")
     func relaunchNoDrop() async throws {
         let root = try TemporaryProjectRoot()

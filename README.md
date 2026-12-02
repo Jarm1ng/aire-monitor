@@ -175,6 +175,7 @@ cd aire-monitor
 The first build takes a few minutes. From then on, open **Leeds HPC Monitor** like any other app, from Launchpad, Spotlight or the Dock.
 - **Keep the checkout.** The installed app runs its helpers and keeps its data in the checkout, so leave the checkout where it is.
 - **Updating.** After a `git pull`, run `./scripts/install_app.sh` again. It replaces the app only when something changed. A running copy is asked to quit the normal way, so its quit prompt still protects running terminals and transfers.
+- **Going back to an older build** works, with two things to know. An older build drops the settings it does not know (**Also while I'm away**, quiet hours, the retry wait) the next time it saves its settings, so after coming back, check them on the Sessions card (or with `scripts/hpc-session auto-connect`). And clusters you left signed in before going back count as no drop when you return: the app sees that another build ran here meanwhile, so it signs nothing in by itself because of them.
 - **Install location.** Without write access to `/Applications` it installs into `~/Applications`. `HPC_INSTALL_DIR` picks another folder, and `--uninstall` removes the app.
 - **Old Dock or login-item entries.** One pinned before installing still starts the old `.runtime/AIREMonitorApp.app`; replace it with the installed app.
 - **Keychain prompt after rebuilds.** A self-signed code-signing certificate named `Leeds HPC Monitor Local` stops the prompt ([how](MACOS_APP.md#build-and-run)).
