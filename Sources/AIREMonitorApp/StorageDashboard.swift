@@ -191,7 +191,7 @@ struct StorageCard: View {
         // cards line up even when only some have a trend chart or file bar.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .groupSurface()
-        .animation(AppTheme.smoothEase, value: percent)
+        .animation(AppMotion.ease, value: percent)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.label) storage")
         .accessibilityValue(accessibilitySummary)

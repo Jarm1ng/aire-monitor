@@ -58,7 +58,7 @@ struct FilesDashboard: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(AppTheme.smoothEase, value: files.banner)
+        .animation(AppMotion.ease, value: files.banner)
         // ContentView keys each cluster's dashboard by cluster id, so this
         // also runs on every sidebar switch to this cluster.
         .onAppear {
@@ -199,7 +199,7 @@ struct FilesDashboard: View {
     /// over this cluster's session. The path is untrusted listing data and
     /// is single-quoted before interpolation.
     private func openPager(for path: String) {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             session.dashboard.selectedTab = .terminal
         }
         session.terminals.open(
@@ -485,7 +485,7 @@ struct FilesDashboard: View {
         }
         .padding(.horizontal, Spacing.group)
         .padding(.vertical, Spacing.item)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .materialBackground(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .transition(.opacity)
         .accessibilityLabel("Loading \(clusterName) directory listing")
     }
@@ -551,7 +551,7 @@ struct FilesDashboard: View {
                 }
                 .foregroundStyle(Color.accentColor.legibleText(in: colorScheme))
                 .padding(Spacing.groupLarge)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
+                .materialBackground(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
             }
             .allowsHitTesting(false)
             .transition(.opacity)
@@ -1175,7 +1175,7 @@ private struct ShortcutChip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
     }
@@ -1222,7 +1222,7 @@ private struct FilesBanner: View {
         .padding(.horizontal, Spacing.group)
         .padding(.vertical, Spacing.item)
         .groupSurface(padding: 0)
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(AppMotion.slide(.top))
         .accessibilityElement(children: .contain)
     }
 }

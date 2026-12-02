@@ -38,7 +38,7 @@ struct OverviewDashboard: View {
 
                 if !digest.attention.isEmpty {
                     OverviewAttentionPanel(lines: digest.attention, onOpen: openCluster)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(AppMotion.slide(.top))
                 }
 
                 jobsSection(digest)
@@ -55,9 +55,9 @@ struct OverviewDashboard: View {
             }
             .padding(Spacing.pageMargin)
         }
-        .animation(AppTheme.smoothEase, value: digest.reporting.count)
-        .animation(AppTheme.smoothEase, value: digest.attention.count)
-        .animation(AppTheme.smoothEase, value: showAllJobs)
+        .animation(AppMotion.ease, value: digest.reporting.count)
+        .animation(AppMotion.ease, value: digest.attention.count)
+        .animation(AppMotion.ease, value: showAllJobs)
         .sessionActionConfirmation($confirmation, model: model)
     }
 
@@ -253,7 +253,7 @@ private struct OverviewAttentionChip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .help(item.help)
         .accessibilityLabel(item.text)
         .accessibilityHint(item.help)
@@ -305,8 +305,8 @@ struct ClusterOverviewCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .groupSurface(padding: Spacing.groupLarge)
-        .animation(AppTheme.smoothEase, value: presentation.phase)
-        .animation(AppTheme.smoothEase, value: session.snapshot == nil)
+        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.ease, value: session.snapshot == nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.displayName) cluster")
     }
@@ -977,7 +977,7 @@ private struct OverviewStatTile<Accessory: View>: View {
         .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .groupSurface(padding: 0)
-        .animation(AppTheme.softSpring, value: value)
+        .animation(AppMotion.spring, value: value)
         .help(help ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
@@ -1159,7 +1159,7 @@ private struct OverviewClusterTag: View {
         .padding(.leading, Spacing.tight)
         .padding(.trailing, Spacing.item)
         .padding(.vertical, Spacing.tight)
-        .background(AppColor.groupFill(in: colorScheme), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .opacity(isMuted ? Opacity.solid : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(profile.displayName)
@@ -1394,7 +1394,7 @@ private struct OverviewJobRowButton<Content: View>: View {
             // Visual state only — see JobCard for why no NSCursor push.
             isHovered = hovering
         }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .contextMenu {
             Button("Open in \(entry.profile.displayName) dashboard") {
                 onOpen(entry)

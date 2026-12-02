@@ -354,7 +354,7 @@ struct ClusterStatusStrip: View {
                 clusterName: session.displayName,
                 onAction: perform
             )
-            .transition(.opacity.combined(with: .move(edge: .top)))
+            .transition(AppMotion.slide(.top))
         }
     }
 
@@ -429,7 +429,7 @@ struct StatusStripView: View {
 
                 if content.details != nil {
                     Button {
-                        withAnimation(AppTheme.smoothEase) {
+                        withAnimation(AppMotion.ease) {
                             showsDetails.toggle()
                         }
                     } label: {
@@ -458,7 +458,7 @@ struct StatusStripView: View {
                 .frame(maxHeight: 160)
                 .fixedSize(horizontal: false, vertical: true)
                 .groupSurface(padding: 0)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(AppMotion.slide(.top))
                 .accessibilityLabel("\(clusterName) status details")
             }
         }

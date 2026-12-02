@@ -180,13 +180,18 @@ enum AppColor {
     /// Your job on a node, your rows: the system accent colour.
     static let yours = Color.accentColor
 
-    // Surfaces
+    // Surfaces. Each fill is primary (black or white) at its level, one
+    // step stronger with Increase Contrast (`FillRole.level`): the colour
+    // resolves against the window's appearance, so every screen follows
+    // the setting without asking for it.
     /// A meter's empty track.
-    static let track = Color.primary.opacity(Opacity.track)
+    static let track = fill(.track)
     /// The hover fill on an interactive row or card.
-    static let hoverFill = Color.primary.opacity(Opacity.hover)
+    static let hoverFill = fill(.hover)
     /// A selected tab or row: neutral, never the cluster's colour.
-    static let selectionFill = Color.primary.opacity(Opacity.selection)
+    static let selectionFill = fill(.selection)
+    /// The fill of a group (`groupSurface`) and of a chip.
+    static let groupFill = fill(.group)
     /// A hairline (dividers, and the outline of a group with Increase
     /// Contrast).
     static let hairline = Color(nsColor: .separatorColor)
@@ -195,10 +200,173 @@ enum AppColor {
     /// An opaque fill standing in for a material (Reduce Transparency).
     static let opaqueBackground = Color(nsColor: .controlBackgroundColor)
 
-    /// The fill of a group (`groupSurface`).
-    static func groupFill(in scheme: ColorScheme) -> Color {
-        Color.primary.opacity(scheme == .dark ? Opacity.groupFillStrong : Opacity.groupFill)
+    /// `role`'s fill, resolved for the appearance it is drawn in.
+    static func fill(_ role: FillRole) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let look = AppearanceLook(appearance)
+            return NSColor(white: look.isDark ? 1 : 0, alpha: CGFloat(role.level(isDark: look.isDark, increasedContrast: look.increasedContrast)))
+        })
     }
+}
+
+/// The fills of the surfaces, by role.
+enum FillRole: CaseIterable {
+    case group
+    case hover
+    case track
+    case selection
+
+    /// Primary at this opacity: the standard level, or one step stronger
+    /// with Increase Contrast.
+    func level(isDark: Bool, increasedContrast: Bool) -> Double {
+        switch (self, increasedContrast) {
+        case (.group, false): return isDark ? Opacity.groupFillStrong : Opacity.groupFill
+        case (.group, true): return isDark ? Opacity.track : Opacity.groupFillStrong
+        case (.hover, false): return Opacity.hover
+        case (.hover, true): return Opacity.track
+        case (.track, false): return Opacity.track
+        case (.track, true): return Opacity.selection
+        case (.selection, false): return Opacity.selection
+        case (.selection, true): return Opacity.selectionStrong
+        }
+    }
+}
+
+/// The two settings an appearance carries for the tokens: dark or light,
+/// and whether Increase Contrast is on (the system then draws windows in
+/// a high-contrast appearance, which `bestMatch` reports).
+struct AppearanceLook: Equatable {
+    let isDark: Bool
+    let increasedContrast: Bool
+
+    static let names: [NSAppearance.Name] = [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
+
+    init(isDark: Bool, increasedContrast: Bool) {
+        self.isDark = isDark
+        self.increasedContrast = increasedContrast
+    }
+
+    init(_ appearance: NSAppearance) {
+        self.init(matching: appearance.bestMatch(from: Self.names) ?? .aqua)
+    }
+
+    /// The look of the appearance `bestMatch(from: names)` chose.
+    init(matching name: NSAppearance.Name) {
+        isDark = name == .darkAqua || name == .accessibilityHighContrastDarkAqua
+        increasedContrast = name == .accessibilityHighContrastAqua || name == .accessibilityHighContrastDarkAqua
+    }
+}
+
+// MARK: - Accessibility: contrast, transparency, motion
+
+/// Increase Contrast: groups gain a hairline in the separator colour; the
+/// fills step up through `FillRole`.
+enum ContrastRule {
+    /// Whether a group draws the hairline: with Increase Contrast, and only
+    /// for a group that draws a fill (not one inside another group).
+    static func groupDrawsOutline(contrast: ColorSchemeContrast, isInsideGroup: Bool) -> Bool {
+        contrast == .increased && !isInsideGroup
+    }
+}
+
+/// Reduce Transparency: a material (the sidebar, a floating readout or
+/// overlay) becomes an opaque fill.
+enum TransparencyRule {
+    enum Fill: Equatable {
+        case material
+        case opaque
+    }
+
+    static func backdrop(reduceTransparency: Bool) -> Fill {
+        reduceTransparency ? .opaque : .material
+    }
+}
+
+/// A material backdrop that turns opaque with Reduce Transparency.
+struct MaterialBackground<S: Shape>: ViewModifier {
+    let material: Material
+    let shape: S
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        switch TransparencyRule.backdrop(reduceTransparency: reduceTransparency) {
+        case .material:
+            content.background(material, in: shape)
+        case .opaque:
+            content.background(AppColor.opaqueBackground, in: shape)
+        }
+    }
+}
+
+extension View {
+    /// `material` behind the view, or an opaque fill with Reduce
+    /// Transparency.
+    func materialBackground<S: Shape>(_ material: Material, in shape: S) -> some View {
+        modifier(MaterialBackground(material: material, shape: shape))
+    }
+
+    /// `material` behind the whole view, or an opaque fill with Reduce
+    /// Transparency.
+    func materialBackground(_ material: Material) -> some View {
+        modifier(MaterialBackground(material: material, shape: Rectangle()))
+    }
+}
+
+/// The app's motion. With Reduce Motion, springs become no animation (a
+/// value just takes its new place), eases a short fade, and transitions
+/// fade without scaling or sliding. Views and actions read `spring`,
+/// `ease` and the transitions, which follow the system setting.
+enum AppMotion {
+    /// The spring a value settles with (a meter, a figure, a selection).
+    static func spring(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)
+    }
+
+    /// The ease of a state change (a section appearing, a hover).
+    static func ease(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.22)
+    }
+
+    /// How a view enters and leaves.
+    enum TransitionStyle: Equatable {
+        case fade
+        case scaleAndFade
+        case slideAndFade
+    }
+
+    /// The style used for `requested`: a plain fade with Reduce Motion.
+    static func transitionStyle(_ requested: TransitionStyle, reduceMotion: Bool) -> TransitionStyle {
+        reduceMotion ? .fade : requested
+    }
+
+    /// A view appearing or leaving with a slight scale.
+    static func scaleFade(scale: CGFloat, anchor: UnitPoint = .center, reduceMotion: Bool) -> AnyTransition {
+        transitionStyle(.scaleAndFade, reduceMotion: reduceMotion) == .fade
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: scale, anchor: anchor))
+    }
+
+    /// A view sliding in from an edge.
+    static func slideFade(_ edge: Edge, reduceMotion: Bool) -> AnyTransition {
+        transitionStyle(.slideAndFade, reduceMotion: reduceMotion) == .fade
+            ? .opacity
+            : .opacity.combined(with: .move(edge: edge))
+    }
+
+    /// The system's Reduce Motion setting.
+    @MainActor
+    static var reducesMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    @MainActor static var spring: Animation? { spring(reduceMotion: reducesMotion) }
+    @MainActor static var ease: Animation? { ease(reduceMotion: reducesMotion) }
+    /// Scale for a view that grows in: a meter segment, an empty state.
+    @MainActor static var appear: AnyTransition { scaleFade(scale: 0.97, reduceMotion: reducesMotion) }
+    /// A grid of cards growing in from its top edge.
+    @MainActor static var appearFromTop: AnyTransition { scaleFade(scale: 0.98, anchor: .top, reduceMotion: reducesMotion) }
+    @MainActor static func slide(_ edge: Edge) -> AnyTransition { slideFade(edge, reduceMotion: reducesMotion) }
 }
 
 // MARK: - Text contrast
@@ -276,7 +444,9 @@ extension Color {
     /// light mode. Fills, strokes, meters and icons keep the plain tint;
     /// only text needs this.
     func legibleText(in scheme: ColorScheme) -> Color {
-        if self == .primary {
+        // The text colours are legible as they are; making the secondary
+        // one opaque would turn it into the primary.
+        if self == .primary || self == AppColor.textPrimary || self == AppColor.textSecondary {
             return self
         }
         let isDark = scheme == .dark

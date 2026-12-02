@@ -49,15 +49,15 @@ struct ConnectionSidebar: View {
             .padding(Spacing.groupLarge)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(.thinMaterial)
+        .materialBackground(.thinMaterial)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(AppColor.hairline)
                 .frame(width: 1)
         }
-        .animation(AppTheme.smoothEase, value: model.isAnyLoginActive)
-        .animation(AppTheme.smoothEase, value: isEverythingLive)
-        .animation(AppTheme.smoothEase, value: model.offerToForgetSavedPassword)
+        .animation(AppMotion.ease, value: model.isAnyLoginActive)
+        .animation(AppMotion.ease, value: isEverythingLive)
+        .animation(AppMotion.ease, value: model.offerToForgetSavedPassword)
         .sessionActionConfirmation($confirmation, model: model)
     }
 
@@ -119,7 +119,7 @@ struct ConnectionSidebar: View {
     private var loginProgressBanners: some View {
         ForEach(model.sessions.filter { $0.isLoggingIn || $0.isLoginQueued }) { session in
             LoginProgressBanner(session: session, route: model.connectionRoute)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(AppMotion.slide(.top))
         }
     }
 
@@ -254,7 +254,7 @@ struct ConnectionSidebar: View {
 
             if model.offerToForgetSavedPassword {
                 forgetSavedPasswordPrompt
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(AppMotion.slide(.top))
             }
 
             if model.hasSavedPassword {
@@ -618,7 +618,7 @@ private struct SidebarSelectableRow<Content: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -916,11 +916,11 @@ private struct ClusterSessionPanel: View {
 
             if let error = session.errorMessage, !error.isEmpty {
                 ErrorBox(message: error)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(AppMotion.slide(.top))
             }
         }
         .groupSurface()
-        .animation(AppTheme.smoothEase, value: session.errorMessage)
+        .animation(AppMotion.ease, value: session.errorMessage)
     }
 }
 

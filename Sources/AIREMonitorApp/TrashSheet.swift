@@ -330,7 +330,7 @@ private struct TrashRunCard: View {
                 }
                 if run.items.count > Self.collapsedCount {
                     Button(isExpanded ? "Show fewer" : "Show \(run.items.count - Self.collapsedCount) more") {
-                        withAnimation(AppTheme.smoothEase) {
+                        withAnimation(AppMotion.ease) {
                             isExpanded.toggle()
                         }
                     }

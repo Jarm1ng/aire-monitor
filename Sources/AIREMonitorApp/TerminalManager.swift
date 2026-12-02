@@ -105,7 +105,7 @@ enum TerminalTheme {
     static let defaultFontSize: CGFloat = 13
     static let fontSizeRange: ClosedRange<CGFloat> = 9...22
 
-    /// Near-black with a cold blue-cyan cast, close to AppTheme glass in dark mode.
+    /// Near-black with a cold blue-cyan cast.
     static let background = NSColor(srgbRed: 0.043, green: 0.058, blue: 0.078, alpha: 1)
     static let foreground = NSColor(srgbRed: 0.85, green: 0.91, blue: 0.94, alpha: 1)
     static let caret = NSColor(srgbRed: 0.36, green: 0.82, blue: 0.94, alpha: 1)

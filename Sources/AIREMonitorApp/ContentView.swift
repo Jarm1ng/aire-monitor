@@ -183,8 +183,8 @@ struct ClusterDashboardView: View {
             }
         }
         .padding(Spacing.pageMargin)
-        .animation(AppTheme.smoothEase, value: showsTabs)
-        .animation(AppTheme.smoothEase, value: presentation.phase)
+        .animation(AppMotion.ease, value: showsTabs)
+        .animation(AppMotion.ease, value: presentation.phase)
         .sessionActionConfirmation($confirmation, model: model)
     }
 
@@ -218,7 +218,7 @@ struct ClusterDashboardView: View {
                     tab: dashboard.selectedTab,
                     onOpenShell: openShell,
                     onOpenFiles: {
-                        withAnimation(AppTheme.softSpring) {
+                        withAnimation(AppMotion.spring) {
                             dashboard.selectedTab = .files
                         }
                     }
@@ -353,7 +353,7 @@ struct ClusterDashboardView: View {
     // MARK: Cross-tab actions
 
     private func openShell() {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.focusOrOpenShell(settings: session.settings)
@@ -366,7 +366,7 @@ struct ClusterDashboardView: View {
             return
         }
         dashboard.selectedJob = nil
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .files
         }
         session.files.navigate(to: workDir)
@@ -375,7 +375,7 @@ struct ClusterDashboardView: View {
     /// Files tab → terminal: opens a shell landing in `path` (quoted inside
     /// `openShell(settings:startDirectory:)`).
     private func openShellSession(at path: String) {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openShell(settings: session.settings, startDirectory: path)
@@ -385,7 +385,7 @@ struct ClusterDashboardView: View {
     /// session. The remote path is untrusted listing data, so it is
     /// single-quoted before interpolation.
     private func openVimSession(for path: String) {
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.open(
@@ -399,7 +399,7 @@ struct ClusterDashboardView: View {
     /// stdout over this cluster's SSH session.
     private func openTailSession(for job: Job) {
         dashboard.selectedJob = nil
-        withAnimation(AppTheme.softSpring) {
+        withAnimation(AppMotion.spring) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openTail(job: job, settings: session.settings)
@@ -469,7 +469,7 @@ struct ClusterDashboardView: View {
             ClusterSessionMenu(model: model, session: session, confirmation: $confirmation)
                 .controlSize(.large)
         }
-        .animation(AppTheme.smoothEase, value: session.isRefreshing)
+        .animation(AppMotion.ease, value: session.isRefreshing)
     }
 
     private func refreshHelp(_ presentation: ClusterPresentation) -> String {
@@ -664,14 +664,14 @@ struct DashboardTabBar: View {
                     badge: badges[tab],
                     namespace: pillNamespace
                 ) {
-                    withAnimation(AppTheme.softSpring) {
+                    withAnimation(AppMotion.spring) {
                         selection = tab
                     }
                 }
             }
         }
         .padding(Spacing.tight)
-        .background(AppColor.groupFill(in: colorScheme), in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
+        .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
         .fixedSize()
     }
 
@@ -727,7 +727,7 @@ private struct DashboardTabPill: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .help(helpText)
     }
 
@@ -818,7 +818,7 @@ struct ConnectHeroView: View {
             Spacer(minLength: Spacing.section)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(AppTheme.smoothEase, value: presentation.phase)
+        .animation(AppMotion.ease, value: presentation.phase)
     }
 
     @ViewBuilder
@@ -930,7 +930,7 @@ struct ConnectHeroView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .chipSurface(horizontal: Spacing.groupLarge, vertical: Spacing.item)
-        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+        .transition(AppMotion.appear)
     }
 
     private func title(_ presentation: ClusterPresentation) -> String {

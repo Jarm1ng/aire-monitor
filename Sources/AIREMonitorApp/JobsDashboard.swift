@@ -72,7 +72,7 @@ struct JobsDashboard: View {
                 }
 
                 JobPulsePanel(profile: profile, rows: rows, summary: summary)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(AppMotion.slide(.top))
 
                 // Running first, then waiting, then held: the order every
                 // surface shares (HPCCore `jobDisplayOrder`), with headers so
@@ -110,10 +110,10 @@ struct JobsDashboard: View {
                 SectionHeader(title: "Job details", subtitle: pluralized(rows.count, "row"))
                 JobsTable(rows: rows)
                     .frame(height: 300)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(AppMotion.slide(.bottom))
             }
         }
-        .animation(AppTheme.smoothEase, value: showDetails)
+        .animation(AppMotion.ease, value: showDetails)
         .sheet(item: $selectedJob) { selected in
             // Always the current snapshot's version of the job, so a job that
             // started or finished while the sheet is open is shown as such.
@@ -663,7 +663,7 @@ struct JobCard: View, Equatable {
         // refresh, because SwiftUI never delivers the terminal
         // onHover(false).
         .groupSurface(isInteractive: true)
-        .animation(AppTheme.smoothEase, value: job.state)
+        .animation(AppMotion.ease, value: job.state)
     }
 
     /// "1 node", or "1 node per task" for an array remainder.
@@ -999,7 +999,7 @@ struct JobDetailView: View {
 
             Spacer(minLength: 0)
         }
-        .animation(AppTheme.smoothEase, value: cancelStatus)
+        .animation(AppMotion.ease, value: cancelStatus)
         .alert(cancelAlertTitle, isPresented: $showCancelConfirmation) {
             Button(job.isArrayRemainder ? "Keep tasks" : "Keep job", role: .cancel) {}
             Button(cancelButtonTitle, role: .destructive) {

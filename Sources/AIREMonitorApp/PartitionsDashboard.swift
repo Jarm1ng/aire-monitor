@@ -95,10 +95,10 @@ struct PartitionsDashboard: View {
                 SectionHeader(title: "Partition details", subtitle: pluralized(partitions.count, "row"))
                 PartitionsTable(partitions: partitions)
                     .frame(height: 300)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(AppMotion.slide(.bottom))
             }
         }
-        .animation(AppTheme.smoothEase, value: showDetails)
+        .animation(AppMotion.ease, value: showDetails)
     }
 }
 
@@ -570,7 +570,7 @@ struct PartitionPortfolioRow: View {
             }
         }
         .groupSurface(padding: Spacing.item)
-        .animation(AppTheme.smoothEase, value: group.totalNodes)
+        .animation(AppMotion.ease, value: group.totalNodes)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Partition \(group.name), \(group.role.title)")
         .accessibilityValue(accessibilityValue)
@@ -700,7 +700,7 @@ struct PartitionCard: View {
         // and bottom edge.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .groupSurface()
-        .animation(AppTheme.smoothEase, value: group.totalNodes)
+        .animation(AppMotion.ease, value: group.totalNodes)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Partition \(group.name)")
     }

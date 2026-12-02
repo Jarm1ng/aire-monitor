@@ -121,7 +121,7 @@ struct InfoChip: View {
         .font(AppFont.caption)
         .lineLimit(1)
         .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel)
-        .animation(AppTheme.smoothEase, value: value)
+        .animation(AppMotion.ease, value: value)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(value)
@@ -159,7 +159,7 @@ struct StalenessBadge: View {
         .chipSurface(vertical: Spacing.tight)
         .lineLimit(1)
         .fixedSize()
-        .animation(AppTheme.smoothEase, value: text)
+        .animation(AppMotion.ease, value: text)
         .help("Snapshot collected \(SlurmTimestamp.absoluteText(collectedAt))")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Snapshot age")
@@ -217,7 +217,7 @@ struct StatePill: View {
     var body: some View {
         let presentation = job.map(StatePillPresentation.init(job:)) ?? StatePillPresentation(raw: state, kind: kind)
         StatusDotLabel(text: presentation.label, color: presentation.color, glyph: presentation.flagGlyph)
-            .animation(AppTheme.smoothEase, value: state)
+            .animation(AppMotion.ease, value: state)
             .help(presentation.help)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("State")
@@ -397,7 +397,7 @@ struct MetricView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .groupSurface()
         .help(help ?? subtitle ?? "")
-        .animation(AppTheme.softSpring, value: value)
+        .animation(AppMotion.spring, value: value)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(subtitle.map { "\(value), \($0)" } ?? value)
@@ -477,14 +477,14 @@ struct SegmentedMeter: View {
                         Capsule()
                             .fill(segment.color)
                             .frame(width: width)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                            .transition(AppMotion.appear)
                     }
                 }
                 .clipShape(Capsule())
             }
         }
         .frame(height: height)
-        .animation(AppTheme.softSpring, value: total)
+        .animation(AppMotion.spring, value: total)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Distribution")
         .accessibilityValue(
@@ -540,7 +540,7 @@ struct CapsuleMeter: View {
             }
         }
         .frame(height: height)
-        .animation(AppTheme.softSpring, value: fraction)
+        .animation(AppMotion.spring, value: fraction)
         .accessibilityElement(children: .ignore)
         .accessibilityHidden(accessibilityLabel == nil)
         .accessibilityLabel(accessibilityLabel ?? "")
@@ -565,7 +565,7 @@ struct RingMeter: View {
                     .trim(from: 0, to: min(max(value, 0), 1))
                     .stroke(color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(AppTheme.softSpring, value: value)
+                    .animation(AppMotion.spring, value: value)
             }
             VStack(spacing: Spacing.hairline) {
                 Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? missingValuePlaceholder)
@@ -602,7 +602,7 @@ struct EmptyVisual: View {
         }
         .frame(maxWidth: .infinity, minHeight: 150)
         .groupSurface(padding: Spacing.groupLarge)
-        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+        .transition(AppMotion.appear)
         .accessibilityElement(children: .combine)
     }
 }

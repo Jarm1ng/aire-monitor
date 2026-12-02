@@ -40,8 +40,10 @@ struct DesignTokenTableTests {
 
     @Test("Group fill: primary at 4 % in light mode, 6 % in dark mode")
     func groupFill() {
-        #expect(AppColor.groupFill(in: .light) == Color.primary.opacity(0.04))
-        #expect(AppColor.groupFill(in: .dark) == Color.primary.opacity(0.06))
+        #expect(FillRole.group.level(isDark: false, increasedContrast: false) == 0.04)
+        #expect(FillRole.group.level(isDark: true, increasedContrast: false) == 0.06)
+        #expect(FillRole.hover.level(isDark: false, increasedContrast: false) == 0.05)
+        #expect(FillRole.track.level(isDark: true, increasedContrast: false) == 0.08)
     }
 
     @Test("Meters: 6 pt primary, 4 pt in rows")
@@ -196,5 +198,114 @@ struct DesignTokenSourceScanTests {
         for sample in clean {
             #expect(Self.scan(sample, file: "Sample.swift").isEmpty, "flagged: \(sample)")
         }
+    }
+}
+
+// MARK: - Accessibility switches
+
+@Suite("Design token accessibility switches")
+struct DesignTokenAccessibilityTests {
+    @Test("Reduce Motion: no springs, a short ease, transitions that only fade")
+    func reduceMotion() {
+        #expect(AppMotion.spring(reduceMotion: false) != nil)
+        #expect(AppMotion.spring(reduceMotion: true) == nil)
+        #expect(AppMotion.ease(reduceMotion: false) == .easeInOut(duration: 0.22))
+        #expect(AppMotion.ease(reduceMotion: true) == .easeInOut(duration: 0.12))
+        for style in [AppMotion.TransitionStyle.scaleAndFade, .slideAndFade, .fade] {
+            #expect(AppMotion.transitionStyle(style, reduceMotion: false) == style)
+            #expect(AppMotion.transitionStyle(style, reduceMotion: true) == .fade)
+        }
+    }
+
+    @Test("Reduce Transparency: materials become opaque fills")
+    func reduceTransparency() {
+        #expect(TransparencyRule.backdrop(reduceTransparency: false) == .material)
+        #expect(TransparencyRule.backdrop(reduceTransparency: true) == .opaque)
+    }
+
+    @Test("Increase Contrast: every fill one step stronger, and groups gain a hairline")
+    func increaseContrast() {
+        // (role, dark, standard, increased)
+        let table: [(FillRole, Bool, Double, Double)] = [
+            (.group, false, 0.04, 0.06), (.group, true, 0.06, 0.08),
+            (.hover, false, 0.05, 0.08), (.hover, true, 0.05, 0.08),
+            (.track, false, 0.08, 0.12), (.track, true, 0.08, 0.12),
+            (.selection, false, 0.12, 0.16), (.selection, true, 0.12, 0.16)
+        ]
+        for (role, isDark, standard, increased) in table {
+            #expect(role.level(isDark: isDark, increasedContrast: false) == standard, "\(role)")
+            #expect(role.level(isDark: isDark, increasedContrast: true) == increased, "\(role)")
+            #expect(Opacity.levels.contains(standard) && Opacity.levels.contains(increased))
+        }
+        #expect(ContrastRule.groupDrawsOutline(contrast: .increased, isInsideGroup: false))
+        #expect(!ContrastRule.groupDrawsOutline(contrast: .standard, isInsideGroup: false))
+        // A group inside a group draws nothing, not even the hairline.
+        #expect(!ContrastRule.groupDrawsOutline(contrast: .increased, isInsideGroup: true))
+    }
+
+    @Test("The appearance bestMatch reports reads as dark or light, standard or increased contrast")
+    func appearanceLook() throws {
+        #expect(AppearanceLook.names.map(AppearanceLook.init(matching:)) == [
+            AppearanceLook(isDark: false, increasedContrast: false),
+            AppearanceLook(isDark: true, increasedContrast: false),
+            AppearanceLook(isDark: false, increasedContrast: true),
+            AppearanceLook(isDark: true, increasedContrast: true)
+        ])
+        // The plain appearances, which a test can create (the system makes
+        // the high-contrast ones itself when Increase Contrast is on).
+        #expect(AppearanceLook(try #require(NSAppearance(named: .aqua))) == AppearanceLook(isDark: false, increasedContrast: false))
+        #expect(AppearanceLook(try #require(NSAppearance(named: .darkAqua))) == AppearanceLook(isDark: true, increasedContrast: false))
+    }
+
+    @Test("The fills resolve to primary at their level in light and dark")
+    func fillsResolvePerAppearance() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            let isDark = name == .darkAqua
+            for (role, color) in [(FillRole.group, AppColor.groupFill), (.hover, AppColor.hoverFill), (.track, AppColor.track), (.selection, AppColor.selectionFill)] {
+                var resolved: NSColor?
+                appearance.performAsCurrentDrawingAppearance {
+                    resolved = NSColor(color).usingColorSpace(.genericGray)
+                }
+                let fill = try #require(resolved)
+                let expected = role.level(isDark: isDark, increasedContrast: false)
+                #expect(abs(Double(fill.alphaComponent) - expected) < 0.001, "\(role) in \(name.rawValue)")
+                #expect(abs(Double(fill.whiteComponent) - (isDark ? 1 : 0)) < 0.001, "\(role) in \(name.rawValue)")
+            }
+        }
+    }
+
+    @Test("Tinted text reads at 4.5:1 or better on the selection fill, in both schemes")
+    func tintedTextContrast() {
+        let tints: [Color] = [.green, .orange, .red, .gray, .yellow, .blue, .accentColor, AppColor.inUse, AppColor.partlyInUse, AppColor.idle, AppColor.yours]
+        for isDark in [false, true] {
+            let scheme: ColorScheme = isDark ? .dark : .light
+            let background = TextContrast.background(isDark: isDark)
+            for tint in tints {
+                let text = TextContrast.resolved(tint.legibleText(in: scheme), isDark: isDark)
+                #expect(text.alphaComponent == 1, "text is never translucent")
+                let ratio = TextContrast.ratio(TextContrast.composite(text, over: background), background)
+                #expect(ratio >= TextContrast.minimum, "\(tint) in \(scheme): \(ratio)")
+            }
+        }
+    }
+
+    @Test("Secondary text reads at 4.5:1 or better on the selection fill, in both schemes")
+    func secondaryTextContrast() {
+        for isDark in [false, true] {
+            let background = TextContrast.background(isDark: isDark)
+            let text = TextContrast.resolved(AppColor.textSecondary, isDark: isDark)
+            let ratio = TextContrast.ratio(TextContrast.composite(text, over: background), background)
+            #expect(ratio >= TextContrast.minimum, "\(isDark ? "dark" : "light"): \(ratio)")
+        }
+        // Passed through legibleText unchanged: made opaque it would read
+        // as primary text.
+        #expect(AppColor.textSecondary.legibleText(in: .light) == AppColor.textSecondary)
+        #expect(AppColor.textSecondary.legibleText(in: .dark) == AppColor.textSecondary)
+        // The system's own secondary colour misses it in light mode, which
+        // is why AppColor.textSecondary exists.
+        let background = TextContrast.background(isDark: false)
+        let system = TextContrast.resolved(.secondary, isDark: false)
+        #expect(TextContrast.ratio(TextContrast.composite(system, over: background), background) < TextContrast.minimum)
     }
 }

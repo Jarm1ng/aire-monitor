@@ -56,7 +56,7 @@ struct TerminalDashboard: View {
                     onCloseTails: { manager.closeRunningTails() },
                     onDismiss: { manager.dismissNotice() }
                 )
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(AppMotion.slide(.top))
             }
 
             if let terminal = manager.activeSession {
@@ -77,8 +77,8 @@ struct TerminalDashboard: View {
             quickCommandRow
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(AppTheme.smoothEase, value: manager.sessions.isEmpty)
-        .animation(AppTheme.smoothEase, value: manager.notice)
+        .animation(AppMotion.ease, value: manager.sessions.isEmpty)
+        .animation(AppMotion.ease, value: manager.notice)
         // Keyed by cluster: the same view slot is reused when the sidebar
         // switches clusters, so plain onAppear would miss that switch and
         // leave this cluster's terminals at a stale text size.
@@ -103,7 +103,7 @@ struct TerminalDashboard: View {
             }
             .padding(.vertical, Spacing.hairline)
         }
-        .animation(AppTheme.softSpring, value: manager.sessions.count)
+        .animation(AppMotion.spring, value: manager.sessions.count)
         .accessibilityLabel("\(clusterName) terminal sessions")
     }
 
@@ -224,8 +224,8 @@ private struct TerminalSessionPane: View {
         }
         // Terminals want space: minimal padding around the terminal.
         .groupSurface(padding: Spacing.item)
-        .animation(AppTheme.smoothEase, value: session.status)
-        .animation(AppTheme.smoothEase, value: session.isConnectionStalled)
+        .animation(AppMotion.ease, value: session.status)
+        .animation(AppMotion.ease, value: session.isConnectionStalled)
     }
 
     private struct StatusBarContent {
@@ -284,7 +284,7 @@ private struct TerminalSessionPane: View {
         .padding(.vertical, Spacing.iconToLabel)
         .groupSurface(padding: 0)
         .help(presentation.help)
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .transition(AppMotion.slide(.bottom))
         // .contain (not .combine) keeps the button its own element, so
         // VoiceOver can reach Restart/Retry directly.
         .accessibilityElement(children: .contain)
@@ -357,7 +357,7 @@ private struct SessionPill: View {
         .padding(.vertical, Spacing.tight)
         .background {
             RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .fill(isActive ? AppColor.selectionFill : AppColor.groupFill(in: colorScheme))
+                .fill(isActive ? AppColor.selectionFill : AppColor.groupFill)
             if isHovered, !isActive {
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(AppColor.hoverFill)
@@ -367,8 +367,8 @@ private struct SessionPill: View {
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .help("\(session.title) on \(session.clusterName) — \(presentation.label). \(presentation.help)")
-        .animation(AppTheme.smoothEase, value: isActive)
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isActive)
+        .animation(AppMotion.ease, value: isHovered)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Session \(session.title) on \(session.clusterName), \(presentation.label)")
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
@@ -489,7 +489,7 @@ private struct QuickCommandChip: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppTheme.smoothEase, value: isHovered)
+        .animation(AppMotion.ease, value: isHovered)
         .accessibilityLabel(title)
         .accessibilityHint(accessibilityHint)
     }

@@ -34,11 +34,11 @@ struct FileActivityStrip: View {
                     }
                     .padding(.vertical, Spacing.hairline)
                 }
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(AppMotion.slide(.bottom))
                 .accessibilityLabel("File transfers and background operations")
             }
         }
-        .animation(AppTheme.smoothEase, value: isEmpty)
+        .animation(AppMotion.ease, value: isEmpty)
     }
 }
 

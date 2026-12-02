@@ -66,10 +66,10 @@ struct NodesDashboard: View {
                 SectionHeader(title: "Node details", subtitle: pluralized(visibleNodes.count, "row"))
                 NodesTable(nodes: visibleNodes, coverage: coverage)
                     .frame(height: 320)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(AppMotion.slide(.bottom))
             }
         }
-        .animation(AppTheme.smoothEase, value: showDetails)
+        .animation(AppMotion.ease, value: showDetails)
         .onChange(of: grouping.availableFilters) { newFilters in
             // A refresh can empty the group the user selected (e.g. the last
             // unclassified node disappears while "Other" is active); clamp
@@ -703,7 +703,7 @@ struct GPUFleetPanel: View {
             .frame(minWidth: 200, idealWidth: 310, maxWidth: 310)
         }
         .groupSurface()
-        .animation(AppTheme.smoothEase, value: fleet)
+        .animation(AppMotion.ease, value: fleet)
     }
 
     /// "73 of 84 L40S allocated"; for several models "31 of 59 GPUs
@@ -846,7 +846,7 @@ struct GPUFleetBar: View {
                 .clipShape(Capsule())
             }
             .frame(height: MeterSize.primary)
-            .animation(AppTheme.softSpring, value: pool)
+            .animation(AppMotion.spring, value: pool)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.group) {
@@ -984,7 +984,7 @@ struct GPUNodeHeatmap: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(node.node)
                     .accessibilityValue(cellHelp(node, category: category))
-                    .animation(AppTheme.smoothEase, value: node.state)
+                    .animation(AppMotion.ease, value: node.state)
             }
         }
     }
@@ -1111,7 +1111,7 @@ struct NodeSection: View {
                         }
                     }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                .transition(AppMotion.appearFromTop)
             }
         }
     }
@@ -1234,7 +1234,7 @@ struct GPUNodeCard: View {
         .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .nodeCardChrome(highlighted: hasUserJob)
-        .animation(AppTheme.smoothEase, value: node)
+        .animation(AppMotion.ease, value: node)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(model) node \(node.node)")
     }
@@ -1335,8 +1335,8 @@ struct GeneralNodeCard: View {
         .padding(Spacing.group)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .nodeCardChrome(highlighted: hasUserJob)
-        .animation(AppTheme.smoothEase, value: cpuRatio)
-        .animation(AppTheme.smoothEase, value: node.state)
+        .animation(AppMotion.ease, value: cpuRatio)
+        .animation(AppMotion.ease, value: node.state)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(NodeGrouping.shortNoun(for: style)) node \(node.node)")
     }

@@ -2,11 +2,8 @@ import HPCCore
 import AppKit
 import SwiftUI
 
-/// The app's animations. Colours, sizes and type live in DesignTokens.swift.
-enum AppTheme {
-    static let softSpring = Animation.spring(response: 0.32, dampingFraction: 0.86)
-    static let smoothEase = Animation.easeInOut(duration: 0.22)
-}
+// The app's shared surfaces and marks, built from the tokens in
+// DesignTokens.swift.
 
 /// The plain window background behind every page and sheet.
 struct DashboardBackdrop: View {
@@ -30,7 +27,8 @@ extension EnvironmentValues {
 }
 
 /// The one container style, a "group": a plain fill (`AppColor.groupFill`)
-/// at radius 10, and no stroke, gradient, shadow, tint or hover scale. A
+/// at radius 10, and no stroke (a hairline with Increase Contrast),
+/// gradient, shadow, tint or hover scale. A
 /// group inside a group draws nothing but its padding, so a card never
 /// shows inside a card: the inner one reads as part of the outer one,
 /// separated by spacing and dividers. Hover on an interactive group adds
@@ -40,7 +38,7 @@ struct GroupSurface: ViewModifier {
     let isInteractive: Bool
 
     @Environment(\.isInsideGroup) private var isInsideGroup
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
@@ -50,10 +48,16 @@ struct GroupSurface: ViewModifier {
             .environment(\.isInsideGroup, true)
             .background {
                 if !isInsideGroup {
-                    shape.fill(AppColor.groupFill(in: colorScheme))
+                    shape.fill(AppColor.groupFill)
                 }
                 if isInteractive, isHovered {
                     shape.fill(AppColor.hoverFill)
+                }
+            }
+            .overlay {
+                // Increase Contrast: a hairline in the separator colour.
+                if ContrastRule.groupDrawsOutline(contrast: contrast, isInsideGroup: isInsideGroup) {
+                    shape.strokeBorder(AppColor.hairline, lineWidth: 1)
                 }
             }
             .contentShape(shape)
@@ -96,7 +100,7 @@ struct ChipSurface: ViewModifier {
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .background {
-                shape.fill(isSelected ? AppColor.selectionFill : AppColor.groupFill(in: colorScheme))
+                shape.fill(isSelected ? AppColor.selectionFill : AppColor.groupFill)
                 if isHovered {
                     shape.fill(AppColor.hoverFill)
                 }
@@ -191,7 +195,7 @@ struct AppLogoMark: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(AppColor.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AppColor.groupFill(in: colorScheme))
+                    .background(AppColor.groupFill)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))

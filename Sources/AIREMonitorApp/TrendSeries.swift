@@ -508,7 +508,7 @@ private struct TrendHoverLayer: View {
                     .font(AppFont.caption.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, Spacing.iconToLabel)
                     .padding(.vertical, Spacing.tight)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                    .materialBackground(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     .fixedSize()
                     .position(
                         x: min(max(pointX, plot.minX + 44), plot.maxX - 44),
