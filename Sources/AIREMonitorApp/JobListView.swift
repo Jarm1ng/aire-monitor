@@ -479,14 +479,18 @@ struct JobListRows<Menu: View>: View {
 
 // MARK: - Context menu
 
-/// The row's menu: copy the id, tail the output, browse the working
-/// directory, cancel. Disabled the way the inspector's buttons are.
+/// The row's menu: first the job it acts on ("name · id"), then copy the
+/// id, tail the output, browse the working directory, cancel. Disabled the
+/// way the inspector's buttons are.
 struct JobRowMenu: View {
     let item: JobListItem
     let actions: JobActions
 
     var body: some View {
         let job = item.job
+        // What the menu acts on: a menu's text line is shown, not chosen.
+        Text(JobListFormat.menuTitle(for: job))
+        Divider()
         Button("Copy Job ID") {
             JobActions.copy(job.jobId)
         }

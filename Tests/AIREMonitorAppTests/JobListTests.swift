@@ -285,6 +285,18 @@ struct JobListColumnTests {
 
 @Suite("Job list: row wording")
 struct JobListRowTests {
+    @Test("The row menu starts with the job it acts on, a long name shortened in its middle")
+    func menuTitle() {
+        #expect(JobListFormat.menuTitle(for: running("8248307", name: "train-llama")) == "train-llama · 8248307")
+        #expect(JobListFormat.menuTitle(for: Job(jobId: "12", state: "RUNNING", reasonOrNodeList: "gpu001")) == "Job 12")
+        let long = running("9", name: "sweep-baseline-lr0.001-batch256-seed42-epochs300-score")
+        let title = JobListFormat.menuTitle(for: long)
+        #expect(title == "sweep-baseline-lr0.0…d42-epochs300-score · 9")
+        #expect(title.count == 40 + " · 9".count)
+        #expect(JobListFormat.middleShortened("abcdef", to: 6) == "abcdef")
+        #expect(JobListFormat.middleShortened("abcdefg", to: 6) == "abc…fg")
+    }
+
     @Test("A state word that only repeats its section's header is not toned")
     func stateWordTone() {
         let list = items([

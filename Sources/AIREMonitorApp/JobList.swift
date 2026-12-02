@@ -676,6 +676,26 @@ enum JobListNavigation {
 // MARK: - Wording
 
 enum JobListFormat {
+    /// The row menu's first line, naming the job it acts on (a right-click
+    /// does not select the row): "name · id", a long name shortened in its
+    /// middle, as the row shortens it, so the menu keeps a menu's width.
+    static func menuTitle(for job: Job, maxNameLength: Int = 40) -> String {
+        guard !job.name.isEmpty else {
+            return "Job \(job.displayJobID)"
+        }
+        return "\(middleShortened(job.name, to: maxNameLength)) · \(job.displayJobID)"
+    }
+
+    /// At most `limit` characters, the middle replaced by an ellipsis:
+    /// both ends of a pipeline's name survive ("sweep-baseli…-score").
+    static func middleShortened(_ text: String, to limit: Int) -> String {
+        guard text.count > limit, limit > 2 else {
+            return text
+        }
+        let kept = limit - 1
+        return String(text.prefix(kept - kept / 2)) + "…" + String(text.suffix(kept / 2))
+    }
+
     /// A compact duration for rows and figures: "45 s", "37 min",
     /// "23 h 21" (hours and minutes), "1 day 4 h", "3 days".
     static func duration(seconds total: Int) -> String {
