@@ -178,6 +178,28 @@ struct QuietHours: Equatable, Codable, Sendable {
         }.min()
     }
 
+    /// When the first quiet stretch that is under way at `from`, or begins
+    /// before or at `to`, ends; nil when none touches that interval. Quiet
+    /// hours begin and end on whole minutes, so every minute boundary in
+    /// between is looked at: a window shorter than the interval is never
+    /// stepped over.
+    func end(ofStretchTouching from: Date, through to: Date, calendar: Calendar) -> Date? {
+        guard isEffective else {
+            return nil
+        }
+        if let end = end(after: from, calendar: calendar) {
+            return end
+        }
+        var minute = calendar.dateInterval(of: .minute, for: from)?.end ?? from.addingTimeInterval(60)
+        while minute <= to {
+            if let end = end(after: minute, calendar: calendar) {
+                return end
+            }
+            minute = minute.addingTimeInterval(60)
+        }
+        return nil
+    }
+
     /// "00:00" for a minute of the day, in the 24-hour form the card uses.
     static func clockText(_ minute: Int) -> String {
         String(format: "%02d:%02d", clamped(minute) / 60, clamped(minute) % 60)
@@ -1422,9 +1444,9 @@ struct AutoReconnectPolicy: Equatable {
         }
         // A sign-in started just before quiet hours could still push well
         // into them (the rash leg, then the cluster's): none starts in the
-        // last `quietHoursLead` before they begin either.
-        if let quietEnd = quietHours?.end(after: start, calendar: context.calendar)
-            ?? quietHours?.end(after: start.addingTimeInterval(Self.quietHoursLead), calendar: context.calendar) {
+        // last `quietHoursLead` before they begin either. The whole interval
+        // counts, so a window shorter than the lead is not stepped over.
+        if let quietEnd = quietHours?.end(ofStretchTouching: start, through: start.addingTimeInterval(Self.quietHoursLead), calendar: context.calendar) {
             start = quietEnd
             reason = .quietHours
         }

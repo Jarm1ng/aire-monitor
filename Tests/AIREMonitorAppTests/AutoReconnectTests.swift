@@ -1086,6 +1086,38 @@ struct AutoReconnectTransitionTests {
         #expect(restored.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
     }
 
+    @Test("The 10 minutes before quiet hours are looked at whole: a window shorter than that is never stepped over")
+    func preQuietMarginWhole() {
+        let short = QuietHours(isEnabled: true, start: 2 * 60, end: 2 * 60 + 5)
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: at(2026, 12, 2, 1, 0))
+        // 01:57: 02:00-02:05 lies inside the next 10 minutes.
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 1, 57), quiet: short))
+            == .blocked(.quietHours, until: at(2026, 12, 2, 2, 5)))
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 1, 50), quiet: short))
+            == .blocked(.quietHours, until: at(2026, 12, 2, 2, 5)))
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 1, 49), quiet: short)) == .allowed)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 2, 5), quiet: short)) == .allowed)
+        // Every window and minute: allowed only with no quiet minute in the
+        // next 10 (counted independently, minute by minute).
+        var rng = LCG(state: 5)
+        for _ in 0..<400 {
+            let quiet = QuietHours(isEnabled: true, start: rng.int(0...1439), end: rng.int(0...1439))
+            let now = at(2026, 12, 2, 0, 0).addingTimeInterval(TimeInterval(rng.int(0...(2 * 1440)) * 60 + rng.int(0...59)))
+            var fresh = AutoReconnectPolicy()
+            fresh.sessionDropped(.aire, at: now.addingTimeInterval(-3600))
+            let quietSoon = (0...10).contains { minutes in
+                quiet.contains(now.addingTimeInterval(TimeInterval(minutes * 60)), calendar: london)
+            } || quiet.contains(now, calendar: london)
+            let gate = fresh.mayStartAutomaticPush(for: .aire, in: away(now, quiet: quiet))
+            if quietSoon {
+                #expect(gate != .allowed, "\(quiet) at \(now)")
+            } else {
+                #expect(gate == .allowed, "\(quiet) at \(now)")
+            }
+        }
+    }
+
     @Test("Nothing automatic starts while the Mac sleeps or is in a dark wake")
     func asleep() {
         var policy = AutoReconnectPolicy()
