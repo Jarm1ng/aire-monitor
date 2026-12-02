@@ -252,6 +252,99 @@ struct SessionSharingTests {
         #expect(SessionSharing.pathKind(sandbox.file("ctl/aire.sock")) == .missing)
     }
 
+    @Test("A socket answers, is gone (missing, or nothing listening) or cannot be told (no permission)")
+    func socketStates() throws {
+        let sandbox = try SocketSandbox()
+        let socket = try sandbox.listen("ctl/aire-abc.sock")
+        #expect(SessionSharing.socketState(socket) == .answers)
+        #expect(chmod(socket, 0) == 0)
+        #expect(SessionSharing.socketState(socket) == .unknown, "a socket that cannot be opened may still have a master behind it")
+        #expect(!SessionSharing.socketAnswers(socket))
+        #expect(chmod(socket, 0o600) == 0)
+        sandbox.kill("ctl/aire-abc.sock")
+        #expect(SessionSharing.socketState(socket) == .gone, "nothing listening: a dead master's leftover")
+        sandbox.stop("ctl/aire-abc.sock")
+        #expect(SessionSharing.socketState(socket) == .gone, "no socket at all")
+    }
+
+    @Test("Links to a master that does not answer but is not proven gone stay; once it is gone they go")
+    func keepsLinksUntilProvenGone() throws {
+        let sandbox = try SocketSandbox()
+        let socket = try sandbox.listen("ctl/aire-abc.sock")
+        let masters = [master("aire", host: "aire.leeds.ac.uk", socket: socket)]
+        let aliases = [alias("aire", host: "aire.leeds.ac.uk", controlPath: sandbox.file("control/a.sock"))]
+        let first = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: [:], share: true)
+        #expect(first.owned.count == 2)
+
+        // The socket cannot be opened (a permission): the master may be
+        // fine, so nothing is removed. It is not reported live either.
+        #expect(chmod(socket, 0) == 0)
+        let unsure = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: first.owned, share: true)
+        #expect(unsure.owned == first.owned)
+        #expect(unsure.sessions.isEmpty)
+        #expect(sandbox.readLink("control/a.sock") == socket)
+        #expect(sandbox.readLink("ctl/aire.sock") == socket)
+
+        // Answering again: the same links, reported live.
+        #expect(chmod(socket, 0o600) == 0)
+        let back = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: unsure.owned, share: true)
+        #expect(back.owned == first.owned)
+        #expect(back.sessions.count == 1)
+
+        // Proven gone (nothing listens): the links go.
+        sandbox.kill("ctl/aire-abc.sock")
+        let gone = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: back.owned, share: true)
+        #expect(gone.owned.isEmpty)
+        #expect(SessionSharing.pathKind(sandbox.file("control/a.sock")) == .missing)
+        #expect(SessionSharing.pathKind(sandbox.file("ctl/aire.sock")) == .missing)
+    }
+
+    @Test("A master no longer offered, or sharing off, loses its links whatever its socket says")
+    func unofferedOrOffRemovesUnsureLinks() throws {
+        let sandbox = try SocketSandbox()
+        let socket = try sandbox.listen("ctl/aire-abc.sock")
+        let masters = [master("aire", host: "aire.leeds.ac.uk", socket: socket)]
+        let aliases = [alias("aire", host: "aire.leeds.ac.uk", controlPath: sandbox.file("control/a.sock"))]
+        let first = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: [:], share: true)
+        #expect(chmod(socket, 0) == 0)
+        defer { chmod(socket, 0o600) }
+        // Signed out (the app no longer offers it): its links go.
+        let signedOut = SessionSharing.reconcile(masters: [], aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: first.owned, share: true)
+        #expect(signedOut.owned.isEmpty)
+        #expect(SessionSharing.pathKind(sandbox.file("ctl/aire.sock")) == .missing)
+
+        #expect(chmod(socket, 0o600) == 0)
+        let again = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: [:], share: true)
+        #expect(again.owned.count == 2)
+        #expect(chmod(socket, 0) == 0)
+        let off = SessionSharing.reconcile(masters: masters, aliases: aliases, linkDirectory: sandbox.file("ctl"), owned: again.owned, share: false)
+        #expect(off.owned.isEmpty)
+        #expect(SessionSharing.pathKind(sandbox.file("control/a.sock")) == .missing)
+        #expect(SessionSharing.pathKind(sandbox.file("ctl/aire.sock")) == .missing)
+    }
+
+    @Test("A socket on an alias that cannot be told gone is never deleted")
+    func keepsUncheckableAliasSocket() throws {
+        let sandbox = try SocketSandbox()
+        let socket = try sandbox.listen("ctl/aire-abc.sock")
+        let theirs = try sandbox.listen("control/own.sock")
+        #expect(chmod(theirs, 0) == 0)
+        defer { chmod(theirs, 0o600) }
+        let outcome = SessionSharing.reconcile(
+            masters: [master("aire", host: "aire.leeds.ac.uk", socket: socket)],
+            aliases: [alias("aire", host: "aire.leeds.ac.uk", controlPath: theirs)],
+            linkDirectory: sandbox.file("ctl"),
+            owned: [:],
+            share: true
+        )
+        #expect(SessionSharing.pathKind(theirs) == .socket)
+        guard case .heldByOtherSession = outcome.aliases.first?.state else {
+            Issue.record("a socket that cannot be checked is held, not replaced")
+            return
+        }
+        #expect(outcome.owned.keys.sorted() == [sandbox.file("ctl/aire.sock")])
+    }
+
     @Test("The service persists its manifest beside the links and reads it back")
     func serviceManifest() async throws {
         let sandbox = try SocketSandbox()

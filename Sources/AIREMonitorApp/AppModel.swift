@@ -729,8 +729,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         autoReconnect.forget(id)
         lastDrops[id] = nil
         dropIdentities[id] = nil
-        Task {
+        Task { [weak self] in
             await session.disconnect(stopJumpIfUnused: stopJump)
+            // A cluster that had dropped changes no published state here,
+            // yet its links (kept while its master might answer) go now.
+            self?.scheduleSharingPass()
         }
     }
 
@@ -1869,31 +1872,39 @@ final class AppModel: ObservableObject, ClusterSessionHost {
 
     // MARK: - Shared sessions, drops and automatic sign-in
 
-    /// Every live master other programs may ride: each live cluster's own,
-    /// and on the rash route the shared jump master (as "rash").
+    /// Every master other programs may ride: each live cluster's own, and
+    /// on the rash route the shared jump master (as "rash"). A cluster that
+    /// dropped (not signed out, nor moved to another route) is listed with
+    /// the identity it dropped from: its master may still answer (a drop
+    /// the app saw wrongly), and then everything riding it keeps its links.
+    /// The sharing pass links only masters that answer and removes links
+    /// only for masters proven gone (`SessionSharing.reconcile`). Live
+    /// clusters come first, so an alias two masters could serve rides the
+    /// live one.
     var sharedMasters: [SharedMaster] {
         var masters: [SharedMaster] = []
-        for session in enabledSessions where session.isLoggedIn {
-            guard let live = session.activeConnection else {
+        let ordered = enabledSessions.filter(\.isLoggedIn) + enabledSessions.filter { !$0.isLoggedIn }
+        for session in ordered {
+            guard let identity = session.isLoggedIn ? session.activeConnection : session.droppedIdentity else {
                 continue
             }
             masters.append(SharedMaster(
                 name: session.id.rawValue,
                 displayName: session.displayName,
-                hostname: live.hostname,
-                username: live.username,
-                socketPath: live.controlPath
+                hostname: identity.hostname,
+                username: identity.username,
+                socketPath: identity.controlPath
             ))
-            if live.useJumpHost, !live.jumpControlPath.isEmpty,
-               !masters.contains(where: { $0.socketPath == live.jumpControlPath }) {
-                let label = live.jumpHostname.split(separator: ".").first.map(String.init) ?? ""
+            if identity.useJumpHost, !identity.jumpControlPath.isEmpty,
+               !masters.contains(where: { $0.socketPath == identity.jumpControlPath }) {
+                let label = identity.jumpHostname.split(separator: ".").first.map(String.init) ?? ""
                 let usable = SessionSharing.isLiteralAlias(label) && !masters.contains { $0.name == label }
                 masters.append(SharedMaster(
                     name: usable ? label : "jump",
-                    displayName: label.isEmpty ? live.jumpHostname : label,
-                    hostname: live.jumpHostname,
-                    username: live.username,
-                    socketPath: live.jumpControlPath
+                    displayName: label.isEmpty ? identity.jumpHostname : label,
+                    hostname: identity.jumpHostname,
+                    username: identity.username,
+                    socketPath: identity.jumpControlPath
                 ))
             }
         }
@@ -1909,6 +1920,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             sharingTriggers.append(session.$isLoggedIn.map { _ in () }.eraseToAnyPublisher())
             sharingTriggers.append(session.$activeConnection.map { _ in () }.eraseToAnyPublisher())
             sharingTriggers.append(session.$hasCompletedFirstProbe.map { _ in () }.eraseToAnyPublisher())
+            sharingTriggers.append(session.$isEnabled.map { _ in () }.eraseToAnyPublisher())
             session.$droppedAt
                 .dropFirst()
                 .compactMap { $0 }
