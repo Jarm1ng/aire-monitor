@@ -283,14 +283,14 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(h.backend(.calder).loginCalls.isEmpty)
         #expect(h.credentials.reads.count == reads, "not even the password is read")
         #expect(h.model.isAutoConnectStateUnsaved)
-        h.clock.advance(180)
+        #expect(h.model.autoReconnect.lastRequestAcceptedAt == nil, "the refused request started no 2 minutes")
         let still = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
         #expect(still["result"] as? String == "refused")
         #expect((still["message"] as? String)?.contains("cannot save") == true)
         try FileManager.default.removeItem(at: file)
-        h.clock.advance(180)
+        // At once, with no wait: none of the refused ones counted.
         let again = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
-        #expect(again["result"] as? String == "accepted")
+        #expect(again["result"] as? String == "accepted", "\(again["message"] ?? "")")
         try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 && h.session(.calder).isLoggedIn }
     }
 

@@ -1276,6 +1276,12 @@ struct AutoReconnectPolicy: Equatable {
         lastRequestAcceptedAt = date
     }
 
+    /// It was not after all (its record could not be saved, so nothing
+    /// started): the spacing is what it was before.
+    mutating func requestNotAccepted(previous: Date?) {
+        lastRequestAcceptedAt = previous
+    }
+
     /// Asked again before each cluster of an accepted request, right
     /// before its helper runs: an earlier cluster's push, a cancel or a
     /// record that stopped saving may have changed what the request may do

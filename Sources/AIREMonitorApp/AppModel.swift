@@ -2220,7 +2220,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         state.requestedSignInSince = requestedSignInSince
         state.lastRequestAcceptedAt = autoReconnect.lastRequestAcceptedAt
         state.provisionalSuccesses = Dictionary(uniqueKeysWithValues: autoReconnect.provisionalSuccesses.map { ($0.key.rawValue, $0.value) })
-        guard state != lastSavedAutoConnectState else {
+        // Unchanged since the last save that worked: nothing to write,
+        // unless a later save failed (then write, so a disk that works again
+        // clears the flag even if the state went back to what is on disk).
+        guard state != lastSavedAutoConnectState || isAutoConnectStateUnsaved else {
             return true
         }
         let root = appliedProjectRoot
@@ -3024,11 +3027,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         if let appStateChannel, !appStateChannel.isWithinDeadline(request) {
             return refused("Checking the old sessions took too long (more than \(Int(AppStateChannel.requestDeadline)) s since the request): nothing was signed in. Run hpc-session reconnect again.")
         }
+        let previouslyAccepted = autoReconnect.lastRequestAcceptedAt
         autoReconnect.requestAccepted(at: clock())
         requestAllowsQuietHours = userAskedNow
         // On record before anything starts (each sign-in's marker is saved
         // again right before its helper runs).
         guard persistAutoConnectState() else {
+            // Nothing started: no 2 minutes to wait for it either.
+            autoReconnect.requestNotAccepted(previous: previouslyAccepted)
             return refused(requestRefusalText(.stateUnsaved))
         }
         let queued = enqueueLogins(for: toSignIn, forceReplace: false, origin: .requested)
