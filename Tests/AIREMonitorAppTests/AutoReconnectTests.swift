@@ -388,7 +388,7 @@ struct AutoReconnectGateTests {
         let night = at(2026, 12, 1, 3, 0)
         let policy = dropped(at: night)
         #expect(policy.mayStartAutomaticPush(for: .aire, in: away(night, present: true)) == .blocked(.quietHours, until: at(2026, 12, 1, 8, 0)))
-        #expect(policy.decide(away(night)) == .init(start: [], nextCheck: at(2026, 12, 1, 8, 0)))
+        #expect(policy.decide(away(night)) == .init(start: [], nextCheck: at(2026, 12, 1, 8, 0), nextAttempt: at(2026, 12, 1, 8, 0)))
         #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 1, 8, 0))) == .allowed)
         let off = QuietHours(isEnabled: false, start: 0, end: 8 * 60)
         #expect(policy.mayStartAutomaticPush(for: .aire, in: away(night, quiet: off)) == .allowed)
@@ -547,7 +547,7 @@ struct AutoReconnectTransitionTests {
         // may start; the next push of either waits for the budget.
         let tenMinutes = end.addingTimeInterval(600)
         policy.sweepLostAttempts(at: tenMinutes, mode: .alsoWhileAway)
-        #expect(policy.decide(away(tenMinutes)) == .init(start: [], nextCheck: end.addingTimeInterval(15 * 60)))
+        #expect(policy.decide(away(tenMinutes)) == .init(start: [], nextCheck: end.addingTimeInterval(15 * 60), nextAttempt: end.addingTimeInterval(15 * 60)))
         #expect(policy.decide(away(end.addingTimeInterval(15 * 60))).start == [.aire, .calder])
         #expect(policy.plan(of: .calder)?.attempts == 0, "Calder never ran, so no attempt is spent")
     }
@@ -790,6 +790,25 @@ struct AutoReconnectTransitionTests {
         #expect(policy.plan(of: .aire)?.attempts == 0)
         #expect(policy.mayStartAutomaticPush(for: .aire, in: away(t0)) == .blocked(.retryLater(.oldSessionOpen), until: t0.addingTimeInterval(30)))
         #expect(policy.nextStep(for: .aire, in: away(t0), isSigningIn: false) == .oldSessionClosing)
+    }
+
+    @Test("Looks that only check again (an old session, a record not saved) are no attempt time")
+    func nextAttemptSkipsRechecks() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        policy.attemptStarted(.aire, at: t0)
+        policy.oldSessionStillOpen(.aire, at: t0)
+        let decision = policy.decide(away(t0))
+        #expect(decision.nextCheck == t0.addingTimeInterval(30))
+        #expect(decision.nextAttempt == nil)
+        var unsaved = away(t0)
+        unsaved.isStateUnsaved = true
+        var fresh = AutoReconnectPolicy()
+        fresh.sessionDropped(.aire, at: t0)
+        let held = fresh.decide(unsaved)
+        #expect(held.start.isEmpty)
+        #expect(held.nextCheck == t0.addingTimeInterval(30))
+        #expect(held.nextAttempt == nil)
     }
 
     @Test("An old session that cannot be told gone is looked at again, not counted, in both modes")

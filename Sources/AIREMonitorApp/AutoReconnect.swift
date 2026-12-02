@@ -504,6 +504,10 @@ struct AutoReconnectPolicy: Equatable {
         var nextCheck: Date?
         /// A cluster waits only for the network to come back.
         var waitsForNetwork = false
+        /// The next moment an attempt itself may start: `nextCheck` without
+        /// the looks that only check again (an old session still open or
+        /// not told gone, a record that could not be saved).
+        var nextAttempt: Date?
     }
 
     /// While present: a failed attempt is retried after this long; OpenSSH
@@ -1031,20 +1035,27 @@ struct AutoReconnectPolicy: Equatable {
     func decide(_ context: Context) -> Decision {
         var start: [ClusterID] = []
         var nextCheck: Date?
+        var nextAttempt: Date?
         var waitsForNetwork = false
         for id in plans.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             switch mayStartAutomaticPush(for: id, in: context) {
             case .allowed:
                 start.append(id)
-            case .blocked(_, let until?) where until > context.now:
+            case .blocked(let blocker, let until?) where until > context.now:
                 nextCheck = min(nextCheck ?? until, until)
+                switch blocker {
+                case .retryLater(.oldSessionOpen?), .retryLater(.oldSessionUnchecked?), .stateUnsaved:
+                    break
+                default:
+                    nextAttempt = min(nextAttempt ?? until, until)
+                }
             case .blocked(.network, _):
                 waitsForNetwork = true
             case .blocked:
                 break
             }
         }
-        return Decision(start: start, nextCheck: nextCheck, waitsForNetwork: waitsForNetwork)
+        return Decision(start: start, nextCheck: nextCheck, waitsForNetwork: waitsForNetwork, nextAttempt: nextAttempt)
     }
 
     // MARK: Wording

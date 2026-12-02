@@ -933,22 +933,43 @@ struct AutoReconnectReviewTests {
         #expect(h.session(.aire).isPaused)
     }
 
-    @Test("App Nap is held off only while something can happen without the user")
+    @Test("App Nap is held off only near an automatic attempt, never through a long wait")
     func activityOnlyWhileUseful() async throws {
-        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0))
+        let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0))
         defer { h.stop() }
         try await h.start()
         try await h.drop(.aire)
         await settle()
-        #expect(h.model.isHoldingReconnectActivity, "waiting for quiet hours to end")
+        // Quiet hours until 08:00: a long wait holds nothing, and the timer
+        // wakes the app two minutes before the attempt.
+        #expect(!h.model.isHoldingReconnectActivity, "five hours of quiet hours")
+        #expect(h.model.reconnectTimerFireDate == at(2027, 6, 2, 7, 58))
+        h.clock.advance(4 * 3600 + 58 * 60)
+        h.model.considerAutomaticSignIn()
+        #expect(h.model.isHoldingReconnectActivity, "two minutes before the attempt")
+        #expect(h.model.reconnectTimerFireDate == at(2027, 6, 2, 8, 0))
         // Declined: nothing happens until the user signs in.
-        h.clock.advance(5 * 3600)
+        h.clock.advance(2 * 60)
         h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("declined"), duo: .declined)))
         h.model.considerAutomaticSignIn()
         try await h.waitForChain()
         h.model.considerAutomaticSignIn()
         #expect(h.model.autoReconnect.budget.stop == .declined)
         #expect(!h.model.isHoldingReconnectActivity)
+    }
+
+    @Test("The old session's 30 s looks hold no App Nap activity")
+    func oldSessionLoopHoldsNoActivity() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        h.backend(.aire).setMasterAlive(true)
+        try await h.drop(.aire)
+        try await waitUntil("waiting for the old session") { h.model.reconnectNext(for: .aire) == .oldSessionClosing }
+        await settle()
+        h.model.considerAutomaticSignIn()
+        #expect(!h.model.isHoldingReconnectActivity)
+        #expect(h.model.reconnectTimerFireDate != nil, "it still looks again by itself")
     }
 
     @Test("Switching \"Also while I'm away\" off after a declined push sends nothing, with the user right there")

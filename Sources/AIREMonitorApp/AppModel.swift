@@ -1833,6 +1833,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     var isHoldingReconnectActivity: Bool {
         reconnectActivity != nil
     }
+
+    /// Test hook: when the reconnect timer fires next.
+    var reconnectTimerFireDate: Date? {
+        reconnectTimer?.isValid == true ? reconnectTimer?.fireDate : nil
+    }
     #endif
 
     // MARK: Automatic sign-in
@@ -1995,24 +2000,37 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
     }
 
+    /// How near an automatic attempt must be for App Nap to be held off.
+    static let activityLeadTime: TimeInterval = 120
+
     /// The one timer for the next moment anything can change by itself,
-    /// and — while away and something can happen without the user (a timed
-    /// retry, the network coming back, a sign-in under way) — an activity
-    /// that keeps App Nap from holding it back. Never one that keeps the Mac
-    /// awake, and none while every drop waits for the user.
+    /// and — while away and an automatic sign-in is under way, due, or due
+    /// within `activityLeadTime` — an activity that keeps App Nap from
+    /// holding it back. Never one that keeps the Mac awake. A long wait
+    /// (quiet hours, a backoff, the old session's 30 s looks, a record that
+    /// cannot be saved) holds nothing: it un-napped the whole app, so a
+    /// still-live cluster's refreshes ran at full speed in the background
+    /// all night. For such a wait the timer fires `activityLeadTime` before
+    /// the attempt instead, which takes the activity then; App Nap may make
+    /// that a little late, which is fine.
     private func updateReconnectSchedule(_ decision: AutoReconnectPolicy.Decision?) {
         guard hasStarted else {
             return
         }
-        let nextCheck = decision?.nextCheck
-        if let timer = reconnectTimer, timer.isValid, timer.fireDate == nextCheck {
+        let now = clock()
+        var fireAt = decision?.nextCheck
+        if let attempt = decision?.nextAttempt, attempt.timeIntervalSince(now) > Self.activityLeadTime {
+            let early = attempt.addingTimeInterval(-Self.activityLeadTime)
+            fireAt = min(fireAt ?? early, early)
+        }
+        if let timer = reconnectTimer, timer.isValid, timer.fireDate == fireAt {
             // Already set for that moment.
         } else {
             reconnectTimer?.invalidate()
             reconnectTimer = nil
         }
-        if let nextCheck, reconnectTimer == nil {
-            let timer = Timer(fire: nextCheck, interval: 0, repeats: false) { [weak self] _ in
+        if let fireAt, reconnectTimer == nil {
+            let timer = Timer(fire: fireAt, interval: 0, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.considerAutomaticSignIn()
                 }
@@ -2027,8 +2045,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             }
             return false
         }
-        let waiting = isAwayModeOn && decision != nil
-            && (nextCheck != nil || decision?.waitsForNetwork == true || underWay)
+        let due = decision.map { !$0.start.isEmpty } ?? false
+        let soon = decision?.nextAttempt.map { $0.timeIntervalSince(now) <= Self.activityLeadTime } ?? false
+        let waiting = isAwayModeOn && decision != nil && (underWay || due || soon)
         if waiting, reconnectActivity == nil {
             reconnectActivity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiatedAllowingIdleSystemSleep],
