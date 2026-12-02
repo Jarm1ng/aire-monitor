@@ -446,6 +446,30 @@ struct JobsSummaryLineTests {
     }
 }
 
+@Suite("Job inspector rows")
+struct JobInspectorFieldTests {
+    @Test("Resources and Paths leave out rows without a value, and a section left with none")
+    func missingValues() {
+        let bare = Job(jobId: "5", partition: "gpu", state: "RUNNING", nodes: "1", reasonOrNodeList: "gpu001", workDir: " ", nodeList: "gpu001")
+        let resources = JobInspectorContent.resourceFields(for: bare, row: JobRow(job: bare, profile: aire), runningSiblings: [])
+        #expect(resources.map(\.label) == ["Partition", "Node list", "Nodes"])
+        #expect(JobInspectorContent.pathFields(for: bare).isEmpty, "no path at all: the section goes")
+
+        let full = Job(
+            jobId: "6", partition: "gpu", state: "RUNNING", nodes: "1", reasonOrNodeList: "gpu001",
+            workDir: "/home/u/run", command: "/home/u/run/job.sh", stdoutPath: "/home/u/run/out.log",
+            nodeList: "gpu001", numCpus: 8, numTasks: 1, reqTres: "cpu=8,gres/gpu=1", allocTres: "cpu=8,gres/gpu=1"
+        )
+        let fullResources = JobInspectorContent.resourceFields(for: full, row: JobRow(job: full, profile: aire), runningSiblings: [])
+        #expect(fullResources.map(\.label) == ["Partition", "Node list", "Nodes", "CPUs", "GPUs", "Tasks", "Requested TRES", "Allocated TRES"])
+        #expect(fullResources.first { $0.label == "CPUs" }?.value == "8")
+        // Stderr is not reported: its row goes, the others stay.
+        #expect(JobInspectorContent.pathFields(for: full).map(\.label) == ["Work directory", "Command", "Stdout"])
+        #expect(InspectorField.present("Gres", "") == nil)
+        #expect(InspectorField.present("Gres", "gpu:1")?.value == "gpu:1")
+    }
+}
+
 @Suite("Inspector width rule")
 struct InspectorWidthRuleTests {
     @Test("Narrowing the window across the minimum closes the inspector; growing never does")

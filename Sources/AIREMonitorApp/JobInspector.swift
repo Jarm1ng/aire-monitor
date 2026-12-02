@@ -162,10 +162,26 @@ struct JobInspectorContent: View {
                     Divider()
                     usageSection
                 }
-                Divider()
-                resources(row)
-                Divider()
-                paths
+                // Rows with no value are left out, and a section left with
+                // none goes too; the timeline keeps its rows.
+                let resourceFields = Self.resourceFields(for: job, row: row, runningSiblings: runningSiblings)
+                if !resourceFields.isEmpty {
+                    Divider()
+                    InspectorSection("Resources") {
+                        ForEach(resourceFields) { field in
+                            InspectorRow(label: field.label, value: field.value, help: field.help, monospaced: field.monospaced)
+                        }
+                    }
+                }
+                let pathFields = Self.pathFields(for: job)
+                if !pathFields.isEmpty {
+                    Divider()
+                    InspectorSection("Paths") {
+                        ForEach(pathFields) { field in
+                            InspectorPathRow(label: field.label, value: field.value, help: field.help)
+                        }
+                    }
+                }
             }
             .padding(Spacing.groupLarge)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -391,39 +407,40 @@ struct JobInspectorContent: View {
 
     // MARK: Resources
 
-    private func resources(_ row: JobRow) -> some View {
-        InspectorSection("Resources") {
-            if let reason = row.reason {
-                InspectorRow(label: "Reason", value: reason.explanation, help: "Slurm reason: \(reason.raw)", monospaced: false)
-            }
-            InspectorRow(label: "Partition", value: job.partition)
-            // %R is a node list only for jobs on nodes; for a queued job it
-            // is the reason shown above.
-            InspectorRow(label: "Node list", value: row.nodeListText)
-            InspectorRow(label: job.isArrayRemainder ? "Nodes per task" : "Nodes", value: job.nodes)
-            InspectorRow(label: job.isArrayRemainder ? "CPUs per task" : "CPUs", value: number(job.numCpus))
-            if let gpu = row.gpu {
-                InspectorRow(label: job.isArrayRemainder ? "GPUs per task" : "GPUs", value: gpu.summary, monospaced: false)
-            }
-            InspectorRow(label: JobInspectorContent.slurmTasksLabel(for: job), value: number(job.numTasks), help: JobInspectorContent.slurmTasksHelp(for: job))
-            if job.arrayJobID != nil || job.isArrayRemainder {
-                InspectorRow(label: "Array", value: job.arrayJobID.map(String.init) ?? job.jobId)
-                if job.isArrayRemainder {
-                    InspectorRow(label: "Queued tasks", value: queuedTasksText, monospaced: false)
-                    InspectorRow(
-                        label: "Running tasks",
-                        value: runningSiblings.isEmpty ? "none right now" : JobCancelWording.list(runningSiblings, limit: 8),
-                        monospaced: false
-                    )
-                }
-            }
-            InspectorRow(label: "Requested TRES", value: job.reqTres)
-            InspectorRow(label: "Allocated TRES", value: job.allocTres)
-            InspectorRow(label: "TRES per node", value: job.tresPerNode)
+    /// The Resources rows that have a value.
+    nonisolated static func resourceFields(for job: Job, row: JobRow, runningSiblings: [Job]) -> [InspectorField] {
+        var fields: [InspectorField?] = []
+        if let reason = row.reason {
+            fields.append(.present("Reason", reason.explanation, help: "Slurm reason: \(reason.raw)", monospaced: false))
         }
+        fields.append(.present("Partition", job.partition))
+        // %R is a node list only for jobs on nodes; for a queued job it is
+        // the reason shown above.
+        fields.append(.present("Node list", row.nodeListText))
+        fields.append(.present(job.isArrayRemainder ? "Nodes per task" : "Nodes", job.nodes))
+        fields.append(.present(job.isArrayRemainder ? "CPUs per task" : "CPUs", job.numCpus.map(String.init)))
+        if let gpu = row.gpu {
+            fields.append(.present(job.isArrayRemainder ? "GPUs per task" : "GPUs", gpu.summary, monospaced: false))
+        }
+        fields.append(.present(slurmTasksLabel(for: job), job.numTasks.map(String.init), help: slurmTasksHelp(for: job)))
+        if job.arrayJobID != nil || job.isArrayRemainder {
+            fields.append(.present("Array", job.arrayJobID.map(String.init) ?? job.jobId))
+            if job.isArrayRemainder {
+                fields.append(.present("Queued tasks", queuedTasksText(job), monospaced: false))
+                fields.append(.present(
+                    "Running tasks",
+                    runningSiblings.isEmpty ? "none right now" : JobCancelWording.list(runningSiblings, limit: 8),
+                    monospaced: false
+                ))
+            }
+        }
+        fields.append(.present("Requested TRES", job.reqTres))
+        fields.append(.present("Allocated TRES", job.allocTres))
+        fields.append(.present("TRES per node", job.tresPerNode))
+        return fields.compactMap { $0 }
     }
 
-    private var queuedTasksText: String {
+    nonisolated private static func queuedTasksText(_ job: Job) -> String {
         var text = "\(job.arrayPendingTasks ?? missingValuePlaceholder) (\(pluralized(job.taskMultiplicity, "task")))"
         if let throttle = job.arrayThrottle {
             text += " · at most \(throttle) at once"
@@ -446,31 +463,50 @@ struct JobInspectorContent: View {
 
     // MARK: Paths
 
-    private var paths: some View {
-        InspectorSection("Paths") {
-            InspectorPathRow(label: "Work directory", value: job.workDir)
-            InspectorPathRow(label: "Command", value: job.command)
-            InspectorPathRow(label: outputLabel("Stdout"), value: outputPath(job.stdoutPath), help: outputHelp)
-            InspectorPathRow(label: outputLabel("Stderr"), value: outputPath(job.stderrPath), help: outputHelp)
-        }
+    /// The Paths rows that have a value.
+    nonisolated static func pathFields(for job: Job) -> [InspectorField] {
+        let outputHelp = job.isArrayRemainder ? "Each task writes its own file; %a is the task id." : nil
+        let fields: [InspectorField?] = [
+            .present("Work directory", job.workDir),
+            .present("Command", job.command),
+            .present(outputLabel("Stdout", for: job), outputPath(job.stdoutPath, for: job), help: outputHelp),
+            .present(outputLabel("Stderr", for: job), outputPath(job.stderrPath, for: job), help: outputHelp)
+        ]
+        return fields.compactMap { $0 }
     }
 
     /// Slurm expands `%a` in a pending remainder's output path to NO_VAL
     /// (4294967294); show the per-task template instead of a path that will
     /// never exist.
-    private func outputPath(_ path: String?) -> String? {
+    nonisolated private static func outputPath(_ path: String?, for job: Job) -> String? {
         guard job.isArrayRemainder, let path else {
             return path
         }
         return path.replacingOccurrences(of: "4294967294", with: "%a")
     }
 
-    private func outputLabel(_ base: String) -> String {
+    nonisolated private static func outputLabel(_ base: String, for job: Job) -> String {
         job.isArrayRemainder ? "\(base) (per task)" : base
     }
+}
 
-    private var outputHelp: String? {
-        job.isArrayRemainder ? "Each task writes its own file; %a is the task id." : nil
+/// One label and value of an inspector section. A row whose value is
+/// missing is left out instead of drawing a dash, and a section left with
+/// no row is left out too.
+struct InspectorField: Equatable, Identifiable, Sendable {
+    let label: String
+    let value: String
+    var help: String?
+    var monospaced = true
+
+    var id: String { label }
+
+    /// The field, or nil when `value` is missing (nil or blank).
+    static func present(_ label: String, _ value: String?, help: String? = nil, monospaced: Bool = true) -> InspectorField? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return InspectorField(label: label, value: value, help: help, monospaced: monospaced)
     }
 }
 
