@@ -15,7 +15,7 @@
 #                                           seconds first (default 0)
 #   hpc-session shell <name>                interactive login shell over the session
 #
-#   hpc-session reconnect [aire|calder ...] [--wait[=S]]
+#   hpc-session reconnect [aire|calder ...] [--wait[=S]] [--now-in-quiet-hours]
 #                                           ask the running app to sign the named
 #                                           (default: every dropped) clusters in
 #                                           again with its saved password: SENDS A
@@ -24,7 +24,12 @@
 #                                           because an ssh failed. --wait waits up
 #                                           to S seconds (default 600) for the
 #                                           session to come up, and stops as soon
-#                                           as its sign-in ended without one
+#                                           as its sign-in ended without one.
+#                                           Refused in quiet hours (you may be
+#                                           asleep); --now-in-quiet-hours is ONLY
+#                                           for when you yourself just asked for
+#                                           this sign-in, never for an agent's
+#                                           own retry
 #   hpc-session auto-connect [on|off | away on|off | quiet HH:MM HH:MM |
 #                             quiet off | retry MINUTES]
 #                                           show or change "Sign in again after a
@@ -59,7 +64,7 @@ MANIFEST="$LINK_DIR/shared-sessions.json"
 PROGRAM="${0:t}"
 
 usage() {
-  print -u2 "usage: $PROGRAM status | check <name> | wait <name> [--timeout S] | run <name> [--wait S] -- <command...> | shell <name> | reconnect [name...] [--wait[=S]] | auto-connect [...]"
+  print -u2 "usage: $PROGRAM status | check <name> | wait <name> [--timeout S] | run <name> [--wait S] -- <command...> | shell <name> | reconnect [name...] [--wait[=S]] [--now-in-quiet-hours] | auto-connect [...]"
   exit $EX_USAGE
 }
 

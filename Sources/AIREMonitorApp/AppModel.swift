@@ -269,6 +269,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// The last accepted request and how each of its sign-ins went, for
     /// `hpc-session reconnect --wait` (in the status file).
     private var requestReport: AppStateChannel.Status.RequestReport?
+    /// The running request was made with `--now-in-quiet-hours` (the user
+    /// asked for it now): quiet hours do not stop it between clusters.
+    private var requestAllowsQuietHours = false
     /// Whether the Mac is fully awake: false from "will sleep" until the
     /// full wake. A dark wake (Power Nap) posts no wake, so nothing
     /// automatic starts in one.
@@ -1111,7 +1114,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             if origin.isRequested {
                 // An earlier cluster's push, a cancel or a record that
                 // stopped saving may have changed what the request may do.
-                if let refusal = autoReconnect.mayContinueRequest(in: reconnectContext(now: clock())) {
+                if let refusal = autoReconnect.mayContinueRequest(in: reconnectContext(now: clock()), userAskedNow: requestAllowsQuietHours) {
                     Log.sharing.info("Requested sign-in of \(id.rawValue, privacy: .public) held back: \(String(describing: refusal), privacy: .public)")
                     for remaining in ids[index...] {
                         self.session(for: remaining)?.cancelQueuedLogin(reason: "Not signed in: \(requestRefusalText(refusal))")
@@ -2809,6 +2812,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return "run hpc-session reconnect"
         case .tooSoon(let until):
             return "run hpc-session reconnect after \(ReconnectNext.clock(until, now: now, calendar: calendar()))"
+        case .quietHours(let until):
+            return "run hpc-session reconnect after \(until.map { ReconnectNext.clock($0, now: now, calendar: calendar()) } ?? "quiet hours") (quiet hours)"
         case .signingIn:
             return "run hpc-session reconnect once the sign-in running now ends"
         case .keychain:
@@ -2892,7 +2897,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             // A save that works again lets requests through.
             persistAutoConnectState()
         }
-        if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
+        let userAskedNow = request.nowInQuietHours == true
+        if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock()), userAskedNow: userAskedNow) {
             return refused(requestRefusalText(refusal))
         }
         var verdicts: [String: String] = [:]
@@ -2935,7 +2941,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return AppStateChannel.Response(id: request.id, result: .alreadyUp, message: alreadyText, clusters: verdicts)
         }
         // The checks above awaited: ask again before anything starts.
-        if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
+        if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock()), userAskedNow: userAskedNow) {
             return refused(requestRefusalText(refusal))
         }
         // They may have taken long enough for the command to give up
@@ -2944,6 +2950,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return refused("Checking the old sessions took too long (more than \(Int(AppStateChannel.requestDeadline)) s since the request): nothing was signed in. Run hpc-session reconnect again.")
         }
         autoReconnect.requestAccepted(at: clock())
+        requestAllowsQuietHours = userAskedNow
         // On record before anything starts (each sign-in's marker is saved
         // again right before its helper runs).
         guard persistAutoConnectState() else {
@@ -3048,6 +3055,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return "The record of earlier Duo pushes could not be read, so nothing is sent until you sign in from Leeds HPC Monitor at the Mac."
         case .stopped(.unanswered):
             return "Automatic sign-in is paused: sign in from Leeds HPC Monitor at the Mac."
+        case .quietHours(let until):
+            let end = until.map { ReconnectNext.clock($0, now: clock(), calendar: calendar()) } ?? "the end of quiet hours"
+            return "Quiet hours until \(end): no Duo push is sent while you may be asleep. Only if you yourself asked for this sign-in now: hpc-session reconnect --now-in-quiet-hours."
         }
     }
 

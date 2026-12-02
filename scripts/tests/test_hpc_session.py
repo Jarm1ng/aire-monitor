@@ -251,6 +251,7 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertEqual(app.requests[0]["kind"], "reconnect")
         self.assertEqual(app.requests[0]["version"], 1)
         self.assertEqual(app.requests[0]["clusters"], ["calder"])
+        self.assertNotIn("nowInQuietHours", app.requests[0], "quiet hours hold unless the user asked now")
         self.assertEqual(app.request_modes[0], 0o600)
         self.assertNotIn("password", json.dumps(app.requests[0]).lower())
         self.assert_no_ssh()
@@ -373,6 +374,20 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertEqual(result.returncode, 75)
         self.assertIn("does not know", result.stderr)
 
+    def test_reconnect_now_in_quiet_hours_is_passed_on(self):
+        answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
+            result = self.run_cli("reconnect", "calder", "--now-in-quiet-hours")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(app.requests[0]["nowInQuietHours"], True)
+
+    def test_reconnect_refused_in_quiet_hours(self):
+        answer = lambda request: {"result": "refused", "message": "Quiet hours until 08:00: no Duo push is sent while you may be asleep."}
+        with FakeApp(self.state, lock=self.lock, answer=answer):
+            result = self.run_cli("reconnect", "calder")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("Quiet hours until 08:00", result.stderr)
+
     def test_reconnect_usage(self):
         for args in (["reconnect", "rash"], ["reconnect", "--wait=soon"], ["reconnect", "../aire"]):
             result = self.run_cli(*args)
@@ -445,6 +460,46 @@ class HpcSessionAppTests(unittest.TestCase):
         self.run_cli("auto-connect", "off")
         with open(self.prefs_path()) as fh:
             self.assertTrue(json.load(fh)["shareSessions"])
+
+    def loosening(self, before, *args):
+        with open(self.prefs_path(), "w") as fh:
+            json.dump(before, fh)
+        result = self.run_cli("auto-connect", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines() if line.startswith("Now allowed:")]
+        self.assertLessEqual(len(lines), 1, "one plain line")
+        return lines[0] if lines else None
+
+    def test_auto_connect_says_what_a_looser_setting_now_allows(self):
+        line = self.loosening({"reconnectAutomatically": True, "reconnectWhileAway": False}, "away", "on")
+        self.assertIn("Duo pushes while you are away from the Mac", line)
+        line = self.loosening({"reconnectAutomatically": False}, "on")
+        self.assertIn("signing in again by itself after a drop", line)
+        line = self.loosening({}, "quiet", "01:00", "08:00")
+        self.assertEqual(line, "Now allowed: Duo pushes between 00:00–01:00, no longer quiet hours.")
+        line = self.loosening({}, "quiet", "off")
+        self.assertIn("between 00:00–08:00", line)
+        line = self.loosening({"quietHours": {"isEnabled": True, "start": 1380, "end": 120}}, "quiet", "00:30", "01:00")
+        self.assertIn("between 23:00–00:30 and 01:00–02:00", line)
+        line = self.loosening({"retryWaitMinutes": 15}, "retry", "5")
+        self.assertIn("the next push 5 min after an unanswered one (was 15 min)", line)
+        # Stricter, or no change: nothing to say.
+        self.assertIsNone(self.loosening({}, "quiet", "23:00", "08:00"))
+        self.assertIsNone(self.loosening({"reconnectWhileAway": True}, "away", "off"))
+        self.assertIsNone(self.loosening({"retryWaitMinutes": 15}, "retry", "30"))
+        self.assertIsNone(self.loosening({"reconnectAutomatically": True}, "on"))
+
+    def test_auto_connect_through_the_app_says_what_it_now_allows(self):
+        def answer(request):
+            settings = {"reconnectAutomatically": True, "reconnectWhileAway": True,
+                        "quietHours": {"isEnabled": True, "start": 0, "end": 480},
+                        "retryWaitMinutes": 15, "shareSessions": True}
+            settings.update({k: v for k, v in request["settings"].items() if k != "quietHours"})
+            return {"result": "accepted", "message": "Saved.", "settings": settings, "readiness": "armed"}
+        with FakeApp(self.state, lock=self.lock, answer=answer):
+            result = self.run_cli("auto-connect", "retry", "5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Now allowed: the next push 5 min after an unanswered one (was 15 min).", result.stdout)
 
     def test_auto_connect_rejects_bad_values_and_changes_nothing(self):
         with open(self.prefs_path(), "w") as fh:

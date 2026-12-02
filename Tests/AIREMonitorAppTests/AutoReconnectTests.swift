@@ -1311,7 +1311,7 @@ private struct SimPush {
         /// The user's own Connect.
         case manual
         /// `hpc-session reconnect`, accepted at `acceptedAt`.
-        case requested(acceptedAt: Date)
+        case requested(acceptedAt: Date, userAskedNow: Bool)
     }
 
     let start: Date
@@ -1355,8 +1355,9 @@ private enum SimEvent {
     case userAtMac(Bool)
     /// Cancel sign-in.
     case cancel
-    /// `hpc-session reconnect` for these clusters.
-    case request([ClusterID])
+    /// `hpc-session reconnect` for these clusters; `userAskedNow`: with
+    /// `--now-in-quiet-hours`.
+    case request([ClusterID], userAskedNow: Bool = false)
     /// Keyboard or mouse input after a long absence.
     case userReturns
 }
@@ -1505,8 +1506,8 @@ private struct Timeline {
         case .cancel:
             policy.userCancelledEverything(at: now)
             cancels.append(now)
-        case .request(let ids):
-            guard policy.mayAcceptRequest(in: context) == nil else {
+        case .request(let ids, let userAskedNow):
+            guard policy.mayAcceptRequest(in: context, userAskedNow: userAskedNow) == nil else {
                 refusedRequests += 1
                 return
             }
@@ -1518,13 +1519,13 @@ private struct Timeline {
             for id in targets where !live.contains(id) {
                 // As the app does: asked again before every cluster, and
                 // "stopped" as of this cluster's helper.
-                guard policy.mayContinueRequest(in: context) == nil else {
+                guard policy.mayContinueRequest(in: context, userAskedNow: userAskedNow) == nil else {
                     return
                 }
                 let whileStopped = policy.budget.stop != nil
                 var legs: [DuoPush] = []
                 if route == .rashJump, !jumpAlive {
-                    let rash = push(kind: .requested(acceptedAt: acceptedAt))
+                    let rash = push(kind: .requested(acceptedAt: acceptedAt, userAskedNow: userAskedNow))
                     legs.append(rash)
                     guard rash == .approved else {
                         policy.recordRequested(.duoNotApproved, for: id, at: now, duo: DuoPush.combined(legs), mode: mode, whileStopped: whileStopped)
@@ -1532,7 +1533,7 @@ private struct Timeline {
                     }
                     jumpAlive = true
                 }
-                let answer = push(kind: .requested(acceptedAt: acceptedAt))
+                let answer = push(kind: .requested(acceptedAt: acceptedAt, userAskedNow: userAskedNow))
                 legs.append(answer)
                 guard answer == .approved else {
                     policy.recordRequested(.duoNotApproved, for: id, at: now, duo: DuoPush.combined(legs), mode: mode, whileStopped: whileStopped)
@@ -1707,7 +1708,10 @@ private struct Timeline {
                     }
                 }
                 returned = false
-            case .requested(let acceptedAt):
+            case .requested(let acceptedAt, let userAskedNow):
+                if !userAskedNow, quiet.contains(push.start, calendar: london) {
+                    problems.append("requested push at \(push.start) inside quiet hours, without --now-in-quiet-hours")
+                }
                 if requestFailedWhileStopped {
                     problems.append("requested push at \(push.start) after a requested push failed while stopped")
                 }
@@ -1898,7 +1902,7 @@ struct AutoReconnectTimelineTests {
                 events.append((time, .drop([.aire, .calder], jumpToo: rng.chance(50))))
             case 1, 2, 3:
                 // A Claude session asked, often in bursts.
-                events.append((time, .request(rng.chance(50) ? [] : [rng.chance(50) ? .aire : .calder])))
+                events.append((time, .request(rng.chance(50) ? [] : [rng.chance(50) ? .aire : .calder], userAskedNow: rng.chance(20))))
                 events.append((time.addingTimeInterval(TimeInterval(rng.int(10...300))), .request([])))
             case 4:
                 events.append((time, .userReturns))
@@ -2124,9 +2128,13 @@ struct AutoReconnectAwayExtrasTests {
         unreadable.isKeychainSilentlyReadable = false
         #expect(policy.mayAcceptRequest(in: unreadable) == .keychain)
         #expect(policy.mayAcceptRequest(in: away(t0, busy: true)) == .signingIn)
-        // Quiet hours, a pause after unanswered pushes and a retry wait do
-        // not hold it back: it is a Connect.
-        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0))) == nil)
+        // Quiet hours hold it back (naming their end) unless the user asked
+        // for it now; a pause after unanswered pushes and a retry wait do
+        // not: it is a Connect.
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0)), userAskedNow: true) == nil)
+        #expect(policy.mayAcceptRequest(in: present(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)), "in either mode")
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0), quiet: QuietHours(isEnabled: false, start: 0, end: 480))) == nil)
         policy.sessionDropped(.aire, at: t0)
         unanswered(&policy, at: t0)
         #expect(policy.mayAcceptRequest(in: ok) == nil)
@@ -2227,7 +2235,9 @@ struct AutoReconnectAwayExtrasTests {
         // What only holds acceptance does not end a request under way.
         policy.requestAccepted(at: t0)
         #expect(policy.mayContinueRequest(in: away(t0, busy: true)) == nil)
-        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0))) == nil)
+        // Reaching quiet hours ends it, unless the user asked for it now.
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0)), userAskedNow: true) == nil)
         for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
             var budget = PushBudget()
             budget.stop(stop)

@@ -323,6 +323,60 @@ def parse_changes(args):
     return "usage: %s auto-connect [on|off | away on|off | quiet HH:MM HH:MM | quiet off | retry MINUTES]" % PROGRAM
 
 
+def quiet_minutes(settings):
+    """The minutes of the day quiet hours cover (none when off)."""
+    quiet = settings.get("quietHours") or {"isEnabled": True, "start": 0, "end": 480}
+    start, end = int(quiet.get("start", 0)) % 1440, int(quiet.get("end", 480)) % 1440
+    if not quiet.get("isEnabled", True) or start == end:
+        return set()
+    if start < end:
+        return set(range(start, end))
+    return set(range(start, 1440)) | set(range(0, end))
+
+
+def minute_ranges(minutes):
+    """"00:00–01:00 and 07:00–08:00" for a set of minutes of the day."""
+    if not minutes:
+        return ""
+    ranges = []
+    for minute in sorted(minutes):
+        if ranges and ranges[-1][1] == minute:
+            ranges[-1][1] = minute + 1
+        else:
+            ranges.append([minute, minute + 1])
+    if len(ranges) > 1 and ranges[0][0] == 0 and ranges[-1][1] == 1440:
+        ranges[0][0] = ranges[-1][0] - 1440
+        ranges.pop()
+    return " and ".join("%s–%s" % (clock(start % 1440), clock(end % 1440)) for start, end in ranges)
+
+
+def loosened(before, after):
+    """What a settings change newly allows, as one plain line, or None
+    when it makes nothing less strict."""
+    def on(settings, key, default):
+        return bool(settings.get(key, default))
+    was_auto, now_auto = on(before, "reconnectAutomatically", True), on(after, "reconnectAutomatically", True)
+    was_away = was_auto and on(before, "reconnectWhileAway", False)
+    now_away = now_auto and on(after, "reconnectWhileAway", False)
+    parts = []
+    if now_auto and not was_auto:
+        parts.append("signing in again by itself after a drop, with one Duo push each time")
+    if now_away and not was_away:
+        parts.append("Duo pushes while you are away from the Mac")
+    freed = quiet_minutes(before) - quiet_minutes(after)
+    if freed:
+        parts.append("Duo pushes between %s, no longer quiet hours" % minute_ranges(freed))
+    try:
+        was_wait, now_wait = int(before.get("retryWaitMinutes", 15)), int(after.get("retryWaitMinutes", 15))
+    except (TypeError, ValueError):
+        was_wait = now_wait = 0
+    if now_wait < was_wait:
+        parts.append("the next push %d min after an unanswered one (was %d min)" % (now_wait, was_wait))
+    if not parts:
+        return None
+    return "Now allowed: %s." % "; ".join(parts)
+
+
 def merged(preferences, changes):
     result = dict(preferences)
     for key, value in changes.items():
@@ -376,6 +430,9 @@ def cmd_auto_connect(args):
             complain(response.get("message") or "the app refused the change")
             return EX_TEMPFAIL
         say(describe_settings(response.get("settings") or {}, response.get("readiness", "unknown")))
+        notice = loosened(status.get("settings") or {}, response.get("settings") or {})
+        if notice:
+            say(notice)
         return EX_OK
     path = preferences_path()
     if not os.path.isdir(os.path.dirname(path)):
@@ -399,6 +456,9 @@ def cmd_auto_connect(args):
     write_atomic(path, updated, mode=mode)
     say(describe_settings(settings_view(updated), "unknown (Leeds HPC Monitor is not running)"))
     say("Leeds HPC Monitor is not running: saved for its next launch.")
+    notice = loosened(settings_view(preferences or {}), settings_view(updated))
+    if notice:
+        say(notice)
     return EX_OK
 
 
@@ -407,8 +467,12 @@ def cmd_auto_connect(args):
 def cmd_reconnect(args):
     names = []
     wait = None
+    user_asked_now = False
     for arg in args:
-        if arg == "--wait":
+        if arg == "--now-in-quiet-hours":
+            # Only for a sign-in the user explicitly asked for, now.
+            user_asked_now = True
+        elif arg == "--wait":
             wait = 600
         elif arg.startswith("--wait="):
             value = arg[len("--wait="):]
@@ -432,7 +496,10 @@ def cmd_reconnect(args):
     if state != "answering":
         complain("Leeds HPC Monitor is not running, so nothing can sign in. Start it, then run this again.")
         return EX_TEMPFAIL
-    response, outcome = send_request("reconnect", {"clusters": names})
+    payload = {"clusters": names}
+    if user_asked_now:
+        payload["nowInQuietHours"] = True
+    response, outcome = send_request("reconnect", payload)
     if response is None:
         return no_answer(
             outcome,

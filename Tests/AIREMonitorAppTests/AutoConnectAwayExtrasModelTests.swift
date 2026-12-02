@@ -40,6 +40,12 @@ private func ask(_ h: ReconnectHarness, folder: URL, _ request: [String: Any]) a
     if body["version"] == nil {
         body["version"] = AppStateChannel.Request.currentVersion
     }
+    // These tests stand for the user's own request (they run in quiet
+    // hours to keep automatic sign-in out of the way); the refusal without
+    // the flag has a test of its own.
+    if body["kind"] as? String == "reconnect", body["nowInQuietHours"] == nil {
+        body["nowInQuietHours"] = true
+    }
     body["id"] = id
     body["createdEpoch"] = h.clock.now.timeIntervalSince1970
     let data = try JSONSerialization.data(withJSONObject: body)
@@ -235,14 +241,18 @@ struct AutoConnectAwayExtrasModelTests {
     func requestSpacingSurvivesRelaunch() async throws {
         let folder = try stateFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
+        // Outside quiet hours, paused (so nothing automatic runs).
         var state = AutoConnectState()
-        state.lastRequestAcceptedAt = at(2026, 12, 2, 2, 59)
-        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        for minutes in [0.0, 15, 60] {
+            state.budget.pushUnanswered(at: at(2026, 12, 2, 8, 0).addingTimeInterval(minutes * 60))
+        }
+        state.lastRequestAcceptedAt = at(2026, 12, 2, 9, 59)
+        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 10, 0), appStateDirectory: folder)
         defer { h.stop() }
         try await h.start()
         try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
         try await h.drop(.calder)
-        #expect(h.model.requestHint(now: h.clock.now) == "run hpc-session reconnect after 03:01")
+        #expect(h.model.requestHint(now: h.clock.now) == "run hpc-session reconnect after 10:01")
         let soon = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
         #expect(soon["result"] as? String == "refused")
         #expect((soon["message"] as? String)?.contains("less than 2 minutes ago") == true)
@@ -339,7 +349,8 @@ struct AutoConnectAwayExtrasModelTests {
             state.budget.pushUnanswered(at: at(2026, 12, 2, 1, 0).addingTimeInterval(minutes * 60))
         }
         #expect(state.budget.stop == .unanswered)
-        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        // Outside quiet hours; the pause keeps automatic sign-in away.
+        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 10, 0), appStateDirectory: folder)
         defer { h.stop() }
         try await h.start()
         try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
@@ -540,6 +551,55 @@ struct AutoConnectAwayExtrasModelTests {
         let present = try ReconnectHarness(away: false, start: at(2026, 12, 2, 10, 0), shareSessions: false)
         defer { present.stop() }
         #expect(!present.model.shareSessions, "only away mode forces it")
+    }
+
+    @Test("In quiet hours hpc-session reconnect is refused, naming when they end, unless the user asked for it now")
+    func reconnectInQuietHours() async throws {
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.calder)
+            let reads = h.credentials.reads.count
+            let asleep = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"], "nowInQuietHours": false])
+            #expect(asleep["result"] as? String == "refused")
+            #expect((asleep["message"] as? String)?.contains("Quiet hours until 08:00") == true)
+            #expect((asleep["message"] as? String)?.contains("--now-in-quiet-hours") == true)
+            await settle()
+            #expect(h.backend(.calder).loginCalls.isEmpty)
+            #expect(h.credentials.reads.count == reads, "not even the password is read")
+            #expect(h.model.requestHint(now: h.clock.now) == "run hpc-session reconnect after 08:00 (quiet hours)")
+            // It started no two-minute wait; the user asking now is taken.
+            let asked = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"], "nowInQuietHours": true])
+            #expect(asked["result"] as? String == "accepted")
+            try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
+        }
+        // A request made just before quiet hours stops at them.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            // 23:55: no automatic start in the 10 minutes before quiet hours.
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 23, 55), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.aire)
+            try await h.drop(.calder)
+            #expect(h.backend(.aire).loginCalls.isEmpty && h.backend(.calder).loginCalls.isEmpty)
+            h.backend(.aire).holdLogins(true)
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String](), "nowInQuietHours": false])
+            #expect(answer["result"] as? String == "accepted")
+            try await waitUntil("AIRE pushing") { h.backend(.aire).loginCalls.count == 1 }
+            h.clock.advance(6 * 60)
+            h.backend(.aire).releaseLogins()
+            try await h.waitForChain()
+            #expect(h.session(.aire).isLoggedIn)
+            #expect(h.backend(.calder).loginCalls.isEmpty, "00:01 is quiet: Calder waits")
+            #expect(h.model.autoConnectStatus().request?.clusters["calder"] == "not-attempted")
+        }
     }
 
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")

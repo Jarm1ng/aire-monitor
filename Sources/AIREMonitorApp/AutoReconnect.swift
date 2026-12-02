@@ -1118,15 +1118,21 @@ struct AutoReconnectPolicy: Equatable {
         /// the Mac: a declined push (or one whose answer could not be
         /// told), a cancel, or an unreadable record.
         case stopped(PushBudget.Stop)
+        /// Inside quiet hours (the user may be asleep), and the caller did
+        /// not say the user asked for this sign-in now; `until`: when they
+        /// end.
+        case quietHours(until: Date?)
     }
 
     /// THE decision for `hpc-session reconnect`: it is treated like
-    /// pressing Connect (quiet hours, a retry wait and a pause after
-    /// unanswered pushes do not hold it back), within its own limits. It
-    /// never overrides the user's "no": after a decline, a cancel or an
-    /// unreadable record it is refused until they sign in at the Mac. nil:
-    /// accept it.
-    func mayAcceptRequest(in context: Context) -> RequestRefusal? {
+    /// pressing Connect (a retry wait and a pause after unanswered pushes
+    /// do not hold it back), within its own limits. It never overrides the
+    /// user's "no": after a decline, a cancel or an unreadable record it is
+    /// refused until they sign in at the Mac. Inside quiet hours it is
+    /// refused unless the caller says the user asked for it now
+    /// (`userAskedNow`: `hpc-session reconnect --now-in-quiet-hours`).
+    /// nil: accept it.
+    func mayAcceptRequest(in context: Context, userAskedNow: Bool = false) -> RequestRefusal? {
         if let stop = budget.stop, stop.onlyTheUserLifts {
             return .stopped(stop)
         }
@@ -1150,6 +1156,9 @@ struct AutoReconnectPolicy: Equatable {
         if context.isStateUnsaved {
             return .stateUnsaved
         }
+        if let quiet = Self.quietHoursRefusal(in: context, userAskedNow: userAskedNow) {
+            return quiet
+        }
         if let last = lastRequestAcceptedAt, context.now < last.addingTimeInterval(Self.requestSpacing) {
             return .tooSoon(until: last.addingTimeInterval(Self.requestSpacing))
         }
@@ -1165,7 +1174,7 @@ struct AutoReconnectPolicy: Equatable {
     /// before its helper runs: an earlier cluster's push, a cancel or a
     /// record that stopped saving may have changed what the request may do
     /// since it was accepted. nil: go on.
-    func mayContinueRequest(in context: Context) -> RequestRefusal? {
+    func mayContinueRequest(in context: Context, userAskedNow: Bool = false) -> RequestRefusal? {
         if let stop = budget.stop, stop.onlyTheUserLifts {
             return .stopped(stop)
         }
@@ -1178,7 +1187,18 @@ struct AutoReconnectPolicy: Equatable {
         if context.isStateUnsaved {
             return .stateUnsaved
         }
-        return nil
+        // A request that reaches quiet hours while it runs stops there.
+        return Self.quietHoursRefusal(in: context, userAskedNow: userAskedNow)
+    }
+
+    /// Quiet hours are the user's sleep: a request is no reason to push
+    /// their phone then, unless they asked for it now themselves. They hold
+    /// in either mode.
+    private static func quietHoursRefusal(in context: Context, userAskedNow: Bool) -> RequestRefusal? {
+        guard !userAskedNow, context.quietHours.contains(context.now, calendar: context.calendar) else {
+            return nil
+        }
+        return .quietHours(until: context.quietHours.end(after: context.now, calendar: context.calendar))
     }
 
     /// How a sign-in asked for with `hpc-session reconnect` ended: a

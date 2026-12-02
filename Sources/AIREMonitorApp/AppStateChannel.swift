@@ -95,6 +95,9 @@ final class AppStateChannel {
         var clusters: [String]?
         var settings: SettingsChange?
         var createdEpoch: Double?
+        /// `hpc-session reconnect --now-in-quiet-hours`: the user asked for
+        /// this sign-in now themselves, so quiet hours do not hold it back.
+        var nowInQuietHours: Bool?
     }
 
     /// Enough of a request to answer it, even one in a format this app
