@@ -372,6 +372,30 @@ struct AutoReconnectModelTests {
         #expect(AutoConnectStore(projectRoot: third.path).load().budget.unansweredInARow == 2)
     }
 
+    @Test("Clusters queued behind a push-free failure wait as long as it does, instead of repeating it at once")
+    func notAttemptedTakeTheFailedWait() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0), route: .rashJump)
+        defer { h.stop() }
+        try await h.start()
+        try await h.drop(.aire)
+        try await h.drop(.calder)
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .jumpHostFailed("rash refused"), duo: DuoPush.none)))
+        h.clock.advance(5 * 3600)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("AIRE tried") { h.backend(.aire).loginCalls.count == 1 }
+        try await h.waitForChain()
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        guard case .pending(let aireWait)? = h.model.autoReconnect.plan(of: .aire)?.stage else {
+            Issue.record("AIRE is not waiting")
+            return
+        }
+        #expect(aireWait > h.clock.now)
+        #expect(h.model.autoReconnect.plan(of: .calder)?.stage == .pending(notBefore: aireWait))
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.backend(.calder).loginCalls.isEmpty, "not at once")
+    }
+
     @Test("A read that finds no saved password holds the cluster instead of reading again at once")
     func missingPasswordHolds() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))

@@ -814,17 +814,20 @@ struct AutoReconnectPolicy: Equatable {
 
     /// A queued automatic sign-in that never ran: the queue stopped first
     /// (another cluster's push failed, or the user cancelled). No push.
-    mutating func notAttempted(_ id: ClusterID, at date: Date, mode: Mode = .whilePresent) {
+    /// `notBefore`: the wait of the cluster whose failure stopped the
+    /// queue. The clusters behind it take the same wait: they would only
+    /// repeat the same failing leg (the shared rash sign-in, say) at once.
+    mutating func notAttempted(_ id: ClusterID, at date: Date, mode: Mode = .whilePresent, notBefore: Date? = nil) {
         guard var plan = plans[id], case .attempting = plan.stage else {
             return
         }
         plan.lastSetback = .notQueued
         switch mode {
         case .whilePresent:
-            plan.stage = .pending(notBefore: date.addingTimeInterval(Self.retryDelay))
+            plan.stage = .pending(notBefore: max(date.addingTimeInterval(Self.retryDelay), notBefore ?? date))
         case .alsoWhileAway:
             plan.attempts = max(plan.attempts - 1, 0)
-            plan.stage = .pending(notBefore: date)
+            plan.stage = .pending(notBefore: max(date, notBefore ?? date))
         }
         plans[id] = plan
     }
@@ -1195,12 +1198,19 @@ struct AutoReconnectPolicy: Equatable {
             start = budgetStart
             reason = .pushBudget
         }
-        if let quietEnd = quietHours?.end(after: start, calendar: context.calendar) {
+        // A sign-in started just before quiet hours could still push well
+        // into them (the rash leg, then the cluster's): none starts in the
+        // last `quietHoursLead` before they begin either.
+        if let quietEnd = quietHours?.end(after: start, calendar: context.calendar)
+            ?? quietHours?.end(after: start.addingTimeInterval(Self.quietHoursLead), calendar: context.calendar) {
             start = quietEnd
             reason = .quietHours
         }
         return (start, reason)
     }
+
+    /// No automatic sign-in starts this close before quiet hours begin.
+    static let quietHoursLead: TimeInterval = 10 * 60
 
     /// Who may start now, and when to look again.
     func decide(_ context: Context) -> Decision {

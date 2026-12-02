@@ -820,6 +820,41 @@ struct AutoReconnectTransitionTests {
         #expect(policy.budget.stop == nil, "while away it is one strike of three")
     }
 
+    @Test("No automatic sign-in starts in the last 10 minutes before quiet hours: it waits for their end")
+    func quietHoursLead() {
+        var policy = AutoReconnectPolicy()
+        let lateEvening = at(2026, 12, 1, 23, 52)
+        policy.sessionDropped(.aire, at: lateEvening)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(lateEvening)) == .blocked(.quietHours, until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.nextStep(for: .aire, in: away(lateEvening), isSigningIn: false) == .quietHoursUntil(at(2026, 12, 2, 8, 0)))
+        let earlier = at(2026, 12, 1, 23, 49)
+        var before = AutoReconnectPolicy()
+        before.sessionDropped(.aire, at: earlier)
+        #expect(before.mayStartAutomaticPush(for: .aire, in: away(earlier)) == .allowed)
+    }
+
+    @Test("A cluster the queue stopped before its turn takes the failed cluster's wait, in both modes")
+    func notAttemptedTakesTheWait() {
+        let wait = t0.addingTimeInterval(150)
+        var away = AutoReconnectPolicy()
+        away.sessionDropped(.calder, at: t0)
+        away.attemptStarted(.calder, at: t0)
+        away.notAttempted(.calder, at: t0, mode: .alsoWhileAway, notBefore: wait)
+        #expect(away.plan(of: .calder)?.stage == .pending(notBefore: wait))
+        #expect(away.plan(of: .calder)?.attempts == 0)
+        var atTheMac = AutoReconnectPolicy()
+        atTheMac.sessionDropped(.calder, at: t0)
+        atTheMac.attemptStarted(.calder, at: t0)
+        atTheMac.notAttempted(.calder, at: t0, mode: .whilePresent, notBefore: t0.addingTimeInterval(600))
+        #expect(atTheMac.plan(of: .calder)?.stage == .pending(notBefore: t0.addingTimeInterval(600)))
+        // Without a failed cluster's wait: as before.
+        var plain = AutoReconnectPolicy()
+        plain.sessionDropped(.calder, at: t0)
+        plain.attemptStarted(.calder, at: t0)
+        plain.notAttempted(.calder, at: t0, mode: .alsoWhileAway)
+        #expect(plain.plan(of: .calder)?.stage == .pending(notBefore: t0))
+    }
+
     @Test("An old session that still answers is waited for, not counted")
     func oldSessionOpen() {
         var policy = AutoReconnectPolicy()
@@ -1511,17 +1546,17 @@ struct AutoReconnectTimelineTests {
         timeline.run(until: at(2026, 12, 3, 9, 0))
         #expect(timeline.violations().isEmpty, "\(timeline.violations())")
         // 23:40 is outside 00:00-08:00: a rash push at once, unanswered
-        // until 23:43; the next 15 min later, at 23:58, still before
-        // midnight; unanswered until 00:01, so the third waits 45 min, to
-        // 00:46, which is in quiet hours: 08:00. That one stops everything,
-        // and the relaunch at 09:00 does not refill the budget. The manual
-        // sign-in at 18:00 does: Calder goes at once, then 15 and 45 min
-        // after each unanswered push, and stops again.
+        // until 23:43. The next would be 15 min later, at 23:58, but that is
+        // within 10 min of quiet hours, so it waits for their end: 08:00,
+        // unanswered until 08:03; the third waits 45 min, to 08:48, and
+        // stops everything. The relaunch at 09:00 does not refill the
+        // budget. The manual sign-in at 18:00 does: Calder goes at once,
+        // then 15 and 45 min after each unanswered push, and stops again.
         let starts = timeline.pushes.map(\.start)
         #expect(starts == [
             at(2026, 12, 1, 23, 40),
-            at(2026, 12, 1, 23, 58),
             at(2026, 12, 2, 8, 0),
+            at(2026, 12, 2, 8, 48),
             at(2026, 12, 2, 18, 0),
             at(2026, 12, 2, 18, 18),
             at(2026, 12, 2, 19, 6)

@@ -1116,7 +1116,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 for other in sessions {
                     other.cancelQueuedLogin(reason: reason)
                 }
-                notAttempted(ids[(index + 1)...], automatic: automatic)
+                notAttempted(ids[(index + 1)...], automatic: automatic, after: id)
                 endInterruptedRenewal(from: index + 1)
                 return
             case .timedOut, .cancelled:
@@ -1129,7 +1129,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     for remaining in ids[(index + 1)...] {
                         self.session(for: remaining)?.cancelQueuedLogin(reason: reason)
                     }
-                    notAttempted(ids[(index + 1)...], automatic: automatic)
+                    notAttempted(ids[(index + 1)...], automatic: automatic, after: id)
                 }
                 endInterruptedRenewal(from: index + 1)
                 return
@@ -1139,7 +1139,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 for remaining in ids[(index + 1)...] {
                     self.session(for: remaining)?.cancelQueuedLogin(reason: "Waiting to sign in again")
                 }
-                notAttempted(ids[(index + 1)...], automatic: true)
+                notAttempted(ids[(index + 1)...], automatic: true, after: id)
                 return
             case .failed, .skipped:
                 continue
@@ -1150,13 +1150,20 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// Automatic sign-ins the queue stopped before their turn: they sent no
     /// push, and wait for the next chance (the budget still applies) instead
     /// of being taken for lost and retried on their own later.
-    private func notAttempted(_ ids: ArraySlice<ClusterID>, automatic: Bool) {
+    /// `failed`: the cluster whose outcome stopped the queue. Those behind
+    /// it wait as long as it does (it may have failed the very leg they
+    /// share), instead of trying again at once.
+    private func notAttempted(_ ids: ArraySlice<ClusterID>, automatic: Bool, after failed: ClusterID? = nil) {
         guard automatic else {
             return
         }
         let now = clock()
+        var wait: Date?
+        if let failed, case .pending(let notBefore)? = autoReconnect.plan(of: failed)?.stage {
+            wait = notBefore
+        }
         for id in ids {
-            autoReconnect.notAttempted(id, at: now, mode: reconnectMode)
+            autoReconnect.notAttempted(id, at: now, mode: reconnectMode, notBefore: wait)
         }
     }
 
