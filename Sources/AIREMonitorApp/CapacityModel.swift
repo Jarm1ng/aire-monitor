@@ -139,6 +139,65 @@ struct PartitionStartRow: Identifiable, Equatable {
     }
 }
 
+/// The columns of "What can start now" and how wide each is. The partition
+/// column takes the room the others leave; when narrow, the maximum
+/// walltime goes first, then the idle CPU cores. Partition, state, idle
+/// GPUs and usable nodes always stay.
+enum CapacityStartColumn: String, CaseIterable, Identifiable {
+    case partition
+    case state
+    case walltime
+    case gpus
+    case cores
+    case nodes
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .partition: return "Partition"
+        case .state: return "State"
+        case .walltime: return "Max walltime"
+        case .gpus: return "Idle GPUs"
+        case .cores: return "Idle cores"
+        case .nodes: return "Usable nodes"
+        }
+    }
+
+    /// The narrowest each column gets (the partition column's minimum).
+    var width: CGFloat {
+        switch self {
+        case .partition: return 120
+        case .state: return 104
+        case .walltime: return 84
+        case .gpus: return 156
+        case .cores: return 84
+        case .nodes: return 84
+        }
+    }
+
+    static let dropOrder: [CapacityStartColumn] = [.walltime, .cores]
+
+    static func visible(forWidth width: CGFloat) -> [CapacityStartColumn] {
+        var columns = allCases
+        for candidate in dropOrder where requiredWidth(columns) > width {
+            columns.removeAll { $0 == candidate }
+        }
+        return columns
+    }
+
+    static func requiredWidth(_ columns: [CapacityStartColumn]) -> CGFloat {
+        columns.reduce(0) { $0 + $1.width } + CGFloat(max(columns.count - 1, 0)) * JobListColumn.spacing + 2 * JobListColumn.rowInset
+    }
+
+    /// The partition column's width: what the fixed columns leave.
+    static func partitionWidth(_ columns: [CapacityStartColumn], totalWidth: CGFloat) -> CGFloat {
+        let fixed = columns.filter { $0 != .partition }.reduce(0) { $0 + $1.width }
+        let gaps = CGFloat(max(columns.count - 1, 0)) * JobListColumn.spacing
+        return max(totalWidth - fixed - gaps - 2 * JobListColumn.rowInset, CapacityStartColumn.partition.width)
+    }
+}
+
 // MARK: - Node cells
 
 /// What a node offers a new job, for its cell on the node map and the node

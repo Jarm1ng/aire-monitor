@@ -435,7 +435,7 @@ struct PerformanceSoakTests {
             Self.spinRunLoop(0.3)
             try await runPhase("window open: AIRE \(tab.title)", rendering: true)
         }
-        sessions[0].dashboard.selectedTab = .trends
+        sessions[0].dashboard.selectedTab = .capacity
         Self.spinRunLoop(0.3)
         try await runPhase("window open: AIRE Trends", rendering: true)
         gate.isRendering = false

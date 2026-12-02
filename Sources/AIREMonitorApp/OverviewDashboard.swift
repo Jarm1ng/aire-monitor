@@ -518,7 +518,7 @@ private struct OverviewClusterFigures: View {
             }
             if stats.nodeCount > 0 {
                 ForEach(stats.fleet.pools) { pool in
-                    OverviewFigureRow(label: pool.label, help: pool.breakdownHelp, action: { open(.nodes) }) {
+                    OverviewFigureRow(label: pool.label, help: pool.breakdownHelp, action: { open(.capacity) }) {
                         VStack(alignment: .leading, spacing: Spacing.tight) {
                             HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
                                 Text(pool.idleFigure)
@@ -533,13 +533,13 @@ private struct OverviewClusterFigures: View {
                     }
                 }
                 if stats.fleet.isEmpty {
-                    OverviewFigureRow(label: "GPUs", help: "No GPU nodes in this snapshot", action: { open(.nodes) }) {
+                    OverviewFigureRow(label: "GPUs", help: "No GPU nodes in this snapshot", action: { open(.capacity) }) {
                         Text("none reported")
                             .font(AppFont.supporting)
                             .foregroundStyle(AppColor.textSecondary)
                     }
                 }
-                OverviewFigureRow(label: "CPU cores", help: "Idle cores on CPU nodes that accept work. GPU nodes' cores are left out: they exist to feed their GPUs.", action: { open(.nodes) }) {
+                OverviewFigureRow(label: "CPU cores", help: "Idle cores on CPU nodes that accept work. GPU nodes' cores are left out: they exist to feed their GPUs.", action: { open(.capacity) }) {
                     if stats.cpuNodesReporting == 0 {
                         Text(missingValuePlaceholder)
                             .font(AppFont.bodyEmphasised)
@@ -553,7 +553,7 @@ private struct OverviewClusterFigures: View {
                         }
                     }
                 }
-                OverviewFigureRow(label: "Unavailable", help: "Nodes that accept no new work: down, drained or draining, in a maintenance reservation, not responding, or in a state this app does not recognise.", action: { open(.nodes) }) {
+                OverviewFigureRow(label: "Unavailable", help: "Nodes that accept no new work: down, drained or draining, in a maintenance reservation, not responding, or in a state this app does not recognise.", action: { open(.capacity) }) {
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
                         Text("\(stats.unavailableNodes)")
                             .font(AppFont.bodyEmphasised.monospacedDigit())

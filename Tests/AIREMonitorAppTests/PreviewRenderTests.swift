@@ -102,7 +102,7 @@ struct MinimumWindowLayoutTests {
         }
     }
 
-    @Test("Nodes and Trends fit while GPU allocation is unknown", arguments: catalogIDs, [DashboardTab.nodes, .trends])
+    @Test("Capacity fits while GPU allocation is unknown", arguments: catalogIDs, [DashboardTab.capacity])
     func unknownGPUAllocation(id: ClusterID, tab: DashboardTab) throws {
         let model = PreviewModels.fixtureModel { session, snapshot in
             PreviewModels.installUnknownGPUAllocation(on: session, snapshot: snapshot)
@@ -226,12 +226,12 @@ struct PreviewRenderTests {
             model.selection = .overview
             try render(ContentView(model: model), size: Self.comfortable, appearance: appearance, name: "overview-live-\(suffix)")
             guard appearance == .darkAqua else {
-                // Jobs, plus the two tabs drawn in node-state colours
-                // (state pills, partition bars and legends), whose contrast
-                // light mode tests hardest.
+                // Jobs, plus Capacity, drawn in node-state colours (state
+                // pills, node cells and legends), whose contrast light mode
+                // tests hardest.
                 for session in model.sessions {
                     model.selection = .cluster(session.id)
-                    for tab in [DashboardTab.jobs, .partitions, .nodes] {
+                    for tab in [DashboardTab.jobs, .capacity] {
                         session.dashboard.selectedTab = tab
                         try render(ContentView(model: model), size: Self.comfortable, appearance: appearance, name: "\(session.id.rawValue)-\(tab.rawValue)-\(suffix)")
                     }
@@ -257,8 +257,8 @@ struct PreviewRenderTests {
                     // …and by eye: the detail column alone at that size.
                     try renderDetail(model: model, session: session, size: ContentView.minimumDetailSize, appearance: appearance, name: "\(session.id.rawValue)-\(tab.rawValue)-detail-min-\(suffix)")
                 }
-                session.dashboard.selectedTab = .nodes
-                try render(ContentView(model: model), size: Self.minimum, appearance: appearance, name: "\(session.id.rawValue)-nodes-min-\(suffix)")
+                session.dashboard.selectedTab = .capacity
+                try render(ContentView(model: model), size: Self.minimum, appearance: appearance, name: "\(session.id.rawValue)-capacity-min-\(suffix)")
                 // A little above the minimum, to compare how the header
                 // and filters reflow once there is room (AIRE's five node
                 // groups once pushed the header past the column here).
@@ -332,21 +332,21 @@ struct PreviewRenderTests {
                     statusMessage: aire.pausedStatusText,
                     isPaused: true
                 )
-                aire.dashboard.selectedTab = .trends
-                try renderDetail(model: paused, session: aire, size: Self.comfortableDetail, appearance: appearance, name: "aire-trends-paused-\(suffix)")
+                aire.dashboard.selectedTab = .capacity
+                try renderDetail(model: paused, session: aire, size: Self.comfortableDetail, appearance: appearance, name: "aire-capacity-paused-\(suffix)")
             }
 
 
-            // GPU allocation unknown (node details failed): the fleet ring,
-            // the capacity signal and the GPU trend cards must say so, not
-            // show a free pool, "GPU full" or a dip to 0 %.
+            // GPU allocation unknown (node details failed): the pool meters,
+            // the start rows and the idle-GPU chart must say so, not show a
+            // free pool or a dip to 0.
             let unknownGPUs = makeModel()
             for session in unknownGPUs.sessions {
                 guard let snapshot = session.snapshot else {
                     continue
                 }
                 PreviewModels.installUnknownGPUAllocation(on: session, snapshot: snapshot)
-                for tab in [DashboardTab.nodes, .trends] {
+                for tab in [DashboardTab.capacity] {
                     session.dashboard.selectedTab = tab
                     try renderDetail(model: unknownGPUs, session: session, size: Self.comfortableDetail, appearance: appearance, name: "\(session.id.rawValue)-\(tab.rawValue)-gpu-unknown-\(suffix)")
                 }
@@ -564,6 +564,28 @@ struct PreviewRenderTests {
                 }
                 empty.selection = .cluster(.calder)
                 try shot(empty, "calder-jobs-none")
+
+                // Capacity: the map, a GPU node in the inspector, then the
+                // list with the unavailable nodes open; AIRE with one
+                // partition picked in "What can start now".
+                let capacity = makeModel()
+                capacity.selection = .cluster(.calder)
+                let capacityCalder = try calder(of: capacity)
+                capacityCalder.dashboard.selectedTab = .capacity
+                try shot(capacity, "calder-capacity")
+                if let node = capacityCalder.snapshot?.nodes.first(where: { $0.gpuCount > 0 && $0.stateInfo.isAvailable }) {
+                    capacityCalder.dashboard.selectedNodeName = node.node
+                    try shot(capacity, "calder-capacity-inspector", inspector: Self.nodeInspector(capacityCalder))
+                }
+                capacity.inspector.isPresented = false
+                capacityCalder.dashboard.nodeListShown = true
+                capacityCalder.dashboard.unavailableExpanded = true
+                try shot(capacity, "calder-capacity-list")
+                let capacityAIRE = try #require(capacity.session(for: .aire))
+                capacityAIRE.dashboard.selectedTab = .capacity
+                capacityAIRE.dashboard.nodeMapFilter.partition = "gpu"
+                capacity.selection = .cluster(.aire)
+                try shot(capacity, "aire-capacity-gpu-partition")
 
                 // Sampling off: no usage column, the inspector says so.
                 let unsampled = makeModel()
@@ -839,6 +861,11 @@ struct PreviewRenderTests {
             actions: noJobActions,
             isSampling: .constant(true)
         ))
+    }
+
+    /// The inspector the Capacity page shows, for `renderShellWindow`.
+    static func nodeInspector(_ session: ClusterSession) -> AnyView {
+        AnyView(NodeInspector(session: session, nodeName: session.dashboard.selectedNodeName, onOpenJob: { _ in }))
     }
 
     /// The real window. With `inspector`, the inspector is opened once the

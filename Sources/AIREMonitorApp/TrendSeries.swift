@@ -1,16 +1,16 @@
 import HPCCore
 import SwiftUI
 
-// Time-based trend charts for the Trends and Storage tabs. History points
-// are plotted against their collection time — never their index — so a
-// sleep or VPN outage shows as a gap instead of one straight segment, and
-// both tabs chart the same window of the same series.
+// Time-based trend charts for the Jobs, Capacity and Storage pages. History
+// points are plotted against their collection time — never their index — so
+// a sleep or VPN outage shows as a gap instead of one straight segment, and
+// every page charts the same window of the same series.
 
 // MARK: - Window
 
-/// How much history the Trends and Storage charts show. One app-wide
-/// preference (`@AppStorage(TrendWindow.storageKey)`), so both tabs always
-/// cover the same period.
+/// How much history the charts show. One app-wide preference
+/// (`@AppStorage(TrendWindow.storageKey)`), so every page covers the same
+/// period.
 enum TrendWindow: String, CaseIterable, Identifiable {
     case hour = "1h"
     case sixHours = "6h"
@@ -563,70 +563,6 @@ func trendValueText(_ value: Double, isPercentage: Bool) -> String {
     return String(format: "%.1f", value)
 }
 
-/// A titled trend card for the Trends tab.
-struct TimeTrendCard: View {
-    let title: String
-    let subtitle: String
-    let value: String
-    let systemImage: String
-    let color: Color
-    let series: TrendSeries
-    var isPercentage = false
-    var thresholds: [TimeTrendChart.Threshold] = []
-    /// Colour of the headline value (a status colour for storage).
-    var valueColor: Color = .primary
-    var help: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.group) {
-            // Title and value side by side when they fit; stacked in a
-            // narrow card ("Queue pressure" / "2 running · 61 pending")
-            // rather than both truncating.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) {
-                    titleLabel
-                    Spacer(minLength: Spacing.item)
-                    valueText
-                }
-                VStack(alignment: .leading, spacing: Spacing.tight) {
-                    titleLabel
-                    valueText
-                }
-            }
-
-            TimeTrendChart(series: series, color: color, isPercentage: isPercentage, thresholds: thresholds)
-                .equatable()
-                .frame(height: 128)
-
-            Text(subtitle)
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(2)
-        }
-        .groupSurface()
-        .help(help ?? "")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(value), \(subtitle)")
-    }
-
-    private var titleLabel: some View {
-        Label(title, systemImage: systemImage)
-            .font(AppFont.sectionTitle)
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .fixedSize()
-    }
-
-    private var valueText: some View {
-        Text(value)
-            .font(AppFont.sectionTitle.monospacedDigit())
-            .foregroundStyle(valueColor)
-            .lineLimit(1)
-            .fixedSize()
-    }
-}
-
 /// "39 min", "3 h 58 min" for a covered span (minute precision; seconds
 /// only below a minute).
 func spanText(_ seconds: TimeInterval) -> String {
@@ -642,3 +578,15 @@ let storageThresholds: [TimeTrendChart.Threshold] = [
     .init(value: 75, color: StatusTone.warning.color),
     .init(value: 90, color: StatusTone.critical.color)
 ]
+
+// MARK: - GPU history values
+
+/// Startable idle GPUs at one point, for the idle chart; nil (a gap) when
+/// any GPU's allocation was unknown: `gpuIdle` then counts only the GPUs
+/// known to be idle, and a line through it would read as GPUs filling up.
+func gpuIdleCount(_ point: TrendPoint) -> Double? {
+    guard (point.gpuUnknown ?? 0) == 0 else {
+        return nil
+    }
+    return Double(point.gpuIdle)
+}

@@ -503,7 +503,7 @@ enum OverviewAttention {
                 // and in the capacity signal: out of service, not a fault.
                 tone: .unavailable,
                 systemImage: "memorychip",
-                tab: .nodes,
+                tab: .capacity,
                 sentence: "No \(pool.label) node accepts work, so no \(pool.label) job can start."
             ))
         }

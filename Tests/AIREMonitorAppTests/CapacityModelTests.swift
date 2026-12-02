@@ -82,6 +82,24 @@ struct PartitionStartRowTests {
     }
 }
 
+@Suite("Capacity: start columns")
+struct CapacityStartColumnTests {
+    @Test("Narrow, the walltime goes first, then the idle cores; the partition column takes the rest")
+    func columns() {
+        let all = CapacityStartColumn.allCases
+        let full = CapacityStartColumn.requiredWidth(all)
+        #expect(CapacityStartColumn.visible(forWidth: full) == all)
+        #expect(CapacityStartColumn.visible(forWidth: full - 1) == [.partition, .state, .gpus, .cores, .nodes])
+        let noWalltime = CapacityStartColumn.requiredWidth([.partition, .state, .gpus, .cores, .nodes])
+        #expect(CapacityStartColumn.visible(forWidth: noWalltime - 1) == [.partition, .state, .gpus, .nodes])
+        #expect(CapacityStartColumn.visible(forWidth: 10) == [.partition, .state, .gpus, .nodes])
+        // The page at the minimum window keeps the idle cores.
+        #expect(CapacityStartColumn.visible(forWidth: 620).contains(.cores))
+        #expect(CapacityStartColumn.partitionWidth(all, totalWidth: full + 100) == CapacityStartColumn.partition.width + 100)
+        #expect(CapacityStartColumn.partitionWidth(all, totalWidth: 10) == CapacityStartColumn.partition.width)
+    }
+}
+
 @Suite("Capacity: node cells")
 struct NodeCellTests {
     @Test("GPU nodes are judged by their GPUs: a node with every CPU taken is full")
