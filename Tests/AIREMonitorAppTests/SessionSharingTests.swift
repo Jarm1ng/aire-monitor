@@ -328,10 +328,11 @@ struct SessionContinuityTests {
         #expect(policy.due(at: t0) == [.aire])
 
         policy.attemptStarted(.aire, at: t0)
-        policy.sweepLostAttempts(at: t0.addingTimeInterval(60))
+        policy.helperStarted(.aire, uptime: 0)
+        policy.sweepLostAttempts(at: t0.addingTimeInterval(60), uptime: 60)
         #expect(policy.due(at: t0.addingTimeInterval(60)).isEmpty)
         let later = t0.addingTimeInterval(AutoReconnectPolicy.lostAttemptAfter)
-        policy.sweepLostAttempts(at: later)
+        policy.sweepLostAttempts(at: later, uptime: AutoReconnectPolicy.lostAttemptAfter)
         #expect(policy.due(at: later) == [.aire])
     }
 

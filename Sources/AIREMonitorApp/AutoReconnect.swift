@@ -539,6 +539,11 @@ struct AutoReconnectPolicy: Equatable {
         var lastSetback: Setback?
         /// When the last automatic attempt started.
         var lastAttemptAt: Date?
+        /// When that attempt's sign-in helper started, in awake time
+        /// (`ProcessInfo.systemUptime`, which stops while the Mac sleeps);
+        /// nil while the old session is still being checked. Only an
+        /// attempt whose helper ran can have sent a push.
+        var helperStartedUptime: TimeInterval?
         /// When a wake or a network change last brought a retry forward
         /// (the last hour's only).
         var earlyRetries: [Date] = []
@@ -802,18 +807,37 @@ struct AutoReconnectPolicy: Equatable {
         plan.attempts += 1
         plan.stage = .attempting(since: date)
         plan.lastAttemptAt = date
+        plan.helperStartedUptime = nil
         plans[id] = plan
     }
 
-    /// Attempts that never reported back (and are no longer queued or
-    /// running: `stillRunning`) go back to pending, or to the user once the
-    /// tries ran out. Nothing proves such an attempt sent no push, so it is
-    /// a strike, in either mode.
-    mutating func sweepLostAttempts(at date: Date, mode: Mode = .whilePresent, stillRunning: Set<ClusterID> = []) {
+    /// The attempt's sign-in helper starts now (`uptime`: awake time): from
+    /// here on it may send a push.
+    mutating func helperStarted(_ id: ClusterID, uptime: TimeInterval) {
+        guard case .attempting? = plans[id]?.stage else {
+            return
+        }
+        plans[id]?.helperStartedUptime = uptime
+    }
+
+    /// Attempts that never reported back (and are no longer queued, running
+    /// or being checked: `stillRunning`). One whose helper never started
+    /// sent no push: it goes back to pending, no strike, no try spent. One
+    /// whose helper started is given `lostAttemptAfter` of awake time
+    /// (`uptime`, so a Mac asleep meanwhile does not hurry it), then goes
+    /// back to pending, or to the user once the tries ran out: nothing
+    /// proves it sent no push, so it is a strike, in either mode.
+    mutating func sweepLostAttempts(at date: Date, uptime: TimeInterval, mode: Mode = .whilePresent, stillRunning: Set<ClusterID> = []) {
         for (id, plan) in plans {
-            guard case .attempting(let since) = plan.stage,
-                  !stillRunning.contains(id),
-                  date.timeIntervalSince(since) >= Self.lostAttemptAfter else {
+            guard case .attempting = plan.stage, !stillRunning.contains(id) else {
+                continue
+            }
+            guard let started = plan.helperStartedUptime else {
+                plans[id]?.attempts = max(plan.attempts - 1, 0)
+                plans[id]?.stage = .pending(notBefore: date)
+                continue
+            }
+            guard uptime - started >= Self.lostAttemptAfter else {
                 continue
             }
             returnWaiver = false

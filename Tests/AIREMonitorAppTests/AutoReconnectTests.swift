@@ -774,7 +774,7 @@ struct AutoReconnectTransitionTests {
         // Ten minutes later (where the old sweep sent Calder off) nothing
         // may start; the next push of either waits for the budget.
         let tenMinutes = end.addingTimeInterval(600)
-        policy.sweepLostAttempts(at: tenMinutes, mode: .alsoWhileAway)
+        policy.sweepLostAttempts(at: tenMinutes, uptime: 600, mode: .alsoWhileAway)
         #expect(policy.decide(away(tenMinutes)) == .init(start: [], nextCheck: end.addingTimeInterval(15 * 60), nextAttempt: end.addingTimeInterval(15 * 60)))
         #expect(policy.decide(away(end.addingTimeInterval(15 * 60))).start == [.aire, .calder])
         #expect(policy.plan(of: .calder)?.attempts == 0, "Calder never ran, so no attempt is spent")
@@ -792,7 +792,7 @@ struct AutoReconnectTransitionTests {
             policy.notAttempted(.calder, at: t0)
             #expect(policy.budget.stop == stop, "\(evidence)")
             let later = t0.addingTimeInterval(3600)
-            policy.sweepLostAttempts(at: later)
+            policy.sweepLostAttempts(at: later, uptime: 3600)
             #expect(policy.decide(present(later)).start.isEmpty, "\(evidence)")
             for id in [ClusterID.aire, .calder] {
                 #expect(policy.mayStartAutomaticPush(for: id, in: present(later)) == .blocked(.budgetStopped(stop), until: nil))
@@ -997,20 +997,46 @@ struct AutoReconnectTransitionTests {
         #expect(policy.mayStartAutomaticPush(for: .aire, in: present(t0, busy: true)) == .blocked(.signingIn, until: nil))
     }
 
+    @Test("Only an attempt whose helper ran is a lost push, and only after 10 minutes awake: none before its helper, none for time asleep")
+    func lostAttemptsNeedAHelperAndAwakeTime() {
+        for mode in [AutoReconnectPolicy.Mode.whilePresent, .alsoWhileAway] {
+            // Asleep through the check of the old session: no helper ran.
+            var checking = AutoReconnectPolicy()
+            checking.sessionDropped(.aire, at: t0)
+            checking.attemptStarted(.aire, at: t0)
+            checking.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 30, mode: mode)
+            #expect(checking.budget == PushBudget(), "\(mode): no push could have gone out")
+            #expect(checking.state(of: .aire) == .pending(attempts: 0, notBefore: t0.addingTimeInterval(3600)), "no try spent")
+            // A helper ran, then the Mac slept: an hour on the wall clock is
+            // 5 minutes awake.
+            var slept = AutoReconnectPolicy()
+            slept.sessionDropped(.aire, at: t0)
+            slept.attemptStarted(.aire, at: t0)
+            slept.helperStarted(.aire, uptime: 100)
+            slept.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 400, mode: mode)
+            #expect(slept.budget == PushBudget(), "\(mode)")
+            #expect(slept.state(of: .aire) == .attempting(attempts: 1, since: t0))
+            slept.sweepLostAttempts(at: t0.addingTimeInterval(3700), uptime: 700, mode: mode)
+            #expect(slept.budget.unansweredInARow == 1, "\(mode): 10 minutes awake")
+        }
+    }
+
     @Test("A lost attempt counts as a push in either mode, and stops everything at the Mac; one still queued or running is never swept")
     func lostAttempts() {
         var policy = AutoReconnectPolicy()
         policy.sessionDropped(.aire, at: t0)
         policy.attemptStarted(.aire, at: t0)
-        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), mode: .alsoWhileAway, stillRunning: [.aire])
+        policy.helperStarted(.aire, uptime: 1000)
+        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 4600, mode: .alsoWhileAway, stillRunning: [.aire])
         #expect(policy.state(of: .aire) == .attempting(attempts: 1, since: t0))
-        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), mode: .alsoWhileAway)
+        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 4600, mode: .alsoWhileAway)
         #expect(policy.budget.unansweredInARow == 1)
         #expect(policy.state(of: .aire) == .pending(attempts: 1, notBefore: t0.addingTimeInterval(3600)))
         var atTheMac = AutoReconnectPolicy()
         atTheMac.sessionDropped(.aire, at: t0)
         atTheMac.attemptStarted(.aire, at: t0)
-        atTheMac.sweepLostAttempts(at: t0.addingTimeInterval(3600))
+        atTheMac.helperStarted(.aire, uptime: 0)
+        atTheMac.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 3600)
         #expect(atTheMac.budget.unansweredInARow == 1)
         #expect(atTheMac.budget.stop == .unanswered, "as a push reported unanswered at the Mac")
         #expect(atTheMac.mayStartAutomaticPush(for: .aire, in: present(t0.addingTimeInterval(3700))) == .blocked(.budgetStopped(.unanswered), until: nil))
@@ -2275,7 +2301,8 @@ struct AutoReconnectAwayExtrasTests {
         var swept = policy
         swept.sessionDropped(.calder, at: day(9, 0))
         swept.attemptStarted(.calder, at: day(9, 30))
-        swept.sweepLostAttempts(at: day(9, 41), mode: .alsoWhileAway)
+        swept.helperStarted(.calder, uptime: 0)
+        swept.sweepLostAttempts(at: day(9, 41), uptime: 660, mode: .alsoWhileAway)
         #expect(!swept.returnWaiver)
         var cancelled = policy
         cancelled.userCancelledEverything(at: day(9, 46))

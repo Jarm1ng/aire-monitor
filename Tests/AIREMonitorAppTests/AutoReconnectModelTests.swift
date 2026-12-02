@@ -102,6 +102,8 @@ final class ReconnectHarness {
     let clock: TestClock
     let presence = PresenceFlag()
     let idle = IdleSeconds()
+    /// Time the Mac spent asleep (`sleepMac`): awake time lags the clock by it.
+    let asleep = IdleSeconds()
     let sharing = RecordingSharing()
     private(set) var backends: [ClusterID: FakeBackend] = [:]
     private(set) var schedulers: [ClusterID: ManualScheduler] = [:]
@@ -156,6 +158,7 @@ final class ReconnectHarness {
         preferences.shareSessions = shareSessions
         let presence = self.presence
         let idle = self.idle
+        let asleep = self.asleep
         model = AppModel(
             sessions: sessions,
             preferences: preferences,
@@ -169,8 +172,15 @@ final class ReconnectHarness {
             isUserPresent: { presence.value },
             hardwareIdleSeconds: { idle.value },
             calendar: { london },
-            appStateDirectory: appStateDirectory
+            appStateDirectory: appStateDirectory,
+            uptime: { clock.now.timeIntervalSince1970 - asleep.value }
         )
+    }
+
+    /// The Mac sleeps for `seconds`: the clock moves on, awake time does not.
+    func sleepMac(_ seconds: TimeInterval) {
+        clock.advance(seconds)
+        asleep.value += seconds
     }
 
     func backend(_ id: ClusterID) -> FakeBackend { backends[id]! }
@@ -496,6 +506,26 @@ struct AutoReconnectModelTests {
         try await second.start(expectLive: false)
         try await waitUntil("the quick drop counted") { second.model.autoReconnect.budget.unansweredInARow == 2 }
         #expect(second.backend(.aire).loginCalls.isEmpty, "the next push waits for the budget")
+    }
+
+    @Test("Asleep for 15 minutes while the old session is checked, before any helper: no strike on wake, and the sign-in goes ahead")
+    func sleepDuringTheOldSessionCheck() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.presence.value = true
+        try await h.start()
+        h.backend(.aire).holdMasterChecks(true)
+        try await h.drop(.aire)
+        try await waitUntil("checking the old session") { h.backend(.aire).heldMasterChecks == 1 }
+        // Asleep, then awake: the app looks again.
+        h.model.systemWillSleep()
+        h.sleepMac(15 * 60)
+        h.model.systemDidWake()
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.model.autoReconnect.budget == PushBudget(), "no helper ran: no strike, nothing stopped")
+        h.backend(.aire).releaseMasterChecks()
+        try await waitUntil("signed in") { h.backend(.aire).loginCalls.count == 1 && h.session(.aire).isLoggedIn }
     }
 
     @Test("Clusters queued behind a push-free failure wait as long as it does, instead of repeating it at once")

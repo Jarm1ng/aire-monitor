@@ -289,6 +289,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     private var reconnectActivity: NSObjectProtocol?
     /// Checking that the old masters are gone before an automatic sign-in.
     private var automaticStartTask: Task<Void, Never>?
+    /// The clusters that check is for: still running, for the lost-attempt
+    /// sweep, though no helper started yet.
+    private var automaticStartIDs: Set<ClusterID> = []
+    /// Awake time (`ProcessInfo.systemUptime`, which stops while the Mac
+    /// sleeps): how long a sign-in helper has really run.
+    private let uptime: () -> TimeInterval
     /// Clusters whose relaunch drop was decided this run (counted, or ruled
     /// out). A first probe that could not tell (a timeout, say) leaves its
     /// cluster to a later look.
@@ -376,13 +382,15 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         isUserPresent: @escaping () -> Bool = { UserPresence.isActive() },
         hardwareIdleSeconds: @escaping () -> TimeInterval = { UserPresence.secondsSinceLastHardwareInput() },
         calendar: @escaping () -> Calendar = { Calendar.autoupdatingCurrent },
-        appStateDirectory: URL? = nil
+        appStateDirectory: URL? = nil,
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.sessions = sessions
         self.sharingService = sharingService
         self.clock = clock
         self.isUserPresent = isUserPresent
         self.hardwareIdleSeconds = hardwareIdleSeconds
+        self.uptime = uptime
         self.calendar = calendar
         appStateChannel = appStateDirectory.map { AppStateChannel(directory: $0, now: clock) }
         userStateDirectory = appStateDirectory
@@ -1113,6 +1121,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     notAttempted(ids[index...], automatic: true)
                     return
                 }
+                // From here on it may push (the lost-attempt sweep counts
+                // its awake time).
+                autoReconnect.helperStarted(id, uptime: uptime())
             }
             // Whether automatic sign-in was stopped as this cluster's
             // helper starts (`recordRequested`).
@@ -2322,9 +2333,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         for id in policy.plans.keys where session(for: id).map({ $0.isLoggedIn || !$0.isEnabled || $0.isPaused }) ?? true {
             policy.forget(id)
         }
-        let running = Set(sessions.filter { $0.isLoggingIn || $0.isLoginQueued }.map(\.id))
+        let running = Set(sessions.filter { $0.isLoggingIn || $0.isLoginQueued }.map(\.id)).union(automaticStartIDs)
         policy.confirmSuccesses(at: now)
-        policy.sweepLostAttempts(at: now, mode: mode, stillRunning: running)
+        policy.sweepLostAttempts(at: now, uptime: uptime(), mode: mode, stillRunning: running)
         policy.expire(at: now, mode: mode)
         if policy != autoReconnect {
             autoReconnect = policy
@@ -2363,6 +2374,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             autoReconnect.attemptStarted(id, at: now)
         }
         Log.sharing.info("Signing in again automatically: \(ids.map(\.rawValue).joined(separator: ", "), privacy: .public)")
+        automaticStartIDs = Set(ids)
         automaticStartTask = Task { [weak self] in
             guard let self else {
                 return
@@ -2400,6 +2412,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 }
             }
             self.automaticStartTask = nil
+            self.automaticStartIDs = []
             var queued: [ClusterID] = []
             if self.reconnectAutomatically, self.reconnectMode == mode, !ready.isEmpty {
                 queued = self.enqueueLogins(for: ready, forceReplace: false, origin: .automatic)

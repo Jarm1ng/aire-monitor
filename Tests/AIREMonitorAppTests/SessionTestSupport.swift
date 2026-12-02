@@ -102,6 +102,8 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     private var _masterPID: pid_t?
     private var _masterChecks = 0
     private var _onMasterCheck: (@Sendable () -> Void)?
+    private var holdMasterChecks = false
+    private var masterGates: [TestGate] = []
 
     init(snapshot: ClusterSnapshot) {
         fallbackCollect = .success(snapshot)
@@ -147,6 +149,23 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     func onMasterCheck(_ hook: (@Sendable () -> Void)?) {
         locked { _onMasterCheck = hook }
     }
+
+    /// Holds every `masterState` call until `releaseMasterChecks()`.
+    func holdMasterChecks(_ hold: Bool) {
+        locked { holdMasterChecks = hold }
+    }
+
+    func releaseMasterChecks() {
+        let gates = locked { () -> [TestGate] in
+            holdMasterChecks = false
+            defer { masterGates.removeAll() }
+            return masterGates
+        }
+        gates.forEach { $0.finish(.success(())) }
+    }
+
+    /// Master checks waiting on `holdMasterChecks`.
+    var heldMasterChecks: Int { locked { masterGates.count } }
 
     /// What `masterPID` answers (default nil: nothing to watch).
     func setMasterPID(_ pid: pid_t?) {
@@ -293,12 +312,20 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     }
 
     func masterState(settings: ConnectionSettings) async -> MasterState {
-        let (state, hook) = locked { () -> (MasterState, (@Sendable () -> Void)?) in
+        let (hook, gate) = locked { () -> ((@Sendable () -> Void)?, TestGate?) in
             _masterChecks += 1
-            return (_masterState, _onMasterCheck)
+            guard holdMasterChecks else {
+                return (_onMasterCheck, nil)
+            }
+            let gate = TestGate()
+            masterGates.append(gate)
+            return (_onMasterCheck, gate)
         }
         hook?()
-        return state
+        if let gate {
+            try? await gate.wait()
+        }
+        return locked { _masterState }
     }
 
     func masterPID(settings: ConnectionSettings) async -> pid_t? {
