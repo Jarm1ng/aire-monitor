@@ -381,6 +381,8 @@ struct TimeTrendChart: View, Equatable {
     let series: TrendSeries
     let color: Color
     var isPercentage = false
+    /// A count (jobs, GPUs, nodes): the value axis shows whole numbers only.
+    var isCount = false
     /// Dashed rules, e.g. the 75 % and 90 % storage thresholds.
     var thresholds: [Threshold] = []
     var compact = false
@@ -392,7 +394,7 @@ struct TimeTrendChart: View, Equatable {
 
     nonisolated static func == (lhs: TimeTrendChart, rhs: TimeTrendChart) -> Bool {
         lhs.series == rhs.series && lhs.color == rhs.color && lhs.isPercentage == rhs.isPercentage
-            && lhs.thresholds == rhs.thresholds && lhs.compact == rhs.compact
+            && lhs.isCount == rhs.isCount && lhs.thresholds == rhs.thresholds && lhs.compact == rhs.compact
     }
 
     private var yDomain: ClosedRange<Double> {
@@ -406,7 +408,7 @@ struct TimeTrendChart: View, Equatable {
     var body: some View {
         GeometryReader { geometry in
             let domain = yDomain
-            let valueTicks = AxisTicks.values(in: domain, desiredCount: 3)
+            let valueTicks = AxisTicks.values(in: domain, desiredCount: 3, wholeNumbers: isCount)
             let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: AxisTicks.label($0, among: valueTicks)) }.max() ?? 0
             let mapping = PlotMapping(
                 plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),

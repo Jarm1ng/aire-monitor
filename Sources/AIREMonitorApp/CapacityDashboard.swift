@@ -317,7 +317,7 @@ struct CapacityGPUSection: View {
 
     private var history: some View {
         VStack(alignment: .leading, spacing: Spacing.tight) {
-            TimeTrendChart(series: slice.series(gpuIdleCount), color: AppColor.idle, compact: true)
+            TimeTrendChart(series: slice.series(gpuIdleCount), color: AppColor.idle, isCount: true, compact: true)
                 .equatable()
                 .frame(height: 84)
             Text("Idle GPUs, all models · \(slice.coverageCaption(window))")
@@ -856,7 +856,7 @@ struct CapacityUnavailableSection: View {
 
     private var history: some View {
         VStack(alignment: .leading, spacing: Spacing.tight) {
-            TimeTrendChart(series: slice.series { Double($0.unavailableGpuNodes) }, color: StatusTone.unavailable.color, compact: true)
+            TimeTrendChart(series: slice.series { Double($0.unavailableGpuNodes) }, color: StatusTone.unavailable.color, isCount: true, compact: true)
                 .equatable()
                 .frame(height: 64)
             Text("Unavailable GPU nodes · \(slice.coverageCaption(window))")

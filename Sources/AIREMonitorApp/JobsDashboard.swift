@@ -222,6 +222,7 @@ struct QueueHistoryChart: View {
             TimeTrendChart(
                 series: slice.series { Double($0.runningJobs + $0.pendingJobs) },
                 color: AppColor.yours,
+                isCount: true,
                 compact: true
             )
             .equatable()

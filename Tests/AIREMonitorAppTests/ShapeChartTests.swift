@@ -67,6 +67,22 @@ struct ShapeChartTests {
         #expect(thousands.map { AxisTicks.label($0, among: thousands) } == ["0", "500", 1000.0.formatted(.number.precision(.fractionLength(0)))])
     }
 
+    @Test("A count's axis shows whole numbers only")
+    func wholeNumberTicks() {
+        // An empty or one-job chart: 0 and 1, never 0, 0.5 and 1.0.
+        #expect(AxisTicks.values(in: 0...1, desiredCount: 3, wholeNumbers: true) == [0, 1])
+        #expect(AxisTicks.values(in: 0...1.15, desiredCount: 3, wholeNumbers: true) == [0, 1])
+        #expect(AxisTicks.values(in: 0...2.3, desiredCount: 3, wholeNumbers: true) == [0, 1, 2])
+        #expect(AxisTicks.values(in: 0...4.6, desiredCount: 3, wholeNumbers: true) == [0, 2, 4])
+        // Larger counts tick as before.
+        #expect(AxisTicks.values(in: 0...34.5, desiredCount: 3, wholeNumbers: true) == [0, 10, 20, 30])
+        #expect(AxisTicks.values(in: 0...0, desiredCount: 3, wholeNumbers: true) == [0])
+        let ones = AxisTicks.values(in: 0...1.15, desiredCount: 3, wholeNumbers: true)
+        #expect(ones.map { AxisTicks.label($0, among: ones) } == ["0", "1"])
+        // The readout of a count is a whole number too.
+        #expect(trendValueText(3, isPercentage: false) == "3")
+    }
+
     @Test("Time ticks are round local clock times, about as many as asked for")
     func timeTicks() {
         let hour = AxisTicks.dates(from: Self.time("2026-10-13 10:07"), to: Self.time("2026-10-13 11:07"), desiredCount: 4, timeZone: Self.london)
