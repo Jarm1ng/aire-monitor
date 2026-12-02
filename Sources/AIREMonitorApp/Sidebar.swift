@@ -612,7 +612,7 @@ private struct SidebarSelectableRow<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                        .fill(isSelected ? AppColor.selectionFill : (isHovered ? AppColor.hoverFill : .clear))
+                        .fill(isSelected ? AppColor.selectionFill : (isHovered ? AppColor.hoverFill : SurfaceFill.clear))
                 }
                 .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         }

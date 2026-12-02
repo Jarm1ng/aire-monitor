@@ -82,7 +82,7 @@ source "$ROOT_DIR/scripts/launch_env.sh"
 # revision goes into HPCSourceRevision instead.
 MARKETING_VERSION_FALLBACK="0.2.0"
 # Keep in step with `platforms:` in Package.swift.
-MINIMUM_SYSTEM_VERSION="13.0"
+MINIMUM_SYSTEM_VERSION="14.0"
 # Code-signing certificate picked up automatically when present (see
 # sign_bundle). Picked up by name rather than through an environment variable
 # because the app and the widget run these scripts from a GUI process, which

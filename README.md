@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/Jarm1ng/aire-monitor/actions/workflows/tests.yml"><img src="https://github.com/Jarm1ng/aire-monitor/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
 </p>
@@ -161,7 +161,7 @@ Partitions the app has no hint for are still classified from Slurm's own data: o
 ## Quick start
 
 **Requirements:**
-- macOS 13 or newer;
+- macOS 14 or newer;
 - the Xcode Command Line Tools (Swift 6);
 - network access to the login hosts: on the University VPN or campus network, or through the `rash.leeds.ac.uk` jump host.
 

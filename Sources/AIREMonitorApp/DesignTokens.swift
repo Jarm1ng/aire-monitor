@@ -181,17 +181,17 @@ enum AppColor {
     static let yours = Color.accentColor
 
     // Surfaces. Each fill is primary (black or white) at its level, one
-    // step stronger with Increase Contrast (`FillRole.level`): the colour
-    // resolves against the window's appearance, so every screen follows
-    // the setting without asking for it.
+    // step stronger with Increase Contrast (`FillRole.level`), resolved
+    // from the environment where it is drawn (`SurfaceFill`), so every
+    // screen follows both settings without asking for them.
     /// A meter's empty track.
-    static let track = fill(.track)
+    static let track = SurfaceFill(.track)
     /// The hover fill on an interactive row or card.
-    static let hoverFill = fill(.hover)
+    static let hoverFill = SurfaceFill(.hover)
     /// A selected tab or row: neutral, never the cluster's colour.
-    static let selectionFill = fill(.selection)
+    static let selectionFill = SurfaceFill(.selection)
     /// The fill of a group (`groupSurface`) and of a chip.
-    static let groupFill = fill(.group)
+    static let groupFill = SurfaceFill(.group)
     /// A hairline (dividers, and the outline of a group with Increase
     /// Contrast).
     static let hairline = Color(nsColor: .separatorColor)
@@ -199,14 +199,6 @@ enum AppColor {
     static let windowBackground = Color(nsColor: .windowBackgroundColor)
     /// An opaque fill standing in for a material (Reduce Transparency).
     static let opaqueBackground = Color(nsColor: .controlBackgroundColor)
-
-    /// `role`'s fill, resolved for the appearance it is drawn in.
-    static func fill(_ role: FillRole) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let look = AppearanceLook(appearance)
-            return NSColor(white: look.isDark ? 1 : 0, alpha: CGFloat(role.level(isDark: look.isDark, increasedContrast: look.increasedContrast)))
-        })
-    }
 }
 
 /// The fills of the surfaces, by role.
@@ -232,28 +224,31 @@ enum FillRole: CaseIterable {
     }
 }
 
-/// The two settings an appearance carries for the tokens: dark or light,
-/// and whether Increase Contrast is on (the system then draws windows in
-/// a high-contrast appearance, which `bestMatch` reports).
-struct AppearanceLook: Equatable {
-    let isDark: Bool
-    let increasedContrast: Bool
+/// A surface's fill, resolved where it is drawn: primary (black or white)
+/// at its role's level for the colour scheme, one step stronger with
+/// Increase Contrast. nil draws nothing, for "selected, hovered or
+/// neither" choices.
+struct SurfaceFill: ShapeStyle, Equatable {
+    let role: FillRole?
 
-    static let names: [NSAppearance.Name] = [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
-
-    init(isDark: Bool, increasedContrast: Bool) {
-        self.isDark = isDark
-        self.increasedContrast = increasedContrast
+    init(_ role: FillRole?) {
+        self.role = role
     }
 
-    init(_ appearance: NSAppearance) {
-        self.init(matching: appearance.bestMatch(from: Self.names) ?? .aqua)
+    static let clear = SurfaceFill(nil)
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        guard let role else {
+            return .clear
+        }
+        return Self.color(role, colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast)
     }
 
-    /// The look of the appearance `bestMatch(from: names)` chose.
-    init(matching name: NSAppearance.Name) {
-        isDark = name == .darkAqua || name == .accessibilityHighContrastDarkAqua
-        increasedContrast = name == .accessibilityHighContrastAqua || name == .accessibilityHighContrastDarkAqua
+    /// `role`'s colour in a colour scheme and contrast.
+    static func color(_ role: FillRole, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
+        let isDark = colorScheme == .dark
+        let level = role.level(isDark: isDark, increasedContrast: contrast == .increased)
+        return Color(white: isDark ? 1 : 0).opacity(level)
     }
 }
 

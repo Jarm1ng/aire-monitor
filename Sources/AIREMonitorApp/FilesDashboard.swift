@@ -68,7 +68,7 @@ struct FilesDashboard: View {
             // terminal or under a running job since this was listed.
             files.refreshIfStale()
         }
-        .onChange(of: session.isLoggedIn) { _ in
+        .onChange(of: session.isLoggedIn) {
             // A sign-in may be under a new account or host: drop the old
             // identity's folder first. Connecting while the tab is open then
             // lands in Home without an extra click, exactly as opening the

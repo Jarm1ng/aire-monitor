@@ -70,7 +70,7 @@ struct NodesDashboard: View {
             }
         }
         .animation(AppMotion.ease, value: showDetails)
-        .onChange(of: grouping.availableFilters) { newFilters in
+        .onChange(of: grouping.availableFilters) { _, newFilters in
             // A refresh can empty the group the user selected (e.g. the last
             // unclassified node disappears while "Other" is active); clamp
             // back to All so the Picker never holds a value with no segment.
@@ -540,7 +540,7 @@ enum GPUSlotPalette {
     static let allocated = AppColor.inUse.opacity(Opacity.solid)
     static let stranded = AppColor.stranded
     static let unavailable = AppColor.unavailable.opacity(Opacity.partial)
-    static let unknown = AppColor.track
+    static let unknown = Color.primary.opacity(Opacity.track)
 
     static let idleName = "green"
     static let partlyUsedName = "light cyan"

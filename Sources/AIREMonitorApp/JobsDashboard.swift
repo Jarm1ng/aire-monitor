@@ -136,10 +136,10 @@ struct JobsDashboard: View {
         .onAppear {
             noteSelectionSeen(in: jobs)
         }
-        .onChange(of: selectedJob?.jobId) { _ in
+        .onChange(of: selectedJob?.jobId) {
             noteSelectionSeen(in: jobs)
         }
-        .onChange(of: jobs) { newJobs in
+        .onChange(of: jobs) { _, newJobs in
             syncSelection(with: newJobs)
         }
     }

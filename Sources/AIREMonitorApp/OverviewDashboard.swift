@@ -1386,7 +1386,7 @@ private struct OverviewJobRowButton<Content: View>: View {
             content
                 .background(
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                        .fill(isHovered ? AppColor.hoverFill : Color.clear)
+                        .fill(isHovered ? AppColor.hoverFill : SurfaceFill.clear)
                 )
                 .contentShape(Rectangle())
         }
