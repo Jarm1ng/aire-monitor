@@ -468,6 +468,36 @@ struct AutoReconnectModelTests {
         #expect(h.backend(.aire).loginCalls.count == 1, "the next push waits for the budget")
     }
 
+    @Test("A quick drop is still counted after a relaunch within 5 minutes of the automatic sign-in")
+    func quickRedropSurvivesRelaunch() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        // One strike earlier: the next push may go at 09:15.
+        var state = AutoConnectState()
+        state.budget.pushUnanswered(at: at(2026, 12, 1, 9, 0))
+        let first = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        try await first.drop(.aire)
+        try await waitUntil("signed in again") { first.backend(.aire).loginCalls.count == 1 && first.session(.aire).isLoggedIn }
+        try await waitUntil("its success saved") {
+            AutoConnectStore(projectRoot: root.path).load().provisionalSuccesses["aire"] != nil
+        }
+        #expect(AutoConnectStore(projectRoot: root.path).load().budget == PushBudget())
+        first.stop()
+        // Two minutes later, after a relaunch, the session is gone.
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore(projectRoot: root.path).load(),
+            start: at(2026, 12, 1, 10, 2),
+            live: false
+        )
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        try await waitUntil("the quick drop counted") { second.model.autoReconnect.budget.unansweredInARow == 2 }
+        #expect(second.backend(.aire).loginCalls.isEmpty, "the next push waits for the budget")
+    }
+
     @Test("Clusters queued behind a push-free failure wait as long as it does, instead of repeating it at once")
     func notAttemptedTakeTheFailedWait() async throws {
         let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0), route: .rashJump)

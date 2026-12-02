@@ -1017,6 +1017,53 @@ struct AutoReconnectTransitionTests {
         #expect(policy.budget.stop == nil, "while away it is one strike of three")
     }
 
+    @Test("One sign-in round that brought two clusters back and loses both quickly costs one strike, not two; separate rounds cost one each")
+    func quickRedropPerRound() {
+        var before = PushBudget()
+        before.pushUnanswered(at: t0)
+        func round(_ policy: inout AutoReconnectPolicy, at start: Date, ids: [ClusterID]) {
+            for id in ids {
+                policy.attemptStarted(id, at: start)
+            }
+            for (index, id) in ids.enumerated() {
+                policy.record(.succeeded(passwordVerified: true), for: id, automatic: true, at: start.addingTimeInterval(TimeInterval(20 * (index + 1))), duo: .approved, mode: .alsoWhileAway)
+            }
+        }
+        // One round signs both in; both are lost in one event.
+        var one = AutoReconnectPolicy(budget: before)
+        one.sessionDropped(.aire, at: t0.addingTimeInterval(3600))
+        one.sessionDropped(.calder, at: t0.addingTimeInterval(3600))
+        round(&one, at: t0.addingTimeInterval(7200), ids: [.aire, .calder])
+        #expect(one.budget == PushBudget())
+        one.sessionDropped(.aire, at: t0.addingTimeInterval(7200 + 160))
+        one.sessionDropped(.calder, at: t0.addingTimeInterval(7200 + 160))
+        #expect(one.budget.unansweredInARow == 2, "the strike the round wiped, plus one")
+        // Two rounds, each lost quickly: one strike each.
+        var two = AutoReconnectPolicy(budget: before)
+        two.sessionDropped(.aire, at: t0.addingTimeInterval(3600))
+        two.sessionDropped(.calder, at: t0.addingTimeInterval(3600))
+        round(&two, at: t0.addingTimeInterval(7200), ids: [.aire])
+        round(&two, at: t0.addingTimeInterval(7260), ids: [.calder])
+        two.sessionDropped(.aire, at: t0.addingTimeInterval(7200 + 160))
+        two.sessionDropped(.calder, at: t0.addingTimeInterval(7200 + 170))
+        #expect(two.budget.unansweredInARow == 3)
+        // The successes survive the record's round trip.
+        var state = AutoConnectState()
+        state.provisionalSuccesses = ["aire": .init(at: t0, budgetBefore: before, chain: t0)]
+        let decoded = try? JSONDecoder().decode(AutoConnectState.self, from: JSONEncoder().encode(state))
+        #expect(decoded?.provisionalSuccesses == state.provisionalSuccesses)
+        // Two copies: the later success, the stricter budget it restores.
+        var other = AutoConnectState()
+        var worse = before
+        worse.pushUnanswered(at: t0.addingTimeInterval(60))
+        other.provisionalSuccesses = ["aire": .init(at: t0.addingTimeInterval(30), budgetBefore: worse, chain: t0.addingTimeInterval(30)),
+                                      "calder": .init(at: t0, budgetBefore: before, chain: t0)]
+        let merged = AutoConnectStore.merged(root: state, user: other).provisionalSuccesses
+        #expect(merged["aire"]?.at == t0.addingTimeInterval(30))
+        #expect(merged["aire"]?.budgetBefore == PushBudget.stricter(before, worse))
+        #expect(merged["calder"] != nil)
+    }
+
     @Test("A session that drops within 5 minutes of an automatic sign-in is a strike; one that stands confirms the success")
     func quickRedrop() {
         // An authenticate-then-die loop: approved, up two minutes, dropped.

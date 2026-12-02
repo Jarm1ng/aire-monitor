@@ -700,6 +700,10 @@ struct AutoConnectState: Codable, Equatable {
     /// When the last `hpc-session reconnect` was accepted (its 2-minute
     /// spacing holds across launches).
     var lastRequestAcceptedAt: Date?
+    /// Automatic successes of the last 5 minutes, by cluster, with the
+    /// strikes each wiped (`AutoReconnectPolicy.ProvisionalSuccess`): a
+    /// relaunch within the window still counts a quick drop.
+    var provisionalSuccesses: [String: AutoReconnectPolicy.ProvisionalSuccess] = [:]
 
     init() {}
 
@@ -711,6 +715,7 @@ struct AutoConnectState: Codable, Equatable {
         case lastRunAt
         case requestedSignInSince
         case lastRequestAcceptedAt
+        case provisionalSuccesses
     }
 
     /// The budget and the in-flight marker are strict: one that is there
@@ -726,6 +731,7 @@ struct AutoConnectState: Codable, Equatable {
         lastRunAt = try? container.decodeIfPresent(Date.self, forKey: .lastRunAt)
         requestedSignInSince = try container.decodeIfPresent(Date.self, forKey: .requestedSignInSince)
         lastRequestAcceptedAt = try container.decodeIfPresent(Date.self, forKey: .lastRequestAcceptedAt)
+        provisionalSuccesses = try container.decodeIfPresent([String: AutoReconnectPolicy.ProvisionalSuccess].self, forKey: .provisionalSuccesses) ?? [:]
     }
 
     /// How long after `lastRunAt` the app's own last writes may still land
@@ -786,6 +792,20 @@ struct AutoConnectStore {
         state.keychainDenied = root.keychainDenied || user.keychainDenied
         state.requestedSignInSince = user.requestedSignInSince ?? root.requestedSignInSince
         state.lastRequestAcceptedAt = [user.lastRequestAcceptedAt, root.lastRequestAcceptedAt].compactMap { $0 }.max()
+        // Either copy's, the later of two for one cluster, with the
+        // stricter budget it would restore.
+        for (id, success) in user.provisionalSuccesses {
+            guard var known = state.provisionalSuccesses[id] else {
+                state.provisionalSuccesses[id] = success
+                continue
+            }
+            known.budgetBefore = PushBudget.stricter(known.budgetBefore, success.budgetBefore)
+            if success.at > known.at {
+                known.at = success.at
+                known.chain = success.chain
+            }
+            state.provisionalSuccesses[id] = known
+        }
         return state
     }
 

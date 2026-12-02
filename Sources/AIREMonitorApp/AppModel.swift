@@ -387,7 +387,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         appStateChannel = appStateDirectory.map { AppStateChannel(directory: $0, now: clock) }
         userStateDirectory = appStateDirectory
         announcedStop = autoConnectState.budget.stop
-        var policy = AutoReconnectPolicy(budget: autoConnectState.budget, lastRequestAcceptedAt: autoConnectState.lastRequestAcceptedAt)
+        var policy = AutoReconnectPolicy(
+            budget: autoConnectState.budget,
+            lastRequestAcceptedAt: autoConnectState.lastRequestAcceptedAt,
+            provisionalSuccesses: Dictionary(uniqueKeysWithValues: autoConnectState.provisionalSuccesses.map { key, success in
+                (ClusterID(rawValue: key), success)
+            })
+        )
         if let lost = autoConnectState.requestedSignInSince {
             // The last run ended while a requested sign-in's helper ran.
             let away = preferences.reconnectAutomatically && preferences.reconnectWhileAway
@@ -2154,6 +2160,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         state.lastRunAt = lastRunAt
         state.requestedSignInSince = requestedSignInSince
         state.lastRequestAcceptedAt = autoReconnect.lastRequestAcceptedAt
+        state.provisionalSuccesses = Dictionary(uniqueKeysWithValues: autoReconnect.provisionalSuccesses.map { ($0.key.rawValue, $0.value) })
         guard state != lastSavedAutoConnectState else {
             return true
         }

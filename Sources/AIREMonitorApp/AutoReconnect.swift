@@ -666,9 +666,14 @@ struct AutoReconnectPolicy: Equatable {
     /// When the last `hpc-session reconnect` was accepted.
     private(set) var lastRequestAcceptedAt: Date?
 
-    init(budget: PushBudget = PushBudget(), lastRequestAcceptedAt: Date? = nil) {
+    init(
+        budget: PushBudget = PushBudget(),
+        lastRequestAcceptedAt: Date? = nil,
+        provisionalSuccesses: [ClusterID: ProvisionalSuccess] = [:]
+    ) {
         self.budget = budget
         self.lastRequestAcceptedAt = lastRequestAcceptedAt
+        self.provisionalSuccesses = provisionalSuccesses
     }
 
     /// A sign-in asked for with `hpc-session reconnect` was running its
@@ -724,9 +729,15 @@ struct AutoReconnectPolicy: Equatable {
            date.timeIntervalSince(success.at) < Self.quickRedropWindow {
             // Up for less than five minutes after an automatic sign-in: that
             // approved push did not end in a lasting session. The strikes
-            // its success wiped come back, plus this one; nothing that
-            // happened since is lifted.
+            // its success wiped come back, plus one; nothing that happened
+            // since is lifted. One strike per sign-in round: the other
+            // clusters its chain signed in (lost in the same event, say)
+            // cost nothing more.
             budget = PushBudget.stricter(budget, success.budgetBefore)
+            for (other, sibling) in provisionalSuccesses where sibling.chain == success.chain {
+                budget = PushBudget.stricter(budget, sibling.budgetBefore)
+                provisionalSuccesses[other] = nil
+            }
             budget.pushUnanswered(at: date, approved: true)
             returnWaiver = false
         }
@@ -736,11 +747,15 @@ struct AutoReconnectPolicy: Equatable {
         plans[id] = Plan(droppedAt: date, stage: .pending(notBefore: date))
     }
 
-    /// An automatic sign-in whose push was approved: when, and the budget
-    /// as it was before its success started it over.
-    struct ProvisionalSuccess: Equatable, Sendable {
+    /// An automatic sign-in whose push was approved: when, the budget as
+    /// it was before its success started it over, and the sign-in round it
+    /// belongs to (`chain`: when that automatic sign-in started; the
+    /// clusters of one start share it). Saved in the record, so a relaunch
+    /// within the window still takes a quick drop back.
+    struct ProvisionalSuccess: Equatable, Sendable, Codable {
         var at: Date
         var budgetBefore: PushBudget
+        var chain: Date
     }
 
     /// Automatic successes of the last `quickRedropWindow`, by cluster. A
@@ -831,6 +846,8 @@ struct AutoReconnectPolicy: Equatable {
         mode: Mode = .whilePresent
     ) {
         let duo = duo ?? Self.inferredPush(for: outcome)
+        // The sign-in round this attempt belongs to.
+        let chain = plans[id]?.lastAttemptAt
         if case .succeeded = outcome {
             plans[id] = nil
             // A manual sign-in means the user is here; an automatic one
@@ -841,7 +858,7 @@ struct AutoReconnectPolicy: Equatable {
                 provisionalSuccesses = [:]
             } else if duo == .approved {
                 // A quick drop takes this back (`sessionDropped`).
-                provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: budget)
+                provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: budget, chain: chain ?? date)
                 budget.pushApproved()
                 returnWaiver = false
             }
@@ -1117,7 +1134,7 @@ struct AutoReconnectPolicy: Equatable {
             return false
         }
         budget = charge.budgetBefore
-        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: charge.budgetBefore)
+        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: charge.budgetBefore, chain: charge.at)
         return true
     }
 
