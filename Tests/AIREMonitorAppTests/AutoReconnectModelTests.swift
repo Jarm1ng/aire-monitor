@@ -296,6 +296,22 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("A clock change posted off the main thread is handled on it, and quiet hours move with the clock")
+    func clockChangeOffMainThread() async throws {
+        // A date no real timer reaches during the test: only the
+        // notification can make the model look again.
+        let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0))
+        defer { h.stop() }
+        try await h.start()
+        try await h.drop(.calder)
+        #expect(h.backend(.calder).loginCalls.isEmpty, "quiet hours")
+        h.clock.advance(5 * 3600)
+        await Task.detached {
+            NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        }.value
+        try await waitUntil("signed in once the clock says quiet hours are over") { h.backend(.calder).loginCalls.count == 1 }
+    }
+
     @Test("While away: a drop in quiet hours waits until they end, and the notification says when")
     func awayQuietHours() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0))

@@ -1558,9 +1558,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         connectivity = monitor
 
         // Quiet hours are wall-clock times: a new time zone or a clock change
-        // moves the moment they end.
+        // moves the moment they end. Foundation may post these on any
+        // thread, so they are moved to the main queue first.
         for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             NotificationCenter.default.publisher(for: name)
+                .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     MainActor.assumeIsolated {
                         self?.considerAutomaticSignIn()
