@@ -2155,14 +2155,52 @@ struct AutoReconnectAwayExtrasTests {
         let returned1 = policy.userReturned(in: away(back))
 
         #expect(returned1)
-        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back)) == .allowed)
-        let returned2 = policy.userReturned(in: away(back))
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back, present: true)) == .allowed)
+        let returned2 = policy.userReturned(in: away(back, present: true))
 
         #expect(!returned2, "once per return")
         unanswered(&policy, at: back)
         #expect(!policy.returnWaiver, "the push it let through used it")
         #expect(policy.budget.unansweredInARow == 2)
         #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back)) == .blocked(.pushBudget, until: back.addingTimeInterval(45 * 60)))
+    }
+
+    @Test("A return's waiver holds only with someone still at the Mac, and dies with any strike (the review's 09:20 / 09:40 case)")
+    func returnWaiverIsNotBanked() {
+        func day(_ hour: Int, _ minute: Int) -> Date { at(2026, 12, 1, hour, minute) }
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: day(8, 30))
+        unanswered(&policy, at: day(9, 0))
+        unanswered(&policy, at: day(9, 15))
+        #expect(policy.budget.nextPushNotBefore == day(10, 0))
+        // 09:20: back at the Mac with the VPN down: due at once, no network.
+        let back = away(day(9, 20), present: true, network: false)
+        let returned = policy.userReturned(in: back)
+        #expect(returned)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: back) == .blocked(.network, until: nil))
+        // 09:40: the network is back, the user gone: the wait stands, and
+        // the next look is at its end.
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(day(9, 40))) == .blocked(.pushBudget, until: day(10, 0)))
+        let decision = policy.decide(away(day(9, 40)))
+        #expect(decision.start.isEmpty)
+        #expect(decision.nextCheck == day(10, 0))
+        // Someone at the Mac again: it may go.
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(day(9, 45), present: true)) == .allowed)
+        // Any strike or stop ends it, whatever made it.
+        var lost = policy
+        lost.automaticSignInLost(at: day(9, 46), mode: .alsoWhileAway)
+        #expect(!lost.returnWaiver)
+        var request = policy
+        request.requestLost(at: day(9, 46), mode: .alsoWhileAway)
+        #expect(!request.returnWaiver)
+        var swept = policy
+        swept.sessionDropped(.calder, at: day(9, 0))
+        swept.attemptStarted(.calder, at: day(9, 30))
+        swept.sweepLostAttempts(at: day(9, 41), mode: .alsoWhileAway)
+        #expect(!swept.returnWaiver)
+        var cancelled = policy
+        cancelled.userCancelledEverything(at: day(9, 46))
+        #expect(!cancelled.returnWaiver)
     }
 
     @Test("A return changes nothing outside a retry wait: at the Mac, nothing unanswered, stopped, or in quiet hours")

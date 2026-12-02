@@ -799,9 +799,47 @@ struct AutoConnectAwayExtrasModelTests {
         h.model.considerAutomaticSignIn()
         await settle()
         #expect(h.backend(.aire).loginCalls.count == 1, "still waiting out R")
+        // Input from the hardware: a return, and someone at the Mac.
         h.idle.value = 2
+        h.presence.value = true
         h.model.considerAutomaticSignIn()
         try await waitUntil("pushed on return") { h.backend(.aire).loginCalls.count == 2 && h.session(.aire).isLoggedIn }
+    }
+
+    @Test("A return is not banked: once the user has left, the next push waits out R even when what held it back clears")
+    func returnNotBanked() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("not approved"), duo: .unanswered)))
+        h.idle.value = 600
+        try await h.drop(.aire)
+        try await h.waitForChain()
+        #expect(h.backend(.aire).loginCalls.count == 1)
+        // Back at the Mac 2 minutes later, but the old session still
+        // answers its check (as a network that is down would hold it too):
+        // no helper runs.
+        h.clock.advance(120)
+        h.backend(.aire).setMasterState(.answers)
+        h.idle.value = 2
+        h.presence.value = true
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("looked at the old session") { h.backend(.aire).masterChecks > 0 && !h.model.isAnyLoginActive }
+        await settle()
+        #expect(h.backend(.aire).loginCalls.count == 1, "the old session answers: nothing signed in yet")
+        #expect(h.model.autoReconnect.returnWaiver)
+        // They leave; a minute later the old session is gone.
+        h.idle.value = 600
+        h.presence.value = false
+        h.backend(.aire).setMasterState(.gone)
+        h.clock.advance(60)
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.backend(.aire).loginCalls.count == 1, "nobody there: R stands")
+        // At the end of R it goes, as it would have anyway.
+        h.clock.advance(15 * 60)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("pushed after R") { h.backend(.aire).loginCalls.count == 2 }
     }
 
     @Test("The retry wait chosen on the card spaces the pushes")

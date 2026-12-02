@@ -637,7 +637,9 @@ struct AutoReconnectPolicy: Equatable {
     private(set) var plans: [ClusterID: Plan] = [:]
     private(set) var budget = PushBudget()
     /// The user came back during a retry wait: the next push need not wait
-    /// for its end (once; not persisted).
+    /// for its end. Only while someone is still at the Mac when the push
+    /// would start (`Context.isUserPresent`), never banked for later, and
+    /// gone with any strike or stop (once; not persisted).
     private(set) var returnWaiver = false
     /// When the last `hpc-session reconnect` was accepted.
     private(set) var lastRequestAcceptedAt: Date?
@@ -652,6 +654,7 @@ struct AutoReconnectPolicy: Equatable {
     /// its push may still be on its way and nobody will see how it ends. It
     /// counts as unanswered, and further requests wait for the user.
     mutating func requestLost(at date: Date, mode: Mode) {
+        returnWaiver = false
         budget.pushUnanswered(at: date)
         if mode == .whilePresent {
             budget.stop(.unanswered)
@@ -703,6 +706,7 @@ struct AutoReconnectPolicy: Equatable {
             // happened since is lifted.
             budget = PushBudget.stricter(budget, success.budgetBefore)
             budget.pushUnanswered(at: date, approved: true)
+            returnWaiver = false
         }
         if case .held? = plans[id]?.stage {
             return
@@ -775,6 +779,7 @@ struct AutoReconnectPolicy: Equatable {
                   date.timeIntervalSince(since) >= Self.lostAttemptAfter else {
                 continue
             }
+            returnWaiver = false
             budget.pushUnanswered(at: date)
             switch mode {
             case .whilePresent:
@@ -883,6 +888,7 @@ struct AutoReconnectPolicy: Equatable {
         switch outcome {
         case .cancelled:
             budget.stop(.cancelled)
+            returnWaiver = false
             return
         case .passwordRejected, .passwordExpired, .skipped:
             return
@@ -1054,6 +1060,7 @@ struct AutoReconnectPolicy: Equatable {
     /// cluster had dropped yet.
     mutating func userCancelledEverything(at date: Date) {
         budget.stop(.cancelled)
+        returnWaiver = false
         for (id, plan) in plans {
             if case .attempting = plan.stage {
                 plans[id]?.stage = .pending(notBefore: date)
@@ -1097,6 +1104,7 @@ struct AutoReconnectPolicy: Equatable {
     /// and nobody will see how it ends, so it is a strike. At the Mac it
     /// also stops everything, as a push reported unanswered does there.
     mutating func automaticSignInLost(at date: Date, mode: Mode) {
+        returnWaiver = false
         budget.pushUnanswered(at: date)
         if mode == .whilePresent {
             budget.stop(.unanswered)
@@ -1107,8 +1115,10 @@ struct AutoReconnectPolicy: Equatable {
     /// without any). While away and a retry wait runs (one or two unanswered
     /// pushes, nothing stopped, outside quiet hours), the next push is due
     /// now instead of at the end of the wait: whoever is back can answer it.
-    /// Once per return; the push counts like any other. Returns whether it
-    /// changed anything.
+    /// Once per return; the push counts like any other. It holds only while
+    /// they are still there when the push would start (left again, the
+    /// wait stands: a network that returns later pushes nobody), and any
+    /// strike ends it. Returns whether it changed anything.
     @discardableResult
     mutating func userReturned(in context: Context) -> Bool {
         guard context.mode == .alsoWhileAway, !returnWaiver, budget.stop == nil, budget.unansweredInARow > 0,
@@ -1404,7 +1414,9 @@ struct AutoReconnectPolicy: Equatable {
         if notBefore > start {
             start = notBefore
         }
-        if !returnWaiver, let budgetStart = budget.nextPushNotBefore(retryWait: context.retryWait), budgetStart > start {
+        // A return lets the push skip the wait only with someone still here.
+        let waived = returnWaiver && context.isUserPresent
+        if !waived, let budgetStart = budget.nextPushNotBefore(retryWait: context.retryWait), budgetStart > start {
             start = budgetStart
             reason = .pushBudget
         }
