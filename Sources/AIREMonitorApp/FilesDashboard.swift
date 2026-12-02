@@ -35,6 +35,7 @@ struct FilesDashboard: View {
     @State private var showDeleteStepTwo = false
     @State private var isDropTargeted = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.signInFlow) private var signInFlow
 
     /// Margin kept free in home when deciding whether a quota copy fits:
     /// a full home quota breaks logins, shells and jobs on every cluster.
@@ -348,13 +349,18 @@ struct FilesDashboard: View {
     @ViewBuilder
     private var content: some View {
         if !files.hasLoadedOnce && !files.isLoading {
-            FilesHero(
-                profile: session.profile,
-                state: session.connectionState,
+            EmptyStateView(content: FilesEmptyState.make(
+                clusterName: session.displayName,
                 isLoggedIn: session.isLoggedIn,
-                spacesSummary: spacesSummary
-            ) {
-                files.openHome()
+                spaces: spacesSummary,
+                sharingNote: FilesEmptyState.sharingNote(for: session.profile)
+            )) { action in
+                switch action {
+                case .connect:
+                    signInFlow?.connect([session.id])
+                default:
+                    files.openHome()
+                }
             }
         } else {
             tableArea
@@ -447,20 +453,12 @@ struct FilesDashboard: View {
     }
 
     private var emptyListingOverlay: some View {
-        VStack(spacing: Spacing.item) {
-            Image(systemName: files.filterText.isEmpty ? "folder" : "magnifyingglass")
-                .font(AppSymbol.emptyState)
-                .foregroundStyle(AppColor.textSecondary)
-            Text(emptyTitle)
-                .font(AppFont.bodyEmphasised)
-            Text(emptySubtitle)
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-        }
+        ContentUnavailableView(
+            emptyTitle,
+            systemImage: files.filterText.isEmpty ? "folder" : "magnifyingglass",
+            description: Text(emptySubtitle)
+        )
         .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
     }
 
     /// A capped listing only holds the first entries, so "No matches" is
@@ -878,7 +876,7 @@ struct FilesDashboard: View {
         return message + "\n\(paths)"
     }
 
-    /// "home, scratch, and flash" for the first-visit hero: the spaces this
+    /// "home, scratch, and flash" for the first-visit state: the spaces this
     /// cluster actually reported (its location shortcuts), falling back to
     /// the volumes its profile always collects. An optional space, such as
     /// a flash area with no personal directory yet, is named only once the
@@ -1275,86 +1273,3 @@ private struct NameEntrySheet: View {
     }
 }
 
-// MARK: - Hero empty state
-
-/// First-visit hero for the Files tab, in the same voice as TerminalHero.
-private struct FilesHero: View {
-    let profile: ClusterProfile
-    let state: ClusterConnectionState
-    let isLoggedIn: Bool
-    /// e.g. "home, scratch, and flash".
-    let spacesSummary: String
-    let onOpenHome: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: Spacing.groupLarge)
-
-            VStack(spacing: Spacing.groupLarge) {
-                ZStack(alignment: .bottomTrailing) {
-                    Image(systemName: "folder")
-                        .font(AppSymbol.emptyState)
-                        .foregroundStyle(.orange)
-                    ClusterBadge(profile: profile, size: 20)
-                        .offset(x: 8, y: 6)
-                }
-                .accessibilityHidden(true)
-
-                Text(
-                    isLoggedIn
-                        ? "Browse your files on \(profile.displayName)"
-                        : "Connect to \(profile.displayName) to browse its files"
-                )
-                .font(AppFont.bodyEmphasised)
-                .multilineTextAlignment(.center)
-
-                Text(
-                    isLoggedIn
-                        ? "List, preview, upload, and organize files in your \(spacesSummary) spaces "
-                            + "over \(profile.displayName)'s existing SSH session — no extra password or Duo push."
-                        : "Use Connect to sign in to \(profile.displayName). The file browser reuses "
-                            + "\(profile.displayName)'s SSH session, so your \(spacesSummary) spaces then appear "
-                            + "here with upload, download, and a server-side trash."
-                )
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 400)
-
-                Text(sharingNote)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 400)
-
-                if !isLoggedIn {
-                    ConnectionStatePill(state: state)
-                }
-
-                Button(action: onOpenHome) {
-                    Label("Open Home", systemImage: "house")
-                }
-                .buttonStyle(.borderedProminent)
-                .help("Open your home directory on \(profile.displayName)")
-            }
-            .padding(Spacing.section)
-            .frame(maxWidth: 520)
-            .groupSurface(padding: Spacing.section)
-
-            Spacer(minLength: Spacing.groupLarge)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    /// Which of the spaces are shared, derived from the profile's storage
-    /// kinds rather than hard-coded paths.
-    private var sharingNote: String {
-        let hasClusterOnlySpaces = profile.storage.contains {
-            !StorageKind(label: $0.label).isSharedAcrossClusters
-        }
-        let shared = "Home is shared: the same files on \(FileBrowserModel.sharedHomeClusterList)"
-        return hasClusterOnlySpaces
-            ? "\(shared); the other spaces belong to \(profile.displayName) alone."
-            : "\(shared)."
-    }
-}

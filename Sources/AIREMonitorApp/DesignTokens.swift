@@ -25,10 +25,10 @@ enum Spacing {
     static let item: CGFloat = 8
     /// 12 pt: the padding inside a group; groups side by side.
     static let group: CGFloat = 12
-    /// 16 pt: the padding inside a large group (a cluster card, a hero, a
+    /// 16 pt: the padding inside a large group (a cluster card, a
     /// sheet); the gap between the blocks of a page.
     static let groupLarge: CGFloat = 16
-    /// 24 pt: between the sections of a page or a hero.
+    /// 24 pt: between the sections of a page.
     static let section: CGFloat = 24
     /// 32 pt: around an empty state.
     static let spacious: CGFloat = 32
@@ -58,8 +58,7 @@ enum Radius {
 /// number that changes on refresh adds `.monospacedDigit()` so it does not
 /// jitter; `figure` already has it.
 enum AppFont {
-    /// 22 pt semibold, monospaced digits: a headline figure. Also the one
-    /// title of the connect hero.
+    /// 22 pt semibold, monospaced digits: a headline figure.
     static let figure = Font.system(size: 22, weight: .semibold).monospacedDigit()
     /// 15 pt semibold: the title of a page, a section or a group, and a
     /// figure inside a tile.

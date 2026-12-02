@@ -17,6 +17,7 @@ private typealias Color = SwiftUI.Color
 struct TerminalDashboard: View {
     @ObservedObject var session: ClusterSession
     @ObservedObject var manager: TerminalManager
+    @Environment(\.signInFlow) private var signInFlow
 
     private var clusterName: String { session.displayName }
 
@@ -46,11 +47,13 @@ struct TerminalDashboard: View {
                     manager.restart(terminal, settings: session.settings)
                 }
             } else {
-                TerminalHero(
-                    clusterName: clusterName,
-                    presentation: session.presentation
-                ) {
-                    manager.openShell(settings: session.settings)
+                EmptyStateView(content: TerminalEmptyState.make(clusterName: clusterName, phase: session.presentation.phase)) { action in
+                    switch action {
+                    case .connect:
+                        signInFlow?.connect([session.id])
+                    default:
+                        manager.openShell(settings: session.settings)
+                    }
                 }
             }
 
@@ -449,97 +452,6 @@ private struct QuickCommandChip: View {
         .animation(AppMotion.ease, value: isHovered)
         .accessibilityLabel(title)
         .accessibilityHint(accessibilityHint)
-    }
-}
-
-// MARK: - Empty state
-
-private struct TerminalHero: View {
-    let clusterName: String
-    let presentation: ClusterPresentation
-    let onOpenShell: () -> Void
-
-    private var isConnected: Bool {
-        presentation.phase == .live || presentation.phase == .loadingFirstSnapshot
-    }
-
-    private var headline: String {
-        switch presentation.phase {
-        case .live, .loadingFirstSnapshot:
-            return "No terminal sessions on \(clusterName) yet"
-        case .checking:
-            return "Checking for \(clusterName)'s SSH session…"
-        case .signingIn, .queued:
-            return "Signing in to \(clusterName)…"
-        case .off, .notConnected, .paused, .stale:
-            return "The terminal reuses \(clusterName)'s SSH session — connect first."
-        }
-    }
-
-    /// The not-connected copy is honest about what a shell will do: every
-    /// session pre-flights the cluster's master, so trying anyway costs
-    /// nothing and never prompts for a password or a Duo push.
-    private var detail: String {
-        switch presentation.phase {
-        case .live, .loadingFirstSnapshot:
-            return "Open a shell on the \(clusterName) login node over the existing SSH session — no extra password or Duo push."
-        case .paused:
-            return "Monitoring is paused, but a live session still works: a shell checks for it first and never asks for a password."
-        case .checking:
-            return "If a session is still open, a shell uses it at once — no password or Duo push."
-        case .signingIn, .queued:
-            return "Once the sign-in finishes, shells open over the new session without another Duo push."
-        case .off, .notConnected, .stale:
-            return "Use Connect to sign in to \(clusterName). You can still try a shell: it checks for \(clusterName)'s session first and never asks for a password."
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: Spacing.groupLarge)
-
-            VStack(spacing: Spacing.groupLarge) {
-                Image(systemName: "terminal")
-                    .font(AppSymbol.emptyState)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .accessibilityHidden(true)
-
-                TerminalPhasePill(presentation: presentation)
-
-                Text(headline)
-                    .font(AppFont.bodyEmphasised)
-                    .multilineTextAlignment(.center)
-
-                Text(detail)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
-
-                Button {
-                    onOpenShell()
-                } label: {
-                    Label("New shell on \(clusterName)", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding(Spacing.section)
-            .frame(maxWidth: 520)
-            .groupSurface(padding: Spacing.section)
-
-            Spacer(minLength: Spacing.groupLarge)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// The cluster's state as `ClusterPresentation` words it, so the terminal
-/// never says "Cached" while the sidebar says "Checking".
-private struct TerminalPhasePill: View {
-    let presentation: ClusterPresentation
-
-    var body: some View {
-        ConnectionStatePill(presentation: presentation)
     }
 }
 

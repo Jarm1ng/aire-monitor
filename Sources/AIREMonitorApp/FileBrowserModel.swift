@@ -180,7 +180,7 @@ final class FileBrowserModel: ObservableObject {
     /// read, three times per body render, on every selection click.
     @Published private(set) var visibleEntries: [RemoteFileEntry] = []
     @Published private(set) var isLoading = false
-    /// Distinguishes "never browsed yet" (hero) from "empty directory".
+    /// Distinguishes "never browsed yet" (the empty state) from "empty directory".
     @Published private(set) var hasLoadedOnce = false
     /// When the shown listing was fetched.
     @Published private(set) var listedAt: Date?
@@ -788,7 +788,7 @@ final class FileBrowserModel: ObservableObject {
                 isLoading = false
                 // Keep showing the last good listing under its own path so
                 // the breadcrumb never points at a directory we failed to
-                // open. On a first-ever load this resets to "" so the hero
+                // open. On a first-ever load this resets to "" so the empty
                 // state and the currentPath-gated toolbar buttons (New
                 // Folder / Upload / Refresh) stay consistent.
                 currentPath = previousPath

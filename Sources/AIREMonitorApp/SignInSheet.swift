@@ -71,6 +71,9 @@ enum SignInSheetReason: Equatable {
     /// A sign-in the user started was refused for its password (rejected
     /// or expired): the cluster's own words.
     case refused(String)
+    /// A setup problem on this Mac (the project root, a host): the problem
+    /// in its own words, with the Advanced rows open.
+    case setupProblem(String)
 
     var message: String {
         switch self {
@@ -86,15 +89,25 @@ enum SignInSheetReason: Equatable {
             return "No password is saved yet. With Remember in Keychain on, Connect uses it from then on."
         case .savedPasswordRejected:
             return "The saved password was rejected. Type the current one."
-        case .refused(let message):
+        case .refused(let message), .setupProblem(let message):
             return message
+        }
+    }
+
+    /// The Advanced rows hold the fix.
+    var opensAdvanced: Bool {
+        switch self {
+        case .noJumpHost, .setupProblem:
+            return true
+        default:
+            return false
         }
     }
 
     /// The line's colour: a refusal is what just went wrong.
     var tone: StatusTone? {
         switch self {
-        case .refused:
+        case .refused, .setupProblem:
             return .critical
         case .savedPasswordRejected:
             return .warning
@@ -104,6 +117,9 @@ enum SignInSheetReason: Equatable {
     }
 
     var symbol: String? {
+        if case .setupProblem = self {
+            return "wrench.and.screwdriver.fill"
+        }
         switch tone {
         case .critical:
             return "xmark.octagon.fill"
@@ -189,6 +205,12 @@ final class SignInFlow: ObservableObject {
     /// "Sign in with another account or password…".
     func signInWithAnotherAccount(_ ids: [ClusterID]? = nil) {
         sheet = SignInSheetRequest(action: .signIn(ids), reason: .userAsked)
+    }
+
+    /// A setup problem's "Check Settings…": the sheet on its Advanced
+    /// rows, where the project root and hosts are; its Connect retries.
+    func checkSetup(_ ids: [ClusterID], problem: String) {
+        sheet = SignInSheetRequest(action: .signIn(ids), reason: .setupProblem(problem))
     }
 
     /// Shows a confirmation the model handed back (nil: nothing to ask).
@@ -381,7 +403,7 @@ struct SignInSheet: View {
         .pageRoot()
         .onAppear {
             focus = model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .username : .password
-            showsAdvanced = request.reason == .noJumpHost
+            showsAdvanced = request.reason.opensAdvanced
         }
         .sessionActionConfirmation($routeConfirmation, model: model)
     }

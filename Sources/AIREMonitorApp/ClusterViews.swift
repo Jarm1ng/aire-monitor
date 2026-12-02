@@ -21,22 +21,13 @@ struct ClusterBadge: View {
     }
 }
 
-/// Compact "● Live" label for a cluster's connection state.
-///
-/// Prefer `init(presentation:)`: it shows the shared `ClusterPresentation`
-/// wording ("Checking", "Loading"), so the pill agrees with the hero, the
-/// sidebar row and the overview card. `init(state:)` remains for surfaces
-/// that only have the coarse `ClusterConnectionState`.
+/// Compact "● Live" label for a cluster's connection state, in the shared
+/// `ClusterPresentation` wording ("Checking", "Loading"), so the pill
+/// agrees with the empty states, the sidebar row and the overview card.
 struct ConnectionStatePill: View {
     private let label: String
     private let tint: Color
     private let isBusy: Bool
-
-    init(state: ClusterConnectionState) {
-        label = state.label
-        tint = state.color
-        isBusy = state.isBusy
-    }
 
     init(presentation: ClusterPresentation) {
         label = presentation.title

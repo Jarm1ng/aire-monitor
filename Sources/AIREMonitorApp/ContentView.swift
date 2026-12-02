@@ -165,8 +165,8 @@ struct ClusterDashboardView: View {
     /// For actions only, deliberately NOT observed: AppModel republishes
     /// every session's changes, so observing it here re-ran this cluster's
     /// whole dashboard (every job card) whenever the OTHER cluster refreshed
-    /// or a key was typed in the sign-in form. Views that display app-level
-    /// state (the hero) observe it themselves.
+    /// or a key was typed in the sign-in sheet. Views that display app-level
+    /// state (the empty state) observe it themselves.
     let model: AppModel
     @ObservedObject var session: ClusterSession
     @ObservedObject private var dashboard: ClusterDashboardState
@@ -189,8 +189,8 @@ struct ClusterDashboardView: View {
     /// snapshot exists: Terminal and Files need just the master, and a
     /// terminal is exactly the tool for debugging a collector that keeps
     /// failing. Open terminals keep the bar reachable even if the session
-    /// later drops to "not connected". A switched-off cluster shows the
-    /// hero instead of days-old data with live remote actions.
+    /// later drops to "not connected". A switched-off cluster shows its
+    /// empty state instead of days-old data with live remote actions.
     private var showsTabs: Bool {
         guard session.isEnabled else {
             return false
@@ -219,7 +219,7 @@ struct ClusterDashboardView: View {
 
                 tabArea(presentation)
             } else {
-                ConnectHeroView(model: model, session: session)
+                ClusterEmptyStateView(model: model, session: session)
             }
         }
         .padding(Spacing.pageMargin)
@@ -286,17 +286,16 @@ struct ClusterDashboardView: View {
             )
         default:
             if session.snapshot == nil {
-                FirstSnapshotPlaceholder(
-                    session: session,
-                    presentation: presentation,
-                    tab: dashboard.selectedTab,
-                    onOpenShell: openShell,
-                    onOpenFiles: {
-                        withAnimation(AppMotion.spring) {
-                            dashboard.selectedTab = .files
-                        }
-                    }
-                )
+                EmptyStateView(
+                    content: ClusterEmptyState.firstSnapshot(
+                        clusterName: session.displayName,
+                        tab: dashboard.selectedTab,
+                        isLoading: presentation.showsProgress
+                    ),
+                    isActionDisabled: !session.isLoggedIn
+                ) { _ in
+                    openShell()
+                }
             } else {
                 ScrollView {
                     tabContent
@@ -625,56 +624,6 @@ private struct HeaderGPUChip: View {
 
 // MARK: - First snapshot placeholder
 
-/// A data tab before the first snapshot: says what is happening, and points
-/// at the tabs that already work over the live session.
-private struct FirstSnapshotPlaceholder: View {
-    @ObservedObject var session: ClusterSession
-    let presentation: ClusterPresentation
-    let tab: DashboardTab
-    let onOpenShell: () -> Void
-    let onOpenFiles: () -> Void
-
-    var body: some View {
-        VStack(spacing: Spacing.groupLarge) {
-            if presentation.showsProgress {
-                ProgressView()
-                    .controlSize(.regular)
-            } else {
-                Image(systemName: tab.systemImage)
-                    .font(AppSymbol.emptyState)
-                    .foregroundStyle(AppColor.textSecondary)
-            }
-            VStack(spacing: Spacing.tight) {
-                Text(presentation.phase == .loadingFirstSnapshot
-                    ? "Collecting the first \(session.displayName) snapshot…"
-                    : "No \(session.displayName) snapshot yet")
-                    .font(AppFont.bodyEmphasised)
-                Text("\(tab.title) appear\(tab == .storage || tab == .trends ? "s" : "") as soon as it lands. "
-                    + "Terminal and Files already work over the live SSH session.")
-                    .font(AppFont.supporting)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: Spacing.item) {
-                Button(action: onOpenShell) {
-                    Label("Open a shell", systemImage: "terminal")
-                }
-                .buttonStyle(.borderedProminent)
-                Button(action: onOpenFiles) {
-                    Label("Browse files", systemImage: "folder")
-                }
-                .buttonStyle(.bordered)
-            }
-            .disabled(!session.isLoggedIn)
-        }
-        .padding(Spacing.section)
-        .frame(maxWidth: 520)
-        .groupSurface(padding: Spacing.groupLarge)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 // MARK: - Tab bar
 
 /// The tab row under the toolbar: the seven tabs, slim, with no card or
@@ -921,351 +870,3 @@ struct TerminalTabActions: View {
     }
 }
 
-// MARK: - Hero empty state
-
-/// Shown instead of the tabs while there is nothing to show yet, or the
-/// cluster is switched off — so "not connected yet" can never be confused
-/// with "cluster is empty", and stale data never passes for current. Every
-/// title and action comes from the shared `ClusterPresentation`, so the
-/// hero agrees with the sidebar row, the overview card and the menu bar.
-struct ConnectHeroView: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var session: ClusterSession
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.signInFlow) private var signInFlow
-
-    var body: some View {
-        let presentation = session.presentation
-
-        VStack(spacing: 0) {
-            Spacer(minLength: Spacing.section)
-
-            VStack(spacing: Spacing.groupLarge) {
-                ClusterBadge(profile: session.profile, size: 72)
-
-                VStack(spacing: Spacing.iconToLabel) {
-                    Text(title(presentation))
-                        .font(AppFont.figure)
-                        .multilineTextAlignment(.center)
-                    Text("\(session.settings.hostname) · \(session.profile.tagline)")
-                        .font(AppFont.supporting)
-                        .foregroundStyle(AppColor.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                phaseContent(presentation)
-
-                // Why the startup probe or the last refresh failed, when it
-                // is more than "not signed in yet" — e.g. a missing
-                // collector script, which no sign-in can fix.
-                if let failure = heroFailure(presentation) {
-                    StatusStripView(content: failure, clusterName: session.displayName)
-                        .frame(maxWidth: 480)
-                }
-
-                // App-level sign-in problems (missing username or password)
-                // are shown here too: the user clicked Connect in this pane,
-                // not in the session bar where they would otherwise appear.
-                ForEach(heroErrors, id: \.self) { error in
-                    Text(error)
-                        .font(AppFont.identifier)
-                        .foregroundStyle(Color.red.legibleText(in: colorScheme))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: 480, alignment: .leading)
-                        .lineLimit(8)
-                }
-            }
-            .padding(Spacing.section)
-            .frame(maxWidth: 560)
-            .groupSurface(padding: Spacing.section)
-
-            Spacer(minLength: Spacing.section)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(AppMotion.ease, value: presentation.phase)
-    }
-
-    @ViewBuilder
-    private func phaseContent(_ presentation: ClusterPresentation) -> some View {
-        switch presentation.phase {
-        case .signingIn, .queued:
-            VStack(spacing: Spacing.group) {
-                progressCapsule(presentation.detail)
-                Text(signInHint(presentation))
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(role: .cancel) {
-                    session.cancelLogin()
-                } label: {
-                    Label("Cancel sign-in", systemImage: "xmark.circle")
-                }
-                .buttonStyle(.bordered)
-                .help(
-                    ClusterStatusContent.cancelSignInHelp(clusterName: session.displayName, isQueued: session.isLoginQueued)
-                        + (session.isLoginQueued ? "." : ". A Duo push you approve afterwards no longer opens a session.")
-                )
-            }
-        case .checking:
-            // A probe is about to confirm (or rule out) a live master.
-            // Offering Connect here would force a sign-in that tears that
-            // master down and costs a Duo push.
-            progressCapsule(presentation.detail)
-        case .loadingFirstSnapshot:
-            progressCapsule(presentation.detail)
-        case .off(let hasCache):
-            VStack(spacing: Spacing.group) {
-                Text(offDetail(hasCache: hasCache))
-                    .font(AppFont.supporting)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 440)
-                Button {
-                    session.isEnabled = true
-                } label: {
-                    Label("Turn on \(session.displayName) monitoring", systemImage: "power")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(model.isAnyLoginActive)
-            }
-        case .paused:
-            VStack(spacing: Spacing.group) {
-                Text(presentation.detail)
-                    .font(AppFont.supporting)
-                    .foregroundStyle(AppColor.textSecondary)
-                Button {
-                    session.togglePause()
-                } label: {
-                    Label("Resume monitoring", systemImage: "play.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            }
-        case .notConnected, .stale, .live:
-            let guide = ConnectHeroSteps.make(
-                clusterName: session.displayName,
-                route: model.connectionRoute,
-                failureKind: session.lastRefreshFailure?.kind
-            )
-            VStack(spacing: Spacing.groupLarge) {
-                VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-                    ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
-                        HeroStep(number: index + 1, title: step.title, detail: step.detail)
-                    }
-                }
-                .frame(maxWidth: 440, alignment: .leading)
-
-                connectButton(isPrimary: guide.connectIsPrimary)
-                    .help(guide.connectHelp)
-            }
-        }
-    }
-
-    /// The hero's Connect. Prominent while signing in is the way forward;
-    /// a plain bordered button while a setup problem on this Mac stands,
-    /// which no sign-in fixes. It stays enabled even then: the next sign-in
-    /// is how the user retries once the settings are fixed, and it still
-    /// opens the session for Terminal and Files when only the collector is
-    /// missing.
-    @ViewBuilder
-    private func connectButton(isPrimary: Bool) -> some View {
-        let button = Button {
-            signInFlow?.connect([session.id])
-        } label: {
-            Label("Connect to \(session.displayName)", systemImage: "person.crop.circle.badge.checkmark")
-        }
-        .controlSize(.large)
-        if isPrimary {
-            button.buttonStyle(.borderedProminent)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-
-    private func progressCapsule(_ text: String) -> some View {
-        HStack(spacing: Spacing.item) {
-            ProgressView()
-                .controlSize(.small)
-            Text(text)
-                .font(AppFont.bodyEmphasised)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .chipSurface(horizontal: Spacing.groupLarge, vertical: Spacing.item)
-        .transition(AppMotion.appear)
-    }
-
-    private func title(_ presentation: ClusterPresentation) -> String {
-        let name = session.displayName
-        switch presentation.phase {
-        case .off:
-            return "\(name) monitoring is off"
-        case .signingIn:
-            return "Signing in to \(name)"
-        case .queued:
-            return "Waiting to sign in to \(name)"
-        case .checking:
-            return "Checking \(name)"
-        case .paused:
-            return "\(name) monitoring is paused"
-        case .loadingFirstSnapshot, .live:
-            return "Loading \(name)"
-        case .notConnected, .stale:
-            return "Connect to \(name)"
-        }
-    }
-
-    private func signInHint(_ presentation: ClusterPresentation) -> String {
-        if presentation.phase == .queued {
-            return "Sign-ins run one at a time so Duo pushes arrive in order."
-        }
-        if model.connectionRoute == .rashJump {
-            return "Check your phone: rash may ask first (unless already open), then \(session.displayName)."
-        }
-        return "Check your phone for the \(session.displayName) Duo push."
-    }
-
-    private func offDetail(hasCache: Bool) -> String {
-        var text = "\(session.displayName) is not being polled."
-        if hasCache {
-            text += " Its last snapshot is hidden while monitoring is off, so days-old jobs never pass for current ones."
-        }
-        let openTerminals = session.terminals.sessions.filter(\.isRunning).count
-        if openTerminals > 0 {
-            text += " \(openTerminals) terminal session\(openTerminals == 1 ? " is" : "s are") still running; turn monitoring on to reach \(openTerminals == 1 ? "it" : "them")."
-        }
-        return text
-    }
-
-    private var heroErrors: [String] {
-        [model.errorMessage, session.errorMessage]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            // Already shown, with its kind and details, by the failure strip.
-            .filter { error in session.lastRefreshFailure.map { !$0.describes(error) } ?? true }
-    }
-
-    /// The last refresh failure, worded like the dashboard's status strip
-    /// but without its buttons (the hero has its own). Hidden for the
-    /// expected "no control master yet" of a cluster nobody signed in to,
-    /// and while a sign-in, check or the cluster's "off" state owns the card.
-    private func heroFailure(_ presentation: ClusterPresentation) -> ClusterStatusContent? {
-        guard let failure = session.lastRefreshFailure else {
-            return nil
-        }
-        switch presentation.phase {
-        case .notConnected, .stale, .live, .loadingFirstSnapshot, .paused:
-            break
-        case .off, .signingIn, .queued, .checking:
-            return nil
-        }
-        if failure.kind == .transport, session.lastFailureWasMissingMaster {
-            return nil
-        }
-        var content = ClusterStatusContent.failureContent(
-            failure,
-            input: ClusterStatusInput(session: session, presentation: presentation),
-            userAsked: false,
-            userMessage: nil
-        )
-        content.action = nil
-        return content
-    }
-}
-
-/// What the hero's numbered steps say and how loudly it offers Connect,
-/// decided from plain values so every case is unit-testable.
-///
-/// The usual steps lead to a sign-in. While the last refresh failed with a
-/// setup problem on this Mac (`RefreshFailure.Kind.configuration`: the
-/// collector script missing, the runtime folder not writable, no python3),
-/// the steps start with fixing that instead: the failure strip under the
-/// card says signing in will not fix it, and a sign-in before the fix
-/// still costs a Duo push and loads no dashboard, so the card must not
-/// make it the main action.
-struct ConnectHeroSteps: Equatable {
-    struct Step: Equatable {
-        let title: String
-        let detail: String
-    }
-
-    let steps: [Step]
-    /// Connect is the card's main (prominent) action.
-    let connectIsPrimary: Bool
-    /// The Connect button's tooltip.
-    let connectHelp: String
-
-    @MainActor
-    static func make(clusterName: String, route: ConnectionRoute, failureKind: RefreshFailure.Kind?) -> ConnectHeroSteps {
-        let duo = route == .rashJump
-            ? "One approval for rash (skipped if it is already open), then one for \(clusterName)."
-            : "One approval on your phone keeps the \(clusterName) session alive."
-        guard failureKind == .configuration else {
-            return ConnectHeroSteps(
-                steps: [
-                    Step(title: "Enter your university password", detail: "Connect asks for it once. One Keychain entry covers every Leeds cluster."),
-                    Step(title: "Approve the Duo push", detail: duo),
-                    Step(title: "Watch the live dashboard", detail: refreshCadenceText)
-                ],
-                connectIsPrimary: true,
-                connectHelp: "Sign in to \(clusterName); a session that is still open is reused"
-            )
-        }
-        return ConnectHeroSteps(
-            steps: [
-                Step(
-                    title: "Fix the setup on this Mac",
-                    detail: "Check the sign-in sheet's Advanced rows, usually \"Project root\" (your checkout of this repository). The problem is named below."
-                ),
-                Step(
-                    title: "Then sign in and approve the Duo push",
-                    detail: duo + " Before the fix a sign-in still costs a push, and no snapshot loads."
-                ),
-                Step(title: "Watch the live dashboard", detail: "It loads once the setup problem below is fixed.")
-            ],
-            connectIsPrimary: false,
-            connectHelp: "Sign in to \(clusterName) anyway. No snapshot loads until the setup problem below is fixed"
-        )
-    }
-
-    /// How often the dashboard refreshes once signed in. The default
-    /// cadence, not the session's current one: before a sign-in the
-    /// background probes back off, and that longer interval ends with the
-    /// sign-in. Storage is collected far less often (`wantsStorage`): most
-    /// refreshes pass --skip-storage.
-    @MainActor
-    static var refreshCadenceText: String {
-        let minutes = Int((ClusterSession.storageRefreshInterval / 60).rounded())
-        return "Jobs, GPUs and nodes refresh every \(Int(HPCDefaults.refreshInterval))s; "
-            + "storage every \(minutes) min, and on every refresh while the Storage tab is open."
-    }
-}
-
-private struct HeroStep: View {
-    let number: Int
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Spacing.group) {
-            Text("\(number)")
-                .font(AppFont.bodyEmphasised.monospacedDigit())
-                .foregroundStyle(AppColor.textSecondary)
-                .frame(width: 26, height: 26)
-                .background(AppColor.selectionFill, in: Circle())
-
-            VStack(alignment: .leading, spacing: Spacing.hairline) {
-                Text(title)
-                    .font(AppFont.bodyEmphasised)
-                Text(detail)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}

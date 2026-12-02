@@ -203,8 +203,7 @@ extension ClusterStatusContent {
         switch failure.kind {
         case .configuration:
             // "Again" only where there was a sign-in to repeat: a cluster
-            // that is not connected (often never signed in) shows this
-            // under the hero's Connect button.
+            // that is not connected (often never signed in) has none.
             let signInNote = input.phase == .notConnected
                 ? "Signing in will not fix it."
                 : "Signing in again will not help."

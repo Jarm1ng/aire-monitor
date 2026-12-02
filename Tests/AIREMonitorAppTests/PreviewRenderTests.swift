@@ -990,7 +990,7 @@ enum PreviewModels {
         case loadingFirstSnapshot
         case failed
         /// Not connected, and the startup probe failed for a reason no
-        /// sign-in can fix (the hero shows it).
+        /// sign-in can fix (the empty state shows it).
         case setupProblem
 
         @MainActor
