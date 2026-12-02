@@ -71,9 +71,6 @@ enum SignInSheetReason: Equatable {
     /// A sign-in the user started was refused for its password (rejected
     /// or expired): the cluster's own words.
     case refused(String)
-    /// A setup problem on this Mac (the project root, a host): the problem
-    /// in its own words, with the Advanced rows open.
-    case setupProblem(String)
 
     var message: String {
         switch self {
@@ -82,32 +79,22 @@ enum SignInSheetReason: Equatable {
         case .noUsername:
             return "Type your university username and password."
         case .noJumpHost:
-            return "The rash route needs a jump host: set it under Advanced."
+            return "The rash route needs a jump host: set it in Settings > Account, under Advanced."
         case .rememberOff:
             return "Remember in Keychain is off, so each sign-in needs the password."
         case .noSavedPassword:
             return "No password is saved yet. With Remember in Keychain on, Connect uses it from then on."
         case .savedPasswordRejected:
             return "The saved password was rejected. Type the current one."
-        case .refused(let message), .setupProblem(let message):
+        case .refused(let message):
             return message
-        }
-    }
-
-    /// The Advanced rows hold the fix.
-    var opensAdvanced: Bool {
-        switch self {
-        case .noJumpHost, .setupProblem:
-            return true
-        default:
-            return false
         }
     }
 
     /// The line's colour: a refusal is what just went wrong.
     var tone: StatusTone? {
         switch self {
-        case .refused, .setupProblem:
+        case .refused:
             return .critical
         case .savedPasswordRejected:
             return .warning
@@ -117,9 +104,6 @@ enum SignInSheetReason: Equatable {
     }
 
     var symbol: String? {
-        if case .setupProblem = self {
-            return "wrench.and.screwdriver.fill"
-        }
         switch tone {
         case .critical:
             return "xmark.octagon.fill"
@@ -208,12 +192,6 @@ final class SignInFlow: ObservableObject {
     /// "Sign in with another account or password…".
     func signInWithAnotherAccount(_ ids: [ClusterID]? = nil) {
         sheet = SignInSheetRequest(action: .signIn(ids), reason: .userAsked)
-    }
-
-    /// A setup problem's "Check Settings…": the sheet on its Advanced
-    /// rows, where the project root and hosts are; its Connect retries.
-    func checkSetup(_ ids: [ClusterID], problem: String) {
-        sheet = SignInSheetRequest(action: .signIn(ids), reason: .setupProblem(problem))
     }
 
     /// Shows a confirmation the model handed back (nil: nothing to ask).
@@ -309,9 +287,11 @@ extension EnvironmentValues {
 
 // MARK: - The sheet
 
-/// The sign-in sheet: route, account, password, Keychain, Duo option and
-/// the advanced rows, with Cancel and Connect. Every field binds to the
-/// same AppModel property, with the same locks, as the sidebar's form did.
+/// The sign-in sheet: route, account, password, Keychain and, under
+/// Advanced, the Duo option, with Cancel and Connect. Only what applies to
+/// one sign-in: the hosts and the project root are configuration, in
+/// Settings. Every field binds to the same AppModel property, with the
+/// same locks, as the sidebar's form did.
 struct SignInSheet: View {
     @ObservedObject var model: AppModel
     let request: SignInSheetRequest
@@ -322,6 +302,7 @@ struct SignInSheet: View {
     @State private var routeConfirmation: SessionActionConfirmation?
     @FocusState private var focus: Field?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openSettings) private var openSettings
 
     private enum Field {
         case username
@@ -377,25 +358,13 @@ struct SignInSheet: View {
                             }
                         }
                     }
-                    TextField("Duo option", text: $model.duoOption, prompt: Text("1"))
-                        .accessibilityLabel("Duo option number")
-                        .disabled(model.isAnyLoginActive)
                 }
 
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
-                        ForEach(model.sessions) { session in
-                            ClusterAdvancedRow(session: session, isLocked: model.isAnyLoginActive)
-                        }
-                        TextField("Jump host", text: $model.jumpHostname, prompt: Text(HPCDefaults.jumpHostname))
-                            .disabled(model.connectionRoute != .rashJump || model.isAnyLoginActive)
-                        TextField("Project root", text: $model.projectRoot, prompt: Text("Path to this project"))
-                            // Return applies at once; otherwise the model
-                            // applies it after a pause in typing.
-                            .onSubmit { model.commitProjectRoot(model.projectRoot) }
-                            // Queued sign-ins run the scripts under this root.
+                        TextField("Duo option", text: $model.duoOption, prompt: Text("1"))
+                            .accessibilityLabel("Duo option number")
                             .disabled(model.isAnyLoginActive)
-                            .help("The checkout of this app (it holds the scripts). Press Return to apply.")
                     }
                 }
             }
@@ -418,7 +387,6 @@ struct SignInSheet: View {
         .pageRoot()
         .onAppear {
             focus = model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .username : .password
-            showsAdvanced = request.reason.opensAdvanced
         }
         .sessionActionConfirmation($routeConfirmation, model: model)
     }
@@ -443,9 +411,16 @@ struct SignInSheet: View {
                     .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if request.reason == .noJumpHost {
+                // The jump host is configuration, kept in Settings.
+                Button("Open Account Settings…") {
+                    SettingsTab.account.open(with: openSettings, showingAdvanced: true)
+                }
+                .controlSize(.small)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private var title: String {
@@ -494,19 +469,5 @@ struct SignInSheet: View {
                 routeConfirmation = model.changeRouteOrConfirm(to: route)
             }
         )
-    }
-}
-
-/// One cluster in the sheet's Advanced rows: monitored or not, and its
-/// login host.
-struct ClusterAdvancedRow: View {
-    @ObservedObject var session: ClusterSession
-    let isLocked: Bool
-
-    var body: some View {
-        Toggle("Monitor \(session.displayName)", isOn: $session.isEnabled)
-            .disabled(isLocked)
-        TextField("\(session.displayName) host", text: $session.hostname, prompt: Text(session.profile.defaultHostname))
-            .disabled(!session.isEnabled || isLocked)
     }
 }

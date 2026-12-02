@@ -14,8 +14,8 @@ struct EmptyStateContent: Equatable {
         case cancelSignIn
         case turnOn
         case resume
-        /// Opens the sign-in sheet on its Advanced rows, where a setup
-        /// problem on this Mac is fixed.
+        /// Opens Settings > General with its Advanced rows, where the
+        /// project root (what every setup problem on this Mac is about) is.
         case checkSetup
         case openShell
         case openHome
@@ -110,7 +110,7 @@ enum ClusterEmptyState {
                 title: "Fix the setup on this Mac",
                 line: failure.message,
                 action: .checkSetup,
-                help: "\(failure.message)\n\nCheck the sign-in sheet's Advanced rows, usually Project root (your checkout of this repository). A sign-in before the fix still costs a Duo push, and no snapshot loads."
+                help: "\(failure.message)\n\nCheck Project root in Settings > General, under Advanced: it must be your checkout of this repository. A sign-in before the fix still costs a Duo push, and no snapshot loads."
             )
         }
         let error = input.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -243,6 +243,7 @@ struct ClusterEmptyStateView: View {
     @ObservedObject var session: ClusterSession
 
     @Environment(\.signInFlow) private var signInFlow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let presentation = session.presentation
@@ -288,7 +289,7 @@ struct ClusterEmptyStateView: View {
         case .resume:
             session.togglePause()
         case .checkSetup:
-            signInFlow?.checkSetup([session.id], problem: content.line)
+            SettingsTab.general.open(with: openSettings, showingAdvanced: true)
         case .openShell, .openHome:
             break
         }

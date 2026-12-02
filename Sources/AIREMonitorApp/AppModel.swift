@@ -78,7 +78,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// password that works, or forgets the saved one. Persisted per account.
     @Published private(set) var savedPasswordRejected = false
     @Published var keychainWarning: String?
-    /// The Advanced "Project root" field. Edits are validated and applied
+    /// Settings > General's Project root field (under Advanced). Edits are validated and applied
     /// after a short pause in typing (or at once via `commitProjectRoot`);
     /// sessions only ever see `appliedProjectRoot`, never a half-typed path.
     @Published var projectRoot: String
@@ -3598,7 +3598,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     private func reportInvalidProjectRoot(_ root: String) {
         report(.projectRoot, """
         Project root \(root.isEmpty ? "(empty)" : "'\(root)'") does not contain \(MonitorService.collectorScript). \
-        Set "Project root" under Advanced to your checkout of this repository, or export HPC_PROJECT_ROOT before launching.
+        Set Project root in Settings > General, under Advanced, to your checkout of this repository, or export HPC_PROJECT_ROOT before launching.
         """)
     }
 

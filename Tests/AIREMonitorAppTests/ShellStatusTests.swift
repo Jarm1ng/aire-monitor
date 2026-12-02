@@ -80,7 +80,8 @@ struct ClusterStatusContentTests {
         #expect(content.hint?.contains("Signing in again will not help") == true)
         #expect(content.details?.contains("3 failures in a row") == true)
         #expect(content.details?.contains("python3: can't open file") == true)
-        #expect(content.action == .pause, "no sign-in fixes it")
+        #expect(content.action == .checkSettings, "no sign-in fixes it: the button opens where the fix is")
+        #expect(content.hint?.contains("Project root in Settings > General") == true)
         // Details holds the hint, then the raw output.
         #expect(content.disclosure?.hasPrefix("Failed 3 times in a row.") == true)
         #expect(content.disclosure?.contains("python3: can't open file") == true)
@@ -259,19 +260,25 @@ struct EmptyStateTests {
         #expect(lost.action == .connect)
     }
 
-    @Test("A setup problem: the fix comes first, and the button opens where it is, not a sign-in")
+    @Test("A setup problem: the fix comes first, and the button opens Settings where it is, not a sign-in")
     func setupProblem() {
         let content = cluster(.notConnected, failure: failure(.configuration, message: "Collector script missing at ~/hpc/scripts/hpc_snapshot.py"))
         #expect(content.title == "Fix the setup on this Mac")
         #expect(content.line == "Collector script missing at ~/hpc/scripts/hpc_snapshot.py")
         #expect(content.action == .checkSetup)
+        #expect(content.action?.title == "Check Settings…")
         #expect(content.action?.isProminent == false)
-        #expect(content.help?.contains("Project root") == true)
+        #expect(content.help?.contains("Project root in Settings > General, under Advanced") == true)
         #expect(content.help?.contains("still costs a Duo push") == true)
-        // The sheet then opens on its Advanced rows, saying the same.
-        #expect(SignInSheetReason.setupProblem(content.line).opensAdvanced)
-        #expect(SignInSheetReason.setupProblem(content.line).message == content.line)
-        #expect(SignInSheetReason.setupProblem("x").tone == .critical)
+    }
+
+    @Test("Settings opens on the tab whose Advanced rows hold the fix, and shows them")
+    func settingsAdvanced() throws {
+        #expect(SettingsTab.general.advancedKey == SettingsTab.generalAdvancedKey)
+        #expect(SettingsTab.account.advancedKey == SettingsTab.accountAdvancedKey)
+        #expect(SettingsTab.sessions.advancedKey == nil)
+        #expect(SettingsTab.notifications.advancedKey == nil)
+        #expect(SettingsTab.generalAdvancedKey != SettingsTab.accountAdvancedKey)
     }
 
     @Test("Waiting states spin; a sign-in offers Cancel, a check offers nothing")

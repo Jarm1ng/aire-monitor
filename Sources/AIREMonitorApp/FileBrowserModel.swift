@@ -236,7 +236,7 @@ final class FileBrowserModel: ObservableObject {
     /// never derived from a hardcoded `/users/<name>` pattern), tagged with
     /// the connection identity they were resolved for. A different account
     /// or login host misses the cache and resolves again, so changing the
-    /// username, or the cluster's host under Advanced, can never send Home
+    /// username, or the cluster's host in Settings > Account, can never send Home
     /// to the previous account's directory.
     private var resolvedHome: (identity: ConnectionIdentity, path: String, roots: [String])?
     /// Identity of the most recent listing REQUEST — what the open folder,
@@ -333,7 +333,7 @@ final class FileBrowserModel: ObservableObject {
     /// session now uses: another account's paths are not this account's to
     /// act on, and Back must never replay them. The view calls this when it
     /// appears and when the session signs in or out — deliberately NOT on
-    /// every identity change, because the host field in the sign-in sheet edits
+    /// every identity change, because the host field in Settings > Account edits
     /// the identity per keystroke while the Files tab may be on screen.
     /// Transfers and remote jobs are left alone: each captured its own
     /// settings and names its cluster.

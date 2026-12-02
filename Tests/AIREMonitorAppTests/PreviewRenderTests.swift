@@ -566,7 +566,21 @@ struct PreviewRenderTests {
             }
 
             // The Settings tabs at the window's width; the real window
-            // shows the tab names as toolbar buttons above the form.
+            // shows the tab names as toolbar buttons above the form. The
+            // Advanced rows are shown open, then put back.
+            let defaults = UserDefaults.standard
+            let advancedKeys = [SettingsTab.accountAdvancedKey, SettingsTab.generalAdvancedKey]
+            let saved = advancedKeys.map { defaults.object(forKey: $0) }
+            advancedKeys.forEach { defaults.set(true, forKey: $0) }
+            defer {
+                for (key, value) in zip(advancedKeys, saved) {
+                    if let value {
+                        defaults.set(value, forKey: key)
+                    } else {
+                        defaults.removeObject(forKey: key)
+                    }
+                }
+            }
             let settingsModel = PreviewModels.sessionsCardModel(.awayKeychain)
             let tabs: [(String, AnyView)] = [
                 ("account", AnyView(AccountSettings(model: settingsModel))),

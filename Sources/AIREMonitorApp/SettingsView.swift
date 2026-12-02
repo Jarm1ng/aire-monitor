@@ -41,14 +41,43 @@ enum SettingsTab: String, CaseIterable {
     case general
 
     static let storageKey = "settingsTab"
+    /// Whether Account's and General's Advanced rows are open: remembered,
+    /// and opened by whatever sends the user there to fix something.
+    static let accountAdvancedKey = "settingsAccountAdvanced"
+    static let generalAdvancedKey = "settingsGeneralAdvanced"
+
+    /// The key of this tab's Advanced disclosure, if it has one.
+    var advancedKey: String? {
+        switch self {
+        case .account:
+            return Self.accountAdvancedKey
+        case .general:
+            return Self.generalAdvancedKey
+        case .sessions, .notifications:
+            return nil
+        }
+    }
+
+    /// Opens the Settings window on this tab, with its Advanced rows open
+    /// when that is where the fix is.
+    @MainActor
+    func open(with openSettings: OpenSettingsAction, showingAdvanced: Bool = false, defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.storageKey)
+        if showingAdvanced, let key = advancedKey {
+            defaults.set(true, forKey: key)
+        }
+        openSettings()
+    }
 }
 
 // MARK: - Account
 
-/// Username, route, jump host, Duo option and the saved password.
+/// Username, route, Duo option and the saved password; under Advanced,
+/// each cluster's login host and the jump host.
 struct AccountSettings: View {
     @ObservedObject var model: AppModel
     @State private var confirmation: SessionActionConfirmation?
+    @AppStorage(SettingsTab.accountAdvancedKey) private var showsAdvanced = false
 
     var body: some View {
         Form {
@@ -69,8 +98,6 @@ struct AccountSettings: View {
                 // re-probes, so it asks first whenever that would end a live
                 // session, a terminal or a transfer.
                 .disabled(model.isAnyLoginActive)
-                TextField("Jump host", text: $model.jumpHostname, prompt: Text(HPCDefaults.jumpHostname))
-                    .disabled(model.connectionRoute != .rashJump || model.isAnyLoginActive)
                 TextField("Duo option", text: $model.duoOption, prompt: Text("1"))
                     .accessibilityLabel("Duo option number")
                     .disabled(model.isAnyLoginActive)
@@ -116,6 +143,23 @@ struct AccountSettings: View {
                 if let warning = model.keychainWarning, !warning.isEmpty {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(StatusTone.warning.color)
+                }
+            }
+
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    ForEach(model.sessions) { session in
+                        ClusterHostField(session: session, isLocked: model.isAnyLoginActive)
+                    }
+                    TextField("Jump host", text: $model.jumpHostname, prompt: Text(HPCDefaults.jumpHostname))
+                        // Queued sign-ins use the hosts they were queued
+                        // with; editing them mid-chain must not be possible.
+                        .disabled(model.connectionRoute != .rashJump || model.isAnyLoginActive)
+                }
+            } footer: {
+                if showsAdvanced {
+                    Text("Host names rarely need changing. A blank field uses the default shown in it; a live session keeps its host until it signs in again.")
+                        .settingsFootnote()
                 }
             }
         }
@@ -517,6 +561,7 @@ struct NotificationsSettings: View {
 /// the desktop widget.
 struct GeneralSettings: View {
     @ObservedObject var model: AppModel
+    @AppStorage(SettingsTab.generalAdvancedKey) private var showsAdvanced = false
 
     var body: some View {
         Form {
@@ -550,8 +595,37 @@ struct GeneralSettings: View {
                     }
                 }
             }
+
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                    TextField("Project root", text: $model.projectRoot, prompt: Text("Path to this project"))
+                        // Return applies at once; otherwise the model
+                        // applies it after a pause in typing, never
+                        // half-typed.
+                        .onSubmit { model.commitProjectRoot(model.projectRoot) }
+                        // Queued sign-ins run the scripts under this root.
+                        .disabled(model.isAnyLoginActive)
+                        .help("The checkout of this app (it holds the scripts). Press Return to apply.")
+                }
+            } footer: {
+                if showsAdvanced {
+                    Text("Your checkout of this app: it holds the helper scripts and the collector. A change applies after a pause in typing, or at once on Return.")
+                        .settingsFootnote()
+                }
+            }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// A cluster's login host; a blank field uses the profile's default.
+private struct ClusterHostField: View {
+    @ObservedObject var session: ClusterSession
+    let isLocked: Bool
+
+    var body: some View {
+        TextField("\(session.displayName) host", text: $session.hostname, prompt: Text(session.profile.defaultHostname))
+            .disabled(!session.isEnabled || isLocked)
     }
 }
 

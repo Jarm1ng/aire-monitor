@@ -252,7 +252,6 @@ struct SessionBar: View {
     @Environment(\.signInFlow) private var signInFlow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(SettingsTab.storageKey) private var settingsTab: SettingsTab = .account
     @State private var showsErrorDetails = false
 
     var body: some View {
@@ -510,8 +509,7 @@ struct SessionBar: View {
     }
 
     private func open(_ tab: SettingsTab) {
-        settingsTab = tab
-        openSettings()
+        tab.open(with: openSettings)
     }
 }
 

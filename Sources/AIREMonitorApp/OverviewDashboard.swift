@@ -297,7 +297,7 @@ struct ClusterOverviewCard: View {
         .accessibilityLabel("\(session.displayName) cluster")
     }
 
-    /// The login host the session actually uses: a blank Advanced field
+    /// The login host the session actually uses: a blank host field in Settings
     /// falls back to the profile default, exactly like `settings`.
     private var hostname: String {
         let trimmed = session.hostname.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -21,6 +21,9 @@ struct ClusterStatusContent: Equatable {
         case resume
         case pause
         case cancelSignIn
+        /// Opens Settings > General with its Advanced rows: a setup problem
+        /// on this Mac is about the project root.
+        case checkSettings
     }
 
     let tone: StatusTone
@@ -212,9 +215,11 @@ extension ClusterStatusContent {
                 systemImage: "wrench.and.screwdriver.fill",
                 showsProgress: false,
                 text: failure.message,
-                hint: repeated + "A setup problem on this Mac: fix it under Advanced in the sign-in sheet (project root, hosts) or in Settings > Account. " + signInNote,
+                hint: repeated + "A setup problem on this Mac: check Project root in Settings > General, under Advanced. " + signInNote,
                 details: details,
-                action: pauseOrResume
+                // The fix is in Settings; Pause and Resume stay in the
+                // toolbar's ⋯ menu.
+                action: .checkSettings
             )
         case .clusterSide:
             return ClusterStatusContent(
@@ -346,6 +351,8 @@ struct ClusterStatusStrip: View {
     let onConnect: () -> Void
     let onCancelSignIn: () -> Void
 
+    @Environment(\.openSettings) private var openSettings
+
     var body: some View {
         if let content = ClusterStatusContent.make(ClusterStatusInput(session: session, presentation: presentation)) {
             StatusStripView(
@@ -365,6 +372,8 @@ struct ClusterStatusStrip: View {
             session.togglePause()
         case .cancelSignIn:
             onCancelSignIn()
+        case .checkSettings:
+            SettingsTab.general.open(with: openSettings, showingAdvanced: true)
         }
     }
 }
@@ -491,6 +500,11 @@ struct StatusStripView: View {
                 .controlSize(.small)
                 .fixedSize()
                 .help(content.cancelSignInHelp ?? "Stop the \(clusterName) sign-in")
+        case .checkSettings:
+            Button("Check Settings…") { onAction(.checkSettings) }
+                .controlSize(.small)
+                .fixedSize()
+                .help("Open Settings > General, where Project root is")
         }
     }
 }
