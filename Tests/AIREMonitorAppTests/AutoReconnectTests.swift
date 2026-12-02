@@ -224,7 +224,9 @@ struct PushBudgetTests {
         later.pushUnanswered(at: t0.addingTimeInterval(600))
         #expect(PushBudget.stricter(one, two) == two)
         #expect(PushBudget.stricter(two, one) == two)
-        #expect(PushBudget.stricter(two, stopped) == stopped)
+        // A stop and the other's strikes: both kept.
+        let stoppedTwo = PushBudget.stricter(two, stopped)
+        #expect(stoppedTwo.stop == .cancelled && stoppedTwo.unansweredInARow == 2)
         #expect(PushBudget.stricter(stopped, PushBudget()) == stopped)
         #expect(PushBudget.stricter(PushBudget(), one) == one)
         #expect(PushBudget.stricter(one, later) == later)
@@ -232,7 +234,7 @@ struct PushBudgetTests {
         #expect(PushBudget.unreadable.nextPushNotBefore == nil)
         var policy = AutoReconnectPolicy(budget: one)
         policy.adoptStricterBudget(stopped)
-        #expect(policy.budget == stopped)
+        #expect(policy.budget.stop == .cancelled && policy.budget.unansweredInARow == 1)
     }
 
     @Test("The state file keeps the budget, the intents and an automatic sign-in in flight; unreadable intents mean no relaunch drop")
@@ -293,6 +295,86 @@ struct AutoConnectStoreTests {
         // Intents of the wrong shape only mean "no drop at launch".
         try Data(#"{"intents": 7}"#.utf8).write(to: store.url)
         #expect(store.load() == AutoConnectState())
+    }
+
+    @Test("Two records merge field by field: any stop (the stricter reason), the most strikes, the latest strike, requests blocked if either")
+    func mergeFieldByField() {
+        // The review's example: per user {2 strikes, 10:00}, the checkout
+        // {1 strike, 12:00}; a launch at 12:05 waits 3R from 12:00.
+        var user = PushBudget()
+        user.pushUnanswered(at: at(2026, 12, 2, 9, 30))
+        user.pushUnanswered(at: at(2026, 12, 2, 10, 0))
+        var checkout = PushBudget()
+        checkout.pushUnanswered(at: at(2026, 12, 2, 12, 0))
+        for merged in [PushBudget.stricter(user, checkout), PushBudget.stricter(checkout, user)] {
+            #expect(merged.unansweredInARow == 2)
+            #expect(merged.lastUnansweredAt == at(2026, 12, 2, 12, 0))
+            #expect(merged.nextPushNotBefore(retryWait: 15 * 60) == at(2026, 12, 2, 12, 45))
+            var policy = AutoReconnectPolicy(budget: merged)
+            policy.sessionDropped(.aire, at: at(2026, 12, 2, 12, 5))
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 12, 5))) == .blocked(.pushBudget, until: at(2026, 12, 2, 12, 45)))
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 12, 44))) != .allowed)
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 12, 45))) == .allowed)
+        }
+        // The same through the two records at launch.
+        var userState = AutoConnectState()
+        userState.budget = user
+        var rootState = AutoConnectState()
+        rootState.budget = checkout
+        let launched = AutoConnectStore.merged(root: rootState, user: userState).budget
+        #expect(launched.unansweredInARow == 2 && launched.lastUnansweredAt == at(2026, 12, 2, 12, 0))
+        // Stops: the stricter reason, whichever side.
+        let reasons: [PushBudget.Stop] = [.unanswered, .stateUnreadable, .cancelled, .declined]
+        for first in reasons {
+            for second in reasons {
+                var a = PushBudget()
+                a.stop(first)
+                var b = PushBudget()
+                b.stop(second)
+                b.blockRequests()
+                let merged = PushBudget.stricter(a, b)
+                #expect(merged.stop == (first.strictness >= second.strictness ? first : second))
+                #expect(merged.requestsBlocked)
+            }
+        }
+        // Random records: never less strict than either, in any field.
+        var rng = LCG(state: 99)
+        for _ in 0..<500 {
+            func random() -> PushBudget {
+                var budget = PushBudget()
+                for _ in 0..<rng.int(0...3) {
+                    budget.pushUnanswered(at: t0.addingTimeInterval(TimeInterval(rng.int(0...7200))), approved: rng.chance(30))
+                }
+                if rng.chance(25) {
+                    budget.stop(reasons[rng.int(0...3)])
+                }
+                if rng.chance(20) {
+                    budget.blockRequests()
+                }
+                return budget
+            }
+            let a = random(), b = random()
+            let merged = PushBudget.stricter(a, b)
+            for side in [a, b] {
+                #expect(merged.unansweredInARow >= side.unansweredInARow)
+                #expect((merged.lastUnansweredAt ?? .distantPast) >= (side.lastUnansweredAt ?? .distantPast))
+                if let stop = side.stop {
+                    #expect((merged.stop?.strictness ?? -1) >= stop.strictness)
+                }
+                #expect(!side.requestsBlocked || merged.requestsBlocked)
+                for minutes in PushBudget.retryWaitChoices {
+                    let wait = TimeInterval(minutes * 60)
+                    switch (merged.nextPushNotBefore(retryWait: wait), side.nextPushNotBefore(retryWait: wait)) {
+                    case (nil, _):
+                        break
+                    case (let mine?, let theirs?):
+                        #expect(mine >= theirs)
+                    case (_?, nil):
+                        Issue.record("the merge may push where \(side) may not")
+                    }
+                }
+            }
+        }
     }
 
     @Test("The per-user record and the checkout's merge to the stricter: a checkout never refills the budget")

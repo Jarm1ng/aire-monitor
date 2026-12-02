@@ -238,6 +238,22 @@ struct PushBudget: Equatable, Codable, Sendable {
         var onlyTheUserLifts: Bool {
             self != .unanswered
         }
+
+        /// Which of two stops a merged record keeps: the user's "no", then
+        /// their cancel, then a record nobody can vouch for, then a pause
+        /// after unanswered pushes (the only one a request may pass).
+        var strictness: Int {
+            switch self {
+            case .unanswered:
+                return 0
+            case .stateUnreadable:
+                return 1
+            case .cancelled:
+                return 2
+            case .declined:
+                return 3
+            }
+        }
     }
 
     /// Pushes in a row that did not end in a session (the strikes).
@@ -392,25 +408,35 @@ struct PushBudget: Equatable, Codable, Sendable {
         return budget
     }
 
-    /// The stricter of two budgets: a stopped one over one that is not,
-    /// then more strikes in a row, then the later last strike (the longer
-    /// wait). Used when the project root changes, so the new root's record
-    /// is never made less strict.
+    /// Two budgets as one that is at least as strict as either, field by
+    /// field: any stop (the stricter reason, `Stop.strictness`), the most
+    /// strikes in a row, the latest last strike (so the wait runs from it),
+    /// and requests blocked if either says so. Never the one record with
+    /// more strikes wholesale: its older timestamp would shorten the wait.
+    /// Used for the per-user record and the checkout's at launch, a project
+    /// root change, and a quick drop taking back a success.
     static func stricter(_ first: PushBudget, _ second: PushBudget) -> PushBudget {
-        var result: PushBudget
+        var result = PushBudget()
         switch (first.stop, second.stop) {
-        case (.some, _):
-            result = first
-        case (nil, .some):
-            result = second
+        case (let one?, let two?):
+            result.stop = one.strictness >= two.strictness ? one : two
+        case (let one?, nil):
+            result.stop = one
+        case (nil, let two?):
+            result.stop = two
         case (nil, nil):
-            if first.unansweredInARow != second.unansweredInARow {
-                result = first.unansweredInARow > second.unansweredInARow ? first : second
-            } else {
-                result = (first.lastUnansweredAt ?? .distantPast) >= (second.lastUnansweredAt ?? .distantPast) ? first : second
-            }
+            break
         }
-        // Requests from hpc-session stay blocked if either record says so.
+        result.unansweredInARow = max(first.unansweredInARow, second.unansweredInARow)
+        result.lastUnansweredAt = [first.lastUnansweredAt, second.lastUnansweredAt].compactMap { $0 }.max()
+        // The wording's details: how many strikes were approved pushes, and
+        // whether the latest was.
+        let latest = (first.lastUnansweredAt ?? .distantPast) >= (second.lastUnansweredAt ?? .distantPast) ? first : second
+        result.approvedButFailed = min(max(first.approvedButFailed, second.approvedButFailed), result.unansweredInARow)
+        result.lastStrikeApproved = result.approvedButFailed > 0 && latest.lastStrikeApproved
+        if result.unansweredInARow >= Self.limit, result.stop == nil {
+            result.stop = .unanswered
+        }
         result.requestsBlocked = first.requestsBlocked || second.requestsBlocked
         return result
     }
