@@ -229,6 +229,7 @@ struct AutoConnectAwayExtrasModelTests {
         try await h.start()
         try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
         try await h.drop(.calder)
+        #expect(h.model.requestHint(now: h.clock.now) == "run hpc-session reconnect after 03:01")
         let soon = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
         #expect(soon["result"] as? String == "refused")
         #expect((soon["message"] as? String)?.contains("less than 2 minutes ago") == true)
@@ -281,6 +282,7 @@ struct AutoConnectAwayExtrasModelTests {
         try await h.drop(.calder)
         try await waitUntil("declined") { h.backend(.calder).loginCalls.count == 1 && h.model.autoReconnect.budget.stop == .declined }
         try await h.waitForChain()
+        #expect(h.model.autoConnectStatus().clusters["calder"]?.cli == "paused: push declined, sign in at the Mac")
         let declined = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
         #expect(declined["result"] as? String == "refused")
         #expect((declined["message"] as? String)?.contains("declined") == true)
@@ -311,6 +313,45 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(cancelled["result"] as? String == "refused")
         #expect((cancelled["message"] as? String)?.contains("cancelled") == true)
         #expect(h.backend(.calder).loginCalls.count == 3)
+    }
+
+    @Test("hpc-session status offers hpc-session reconnect only while the app would take it, otherwise what only the user can do")
+    func statusHint() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Paused after three unanswered pushes: a request is still taken.
+        var state = AutoConnectState()
+        for minutes in [0.0, 15, 60] {
+            state.budget.pushUnanswered(at: at(2026, 12, 2, 1, 0).addingTimeInterval(minutes * 60))
+        }
+        #expect(state.budget.stop == .unanswered)
+        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        let paused = try #require(h.model.autoConnectStatus().clusters["calder"]?.cli)
+        #expect(paused.hasPrefix("paused: ") && paused.hasSuffix(", run hpc-session reconnect"), "\(paused)")
+        // Accepted; while it runs, later; its push unanswered while paused:
+        // requests are blocked, and the line says so.
+        h.backend(.calder).holdLogins(true)
+        h.backend(.calder).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("no answer"), duo: .unanswered)))
+        let accepted = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(accepted["result"] as? String == "accepted")
+        try await waitUntil("pushing") { h.backend(.calder).loginCalls.count == 1 }
+        #expect(h.model.requestHint(now: h.clock.now) == "run hpc-session reconnect once the sign-in running now ends")
+        h.backend(.calder).releaseLogins()
+        try await h.waitForChain()
+        #expect(h.model.requestHint(now: h.clock.now) == "sign in at the Mac")
+        let blocked = try #require(h.model.autoConnectStatus().clusters["calder"]?.cli)
+        #expect(blocked.hasPrefix("paused: ") && blocked.hasSuffix(", sign in at the Mac"), "\(blocked)")
+        #expect(!blocked.contains("hpc-session reconnect"))
+        // Without silent Keychain access: the line asks for that instead.
+        h.clock.advance(180)
+        h.credentials.failNonInteractiveReads(with: .needsUser)
+        h.model.probeKeychainSilently()
+        try await waitUntil("not armed") { h.model.autoConnectReadiness.missing == [.keychainAccess] }
+        #expect(h.model.requestHint(now: h.clock.now) == "allow Keychain access in Leeds HPC Monitor")
     }
 
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")

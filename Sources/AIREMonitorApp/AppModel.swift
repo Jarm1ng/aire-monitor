@@ -2713,8 +2713,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let now = clock()
         let readiness = autoConnectReadiness
         var clusters: [String: AppStateChannel.Status.Cluster] = [:]
+        let howToSignIn = requestHint(now: now)
         for session in sessions {
-            clusters[session.id.rawValue] = clusterStatus(session, now: now)
+            clusters[session.id.rawValue] = clusterStatus(session, now: now, howToSignIn: howToSignIn)
         }
         let line: String
         if let away = MenuBarAwaySignIn(model: self) {
@@ -2735,7 +2736,26 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         )
     }
 
-    private func clusterStatus(_ session: ClusterSession, now: Date) -> AppStateChannel.Status.Cluster {
+    /// What `hpc-session status` tells a dropped cluster's reader to do:
+    /// run `hpc-session reconnect` only when the app would accept it now
+    /// (or once the 2 minutes or the running sign-in are over), otherwise
+    /// what only the user can do in the app.
+    func requestHint(now: Date) -> String {
+        switch autoReconnect.mayAcceptRequest(in: reconnectContext(now: now)) {
+        case nil:
+            return "run hpc-session reconnect"
+        case .tooSoon(let until):
+            return "run hpc-session reconnect after \(ReconnectNext.clock(until, now: now, calendar: calendar()))"
+        case .signingIn:
+            return "run hpc-session reconnect once the sign-in running now ends"
+        case .keychain:
+            return "allow Keychain access in Leeds HPC Monitor"
+        case .noSavedPassword, .passwordRejected, .blocked, .stateUnsaved, .stopped:
+            return "sign in at the Mac"
+        }
+    }
+
+    private func clusterStatus(_ session: ClusterSession, now: Date, howToSignIn: String) -> AppStateChannel.Status.Cluster {
         if !session.isEnabled {
             return .init(live: false, next: nil, cli: "off")
         }
@@ -2757,9 +2777,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         case .waiting(.passwordRejected):
             cli = "waiting for you: the saved password was rejected; sign in in Leeds HPC Monitor"
         case .waiting(let reason):
-            cli = "paused: \(reason.phrase), run hpc-session reconnect"
+            cli = "paused: \(reason.phrase), \(howToSignIn)"
         case .signInToContinue:
-            cli = "dropped: run hpc-session reconnect to sign in"
+            cli = "dropped: \(howToSignIn)"
         default:
             cli = text
         }
