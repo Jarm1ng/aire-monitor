@@ -719,10 +719,31 @@ struct AutoConnectState: Codable, Equatable {
 }
 
 struct AutoConnectStore {
-    let projectRoot: String
+    let url: URL
 
-    var url: URL {
-        URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
+    /// The checkout's record: `.runtime/auto_connect.json`.
+    init(projectRoot: String) {
+        url = URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
+    }
+
+    /// The per-user copy of what belongs to the person rather than to a
+    /// checkout (one person answers every push, whichever checkout asked):
+    /// the push budget, an automatic sign-in in flight and a denied
+    /// Keychain prompt, in `push_budget.json` of the app's per-user folder.
+    /// Its intents stay empty; they belong to the root.
+    init(userDirectory: URL) {
+        url = userDirectory.appendingPathComponent("push_budget.json")
+    }
+
+    /// The two records as one: the stricter budget, either in-flight
+    /// marker, either deny, and the root's intents. A checkout can only
+    /// make the budget stricter, never refill it.
+    static func merged(root: AutoConnectState, user: AutoConnectState) -> AutoConnectState {
+        var state = root
+        state.budget = PushBudget.stricter(root.budget, user.budget)
+        state.automaticSignInSince = user.automaticSignInSince ?? root.automaticSignInSince
+        state.keychainDenied = root.keychainDenied || user.keychainDenied
+        return state
     }
 
     /// Fails closed. No file: a fresh record. A file that is there but

@@ -295,6 +295,28 @@ struct AutoConnectStoreTests {
         #expect(store.load() == AutoConnectState())
     }
 
+    @Test("The per-user record and the checkout's merge to the stricter: a checkout never refills the budget")
+    func mergedRecords() throws {
+        var root = AutoConnectState()
+        root.intents["aire"] = .init(route: .directVPN, username: "u", signedInAt: t0, droppedAt: nil, controlPath: "/tmp/ctl/a.sock")
+        var user = AutoConnectState()
+        user.budget.stop(.declined)
+        user.keychainDenied = true
+        user.automaticSignInSince = t0
+        let merged = AutoConnectStore.merged(root: root, user: user)
+        #expect(merged.budget.stop == .declined)
+        #expect(merged.keychainDenied)
+        #expect(merged.automaticSignInSince == t0)
+        #expect(merged.intents == root.intents, "intents belong to the checkout")
+        var strike = AutoConnectState()
+        strike.budget.pushUnanswered(at: t0)
+        #expect(AutoConnectStore.merged(root: strike, user: AutoConnectState()).budget.unansweredInARow == 1)
+        #expect(AutoConnectStore.merged(root: AutoConnectState(), user: strike).budget.unansweredInARow == 1)
+        let folder = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(AutoConnectStore(userDirectory: folder).url.lastPathComponent == "push_budget.json")
+    }
+
     @Test("The app creates .runtime 0700 and writes the record 0600, leaving no temporary file")
     func modes() throws {
         let root = try temporaryRoot()

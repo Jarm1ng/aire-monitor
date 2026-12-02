@@ -231,6 +231,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// the push budget in `.runtime/auto_connect.json`.
     private var intents: [String: AutoConnectState.Intent]
     private var lastSavedAutoConnectState: AutoConnectState?
+    /// Where the per-user copy of the push budget lives (the channel's
+    /// folder); nil in previews and most tests.
+    private let userStateDirectory: URL?
     /// The control socket of the identity each cluster dropped under (it
     /// names route, account, host and jump host). An automatic sign-in only
     /// ever signs that identity in again: after an edit, the saved password
@@ -332,7 +335,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             credentials: KeychainCredentialStore(),
             notificationService: JobNotificationService(),
             sharingService: SessionSharingService(),
-            autoConnectState: AutoConnectStore(projectRoot: root).load(),
+            autoConnectState: AutoConnectStore.merged(
+                root: AutoConnectStore(projectRoot: root).load(),
+                user: AutoConnectStore(userDirectory: AppStateChannel.defaultDirectory).load()
+            ),
             appStateDirectory: AppStateChannel.defaultDirectory
         )
     }
@@ -360,6 +366,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         self.hardwareIdleSeconds = hardwareIdleSeconds
         self.calendar = calendar
         appStateChannel = appStateDirectory.map { AppStateChannel(directory: $0, now: clock) }
+        userStateDirectory = appStateDirectory
         announcedStop = autoConnectState.budget.stop
         var policy = AutoReconnectPolicy(budget: autoConnectState.budget)
         if let lost = autoConnectState.automaticSignInSince {
@@ -2011,6 +2018,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         do {
             try AutoConnectStore(projectRoot: root).save(state)
+            if let userStateDirectory {
+                var user = state
+                user.intents = [:]
+                try AutoConnectStore(userDirectory: userStateDirectory).save(user)
+            }
             lastSavedAutoConnectState = state
             if isAutoConnectStateUnsaved {
                 isAutoConnectStateUnsaved = false

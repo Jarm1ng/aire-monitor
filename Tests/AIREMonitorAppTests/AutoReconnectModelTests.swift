@@ -626,6 +626,30 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("The push budget is kept per user: a launch from another checkout finds the same strikes")
+    func budgetIsPerUser() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-user-state-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("no answer"), duo: .unanswered)))
+        try await h.start()
+        try await h.drop(.aire)
+        try await waitUntil("tried") { h.backend(.aire).loginCalls.count == 1 }
+        try await h.waitForChain()
+        try await waitUntil("saved per user") { AutoConnectStore(userDirectory: folder).load().budget.unansweredInARow == 1 }
+        #expect(AutoConnectStore(userDirectory: folder).load().intents.isEmpty)
+        h.stop()
+        // Another checkout, with no record of its own.
+        let other = try TemporaryProjectRoot()
+        defer { other.remove() }
+        let loaded = AutoConnectStore.merged(
+            root: AutoConnectStore(projectRoot: other.path).load(),
+            user: AutoConnectStore(userDirectory: folder).load()
+        )
+        #expect(loaded.budget.unansweredInARow == 1)
+    }
+
     @Test("A Keychain prompt the user denied is not shown again by itself after a relaunch either")
     func deniedKeychainSurvivesRelaunch() async throws {
         let root = try TemporaryProjectRoot()
