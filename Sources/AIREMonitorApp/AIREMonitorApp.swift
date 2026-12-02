@@ -387,10 +387,11 @@ struct GoMenuCommands: View {
 
         Divider()
 
+        // ⌘0 above goes to the overview too; ⌘[ and ⌘] are the Files
+        // page's back and forward, as in Finder.
         Button("Back to Overview") {
             go(to: .overview)
         }
-        .keyboardShortcut("[", modifiers: .command)
         .disabled(!clusterSelected)
     }
 
