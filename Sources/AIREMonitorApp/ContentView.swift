@@ -12,23 +12,34 @@ struct ContentView: View {
         _signInFlow = StateObject(wrappedValue: SignInFlow(model: model))
     }
 
-    /// The smallest main window. Every cluster tab, sign-in screen and the
+    /// The smallest main window: the sidebar at its ideal width beside the
+    /// narrowest detail column. Every cluster tab, sign-in screen and the
     /// overview must fit the detail column at this size; the layout tests
     /// (MinimumWindowLayoutTests) measure exactly that.
-    static let minimumWindowSize = CGSize(width: 1000, height: 680)
-    /// The sidebar column never gets narrower than this.
-    static let sidebarMinimumWidth: CGFloat = 340
-    /// The narrowest and shortest the detail column gets: the minimum window
-    /// minus the sidebar (the split view's 1 pt divider aside).
+    static let minimumWindowSize = CGSize(width: 880, height: 600)
+    /// The sidebar column's width range; it opens at the ideal width.
+    static let sidebarMinimumWidth: CGFloat = 200
+    static let sidebarIdealWidth: CGFloat = 220
+    static let sidebarMaximumWidth: CGFloat = 280
+    /// The unified toolbar (title, subtitle and items) above both columns.
+    static let toolbarHeight: CGFloat = 52
+    /// The narrowest and shortest the detail column gets: the minimum
+    /// window minus the sidebar at its ideal width (the split view's 1 pt
+    /// divider aside), and minus the toolbar. The detail column never gets
+    /// narrower: at the minimum window the sidebar cannot widen past its
+    /// ideal width.
     static var minimumDetailSize: CGSize {
-        CGSize(width: minimumWindowSize.width - sidebarMinimumWidth, height: minimumWindowSize.height)
+        CGSize(width: minimumWindowSize.width - sidebarIdealWidth, height: minimumWindowSize.height - toolbarHeight)
     }
 
     var body: some View {
         NavigationSplitView {
-            ConnectionSidebar(model: model)
-                .navigationTitle("Leeds HPC")
-                .frame(minWidth: Self.sidebarMinimumWidth)
+            AppSidebar(model: model)
+                .navigationSplitViewColumnWidth(
+                    min: Self.sidebarMinimumWidth,
+                    ideal: Self.sidebarIdealWidth,
+                    max: Self.sidebarMaximumWidth
+                )
         } detail: {
             Group {
                 switch model.selection {
@@ -45,6 +56,7 @@ struct ContentView: View {
                     }
                 }
             }
+            .frame(minWidth: Self.minimumDetailSize.width)
             .background(DashboardBackdrop())
         }
         .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height)
@@ -952,7 +964,7 @@ struct ConnectHeroView: View {
 
                 // App-level sign-in problems (missing username or password)
                 // are shown here too: the user clicked Connect in this pane,
-                // not in the sidebar where they would otherwise appear.
+                // not in the session bar where they would otherwise appear.
                 ForEach(heroErrors, id: \.self) { error in
                     Text(error)
                         .font(AppFont.identifier)
@@ -1192,19 +1204,19 @@ struct ConnectHeroSteps: Equatable {
         guard failureKind == .configuration else {
             return ConnectHeroSteps(
                 steps: [
-                    Step(title: "Enter your university password", detail: "Use the sidebar. One Keychain entry covers every Leeds cluster."),
+                    Step(title: "Enter your university password", detail: "Connect asks for it once. One Keychain entry covers every Leeds cluster."),
                     Step(title: "Approve the Duo push", detail: duo),
                     Step(title: "Watch the live dashboard", detail: refreshCadenceText)
                 ],
                 connectIsPrimary: true,
-                connectHelp: "Sign in to \(clusterName) with the account in the sidebar; a session that is still open is reused"
+                connectHelp: "Sign in to \(clusterName); a session that is still open is reused"
             )
         }
         return ConnectHeroSteps(
             steps: [
                 Step(
                     title: "Fix the setup on this Mac",
-                    detail: "Check the sidebar settings, usually \"Project root\" under Advanced (your checkout of this repository). The problem is named below."
+                    detail: "Check the sign-in sheet's Advanced rows, usually \"Project root\" (your checkout of this repository). The problem is named below."
                 ),
                 Step(
                     title: "Then sign in and approve the Duo push",

@@ -4,20 +4,26 @@ import SwiftUI
 /// The Settings window (⌘,): the account, how sessions are kept and
 /// shared, notifications and the app's general preferences. Every control
 /// binds to the same AppModel property, and follows the same rules, as the
-/// sidebar's form and Sessions card did.
+/// old sidebar form and Sessions card did.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    /// Remembered, and set by the session bar to open a given tab.
+    @AppStorage(SettingsTab.storageKey) private var tab: SettingsTab = .account
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             AccountSettings(model: model)
                 .tabItem { Label("Account", systemImage: "person.crop.circle") }
+                .tag(SettingsTab.account)
             SessionsSettings(model: model)
                 .tabItem { Label("Sessions", systemImage: "point.3.connected.trianglepath.dotted") }
+                .tag(SettingsTab.sessions)
             NotificationsSettings(model: model)
                 .tabItem { Label("Notifications", systemImage: "bell.badge") }
+                .tag(SettingsTab.notifications)
             GeneralSettings(model: model)
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
         }
         .frame(width: SettingsView.width)
         .pageRoot()
@@ -25,6 +31,16 @@ struct SettingsView: View {
 
     /// The window's width; its height follows the selected tab.
     static let width: CGFloat = 540
+}
+
+/// The Settings window's tabs.
+enum SettingsTab: String, CaseIterable {
+    case account
+    case sessions
+    case notifications
+    case general
+
+    static let storageKey = "settingsTab"
 }
 
 // MARK: - Account
@@ -165,8 +181,8 @@ struct SavedPasswordStatus: View {
 
 // MARK: - Sessions
 
-/// How the sessions are shared and kept: the Sessions card's controls,
-/// with the same bindings and rules (sharing locked on in away mode).
+/// How the sessions are shared and kept: the old Sessions card's
+/// controls, with the same bindings and rules (sharing locked on in away mode).
 struct SessionsSettings: View {
     @ObservedObject var model: AppModel
     @State private var showsSharingDetails = false
@@ -377,6 +393,85 @@ enum SessionsSettingsText {
         let pushes = budget.unansweredInARow == 1 ? "1 Duo push" : "\(budget.unansweredInARow) Duo pushes in a row"
         let what = budget.approvedButFailed > 0 ? "did not end in a session" : "went unanswered"
         return "\(pushes) \(what): no automatic push before \(ReconnectNext.clock(next, now: now, calendar: calendar))."
+    }
+}
+
+// MARK: - Automatic sign-in controls
+
+/// "Try again after [15 min]": R, the wait after a first unanswered push
+/// while away (3R after a second; a third stops automatic sign-in).
+struct RetryWaitControl: View {
+    @Binding var minutes: Int
+
+    var body: some View {
+        HStack(spacing: Spacing.iconToLabel) {
+            Text("Try again after")
+            Picker("Try again after", selection: $minutes) {
+                ForEach(PushBudget.retryWaitChoices, id: \.self) { choice in
+                    Text("\(choice) min").tag(choice)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .help(Self.help)
+    }
+
+    static let help = "After a Duo push nobody answers, the next automatic push waits this long, the one after three times as long, and a third unanswered push stops automatic sign-in until you sign in. Coming back to the Mac during a wait tries at once."
+}
+
+/// "Quiet hours [00:00] to [08:00]": no automatic sign-in in between. Times
+/// are the Mac's wall clock, so a window may cross midnight.
+struct QuietHoursControls: View {
+    @Binding var quietHours: QuietHours
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            HStack(spacing: Spacing.iconToLabel) {
+                Toggle("Quiet hours", isOn: $quietHours.isEnabled)
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
+                    .help("No automatic sign-in between these times (your Mac's local time), even if the Mac seems in use; a session that drops then signs in again when they end.")
+                DatePicker("Quiet hours start", selection: time(\.start), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .datePickerStyle(.field)
+                    .fixedSize()
+                    .disabled(!quietHours.isEnabled)
+                Text("to")
+                    .foregroundStyle(AppColor.textSecondary)
+                DatePicker("Quiet hours end", selection: time(\.end), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .datePickerStyle(.field)
+                    .fixedSize()
+                    .disabled(!quietHours.isEnabled)
+            }
+            Text(Self.caption(quietHours))
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static func caption(_ quietHours: QuietHours) -> String {
+        guard quietHours.isEnabled else {
+            return "No quiet hours: a Duo push may come at any time of day or night."
+        }
+        guard quietHours.isEffective else {
+            return "Start and end are the same, so there are no quiet hours."
+        }
+        return "No automatic sign-in from \(clock(quietHours.start)) to \(clock(quietHours.end)); a drop then waits until \(clock(quietHours.end))."
+    }
+
+    /// A minute of the day in the user's time format ("08:00", "8:00 AM").
+    static func clock(_ minute: Int) -> String {
+        QuietHours.localClock(minute, calendar: .autoupdatingCurrent)
+    }
+
+    private func time(_ keyPath: WritableKeyPath<QuietHours, Int>) -> Binding<Date> {
+        Binding(
+            get: { QuietHours.date(forMinute: quietHours[keyPath: keyPath], calendar: .current) },
+            set: { quietHours[keyPath: keyPath] = QuietHours.minuteOfDay($0, calendar: .current) }
+        )
     }
 }
 

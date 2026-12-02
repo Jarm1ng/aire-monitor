@@ -211,7 +211,7 @@ private struct TerminalSessionPane: View {
                     help: presentation.help
                 ),
                 text: "No response from \(session.clusterName) yet — its SSH session may be stale after a sleep "
-                    + "or network change. Use Connect for \(session.clusterName) in the sidebar.",
+                    + "or network change. Use Connect to sign in to \(session.clusterName) again.",
                 showsAction: false
             )
         case .exited, .sessionUnavailable:
@@ -490,7 +490,7 @@ private struct TerminalHero: View {
         case .signingIn, .queued:
             return "Once the sign-in finishes, shells open over the new session without another Duo push."
         case .off, .notConnected, .stale:
-            return "Use Connect for \(clusterName) in the sidebar. You can still try a shell: it checks for \(clusterName)'s session first and never asks for a password."
+            return "Use Connect to sign in to \(clusterName). You can still try a shell: it checks for \(clusterName)'s session first and never asks for a password."
         }
     }
 

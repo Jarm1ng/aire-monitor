@@ -47,7 +47,7 @@ struct SSHAlias: Equatable, Sendable {
     let controlPath: String?
 }
 
-/// A master's state for the Sessions card, the menu bar and the CLI.
+/// A master's state for Settings > Sessions, the menu bar and the CLI.
 struct SharedSessionStatus: Equatable, Sendable, Identifiable {
     var id: String { name }
     let name: String

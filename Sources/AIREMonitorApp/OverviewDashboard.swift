@@ -439,7 +439,7 @@ struct ClusterOverviewCard: View {
                     Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Sign in to \(name) with the account in the sidebar")
+                .help("Sign in to \(name)")
             }
         }
     }
@@ -490,7 +490,7 @@ struct ClusterOverviewCard: View {
                 Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
             }
             .buttonStyle(.borderedProminent)
-            .help("Sign in to \(session.displayName) with the account in the sidebar")
+            .help("Sign in to \(session.displayName)")
         case .resume:
             Button {
                 session.togglePause()

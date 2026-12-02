@@ -436,51 +436,83 @@ extension View {
     }
 }
 
-/// The cluster's secondary session actions (pause, reconnect, disconnect,
-/// turn off) in one "⋯" menu, so the dashboard header can offer them
-/// without a row of buttons. Destructive ones go through the confirmation.
-struct ClusterSessionMenu: View {
+/// A cluster's session actions as menu items: Connect or Turn On first
+/// when they apply (the sidebar row's context menu), then Pause / Resume,
+/// Reconnect…, Disconnect… and Turn Off. The toolbar's "⋯" menu and the
+/// sidebar row show the same items; destructive ones ask first, through
+/// the window's `SignInFlow`.
+struct ClusterSessionActions: View {
     let model: AppModel
     @ObservedObject var session: ClusterSession
+    var includesPrimary = false
+
     @Environment(\.signInFlow) private var signInFlow
 
     var body: some View {
         let name = session.displayName
         let isSigningIn = session.isLoggingIn || session.isLoginQueued
+        if includesPrimary {
+            switch session.presentation.primaryAction {
+            case .connect?:
+                Button("Connect to \(name)") {
+                    signInFlow?.connect([session.id])
+                }
+                Divider()
+            case .turnOn?:
+                Button("Turn On \(name) Monitoring") {
+                    session.isEnabled = true
+                }
+                .disabled(model.isAnyLoginActive)
+                Divider()
+            case .resume?, nil:
+                EmptyView()
+            }
+        }
+
+        Button {
+            session.togglePause()
+        } label: {
+            Label(session.isPaused ? "Resume Monitoring" : "Pause Monitoring", systemImage: session.isPaused ? "play.fill" : "pause.fill")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+
+        Divider()
+
+        Button {
+            signInFlow?.confirm(model.reconnectConfirmation([session.id]))
+        } label: {
+            Label("Reconnect \(name)…", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+        .help("Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)")
+
+        Button {
+            signInFlow?.confirm(model.disconnectOrConfirm(session.id))
+        } label: {
+            Label("Disconnect \(name)…", systemImage: "bolt.horizontal.circle")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+        .help("End the \(name) SSH session (asks first when terminals or file transfers would close)")
+
+        Divider()
+
+        Button {
+            session.isEnabled = false
+        } label: {
+            Label("Turn Off \(name) Monitoring", systemImage: "power")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+    }
+}
+
+/// The cluster page's "⋯" toolbar menu: `ClusterSessionActions`.
+struct ClusterSessionMenu: View {
+    let model: AppModel
+    @ObservedObject var session: ClusterSession
+
+    var body: some View {
         Menu {
-            Button {
-                session.togglePause()
-            } label: {
-                Label(session.isPaused ? "Resume monitoring" : "Pause monitoring", systemImage: session.isPaused ? "play.fill" : "pause.fill")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
-
-            Divider()
-
-            Button {
-                signInFlow?.confirm(model.reconnectConfirmation([session.id]))
-            } label: {
-                Label("Reconnect \(name)…", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
-            .help("Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)")
-
-            Button {
-                signInFlow?.confirm(model.disconnectOrConfirm(session.id))
-            } label: {
-                Label("Disconnect \(name)…", systemImage: "bolt.horizontal.circle")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
-            .help("End the \(name) SSH session (asks first when terminals or file transfers would close)")
-
-            Divider()
-
-            Button {
-                session.isEnabled = false
-            } label: {
-                Label("Turn off \(name) monitoring", systemImage: "power")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
+            ClusterSessionActions(model: model, session: session)
         } label: {
             Image(systemName: "ellipsis")
         }
@@ -488,8 +520,8 @@ struct ClusterSessionMenu: View {
         .buttonStyle(.bordered)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("More \(name) session actions: pause, reconnect, disconnect")
-        .accessibilityLabel("\(name) session actions")
+        .help("More \(session.displayName) session actions: pause, reconnect, disconnect")
+        .accessibilityLabel("\(session.displayName) session actions")
     }
 }
 

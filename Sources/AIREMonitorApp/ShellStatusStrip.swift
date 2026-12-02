@@ -216,7 +216,7 @@ extension ClusterStatusContent {
                 systemImage: "wrench.and.screwdriver.fill",
                 showsProgress: false,
                 text: failure.message,
-                hint: repeated + "A setup problem on this Mac: fix it in the sidebar settings (account, project root, hosts). " + signInNote,
+                hint: repeated + "A setup problem on this Mac: fix it under Advanced in the sign-in sheet (project root, hosts) or in Settings > Account. " + signInNote,
                 details: details,
                 actions: [pauseOrResume]
             )
@@ -266,14 +266,14 @@ extension ClusterStatusContent {
     /// tooltip must not promise that nothing else is affected. Nor may it
     /// promise that no further Duo push arrives: a cluster queued by a
     /// separate Connect is its own link of the chain and still signs in.
-    /// Only the sidebar's Cancel sign-in (`AppModel.cancelLogins`) stops
-    /// every link, so the tooltip points there.
+    /// Only the session bar's Cancel (`AppModel.cancelLogins`) stops every
+    /// link, so the tooltip points there.
     static func cancelSignInHelp(clusterName: String, isQueued: Bool) -> String {
         if isQueued {
             return "Take \(clusterName) out of the sign-in queue; the other sign-ins go ahead"
         }
         return "Stop the \(clusterName) sign-in; clusters queued by the same Connect or Reconnect are skipped too "
-            + "(the sidebar's Cancel sign-in stops every queued sign-in)"
+            + "(Cancel in the session bar stops every queued sign-in)"
     }
 
     static func firstLine(_ text: String) -> String {
@@ -477,7 +477,7 @@ struct StatusStripView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .fixedSize()
-                .help("Sign in to \(clusterName) with the account in the sidebar; a session that is still open is reused")
+                .help("Sign in to \(clusterName); a session that is still open is reused")
         case .resume:
             Button {
                 onAction(.resume)

@@ -1312,7 +1312,7 @@ private struct FilesHero: View {
                     isLoggedIn
                         ? "List, preview, upload, and organize files in your \(spacesSummary) spaces "
                             + "over \(profile.displayName)'s existing SSH session — no extra password or Duo push."
-                        : "Use Connect for \(profile.displayName) in the sidebar. The file browser reuses "
+                        : "Use Connect to sign in to \(profile.displayName). The file browser reuses "
                             + "\(profile.displayName)'s SSH session, so your \(spacesSummary) spaces then appear "
                             + "here with upload, download, and a server-side trash."
                 )

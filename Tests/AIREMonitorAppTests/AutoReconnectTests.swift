@@ -1452,11 +1452,12 @@ struct AutoReconnectWordingTests {
         #expect(ReconnectNext.quietHoursUntil(at(2026, 12, 3, 8, 0)).text(now: now, calendar: londonEnGB) != "signs in again at 08:00 (quiet hours)")
     }
 
-    @Test("The card, the menu and a drop found at launch say the same thing")
+    @Test("The session bar, the menu and a drop found at launch say the same thing")
     func notes() {
         let drop = SessionDrop(at: at(2026, 12, 1, 13, 5), lasted: 3 * 3600 + 600)
         let note = SessionDropNote.make(drop: drop, next: .nextTry(at(2026, 12, 1, 14, 35), .pushUnanswered), now: now, calendar: londonEnGB)
-        #expect(note.cardText.hasSuffix("after 3 h 10 min · Duo push not answered, next try 14:35"))
+        #expect(note.barText == "dropped \(note.when) · Duo push not answered, next try 14:35")
+        #expect(note.lasted == "3 h 10 min")
         #expect(note.menuText == "Lasted 3 h 10 min · Duo push not answered, next try 14:35")
         let launch = SessionDropNote.make(drop: SessionDrop(at: now, lasted: nil, whileAppClosed: true), next: .signingInAgain, now: now)
         #expect(launch.when.hasPrefix("before "))

@@ -112,19 +112,15 @@ struct MinimumWindowLayoutTests {
         try expectClusterFits(model: model, id: id, tab: .jobs)
     }
 
-    /// The Sessions card's width in the sidebar at its narrowest: the
-    /// sidebar column's minimum minus its 16 pt padding on each side.
-    static let sessionsCardWidth: CGFloat = ContentView.sidebarMinimumWidth - 32
-
-    @Test("The Sessions card fits the sidebar in every automatic sign-in state", arguments: PreviewModels.SessionsCardState.allCases)
-    func sessionsCard(state: PreviewModels.SessionsCardState) {
+    @Test("The session bar fits the narrowest sidebar in every state", arguments: PreviewModels.SessionsCardState.allCases)
+    func sessionBar(state: PreviewModels.SessionsCardState) {
         let model = PreviewModels.sessionsCardModel(state)
         let measurement = LayoutHost.measure(
-            SessionsCard(model: model, confirmation: .constant(nil)),
-            width: Self.sessionsCardWidth,
+            SessionBar(model: model),
+            width: ContentView.sidebarMinimumWidth,
             height: 1200
         )
-        #expect(measurement.fits, "Sessions card (\(state.rawValue)): \(measurement.problem)")
+        #expect(measurement.fits, "Session bar (\(state.rawValue)): \(measurement.problem)")
     }
 
     @Test("The overview fits", arguments: PreviewModels.OverviewState.allCases)
@@ -237,8 +233,8 @@ struct PreviewRenderTests {
             // Sidebar on its own (NavigationSplitView's sidebar column uses a
             // material background that layer rendering cannot draw).
             try render(
-                ConnectionSidebar(model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
-                size: CGSize(width: 360, height: 1500),
+                AppSidebar(model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                size: CGSize(width: ContentView.sidebarIdealWidth, height: 600),
                 appearance: appearance,
                 name: "sidebar-\(suffix)"
             )
@@ -343,13 +339,13 @@ struct PreviewRenderTests {
                 try render(ContentView(model: partial), size: Self.comfortable, appearance: appearance, name: "calder-hero-loading-\(suffix)")
                 PreviewModels.SignInState.setupProblem.install(on: calder)
                 try renderDetail(model: partial, session: calder, size: Self.comfortableDetail, appearance: appearance, name: "calder-hero-setup-problem-\(suffix)")
-                // The sidebar with the full sign-in form (not everything
-                // is live) and a pending setup error.
+                // The sidebar while Calder needs a sign-in: Connect in the
+                // session bar.
                 PreviewModels.SignInState.notConnected.install(on: calder)
                 partial.selection = .cluster(.calder)
                 try render(
-                    ConnectionSidebar(model: partial).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
-                    size: CGSize(width: 360, height: 1500),
+                    AppSidebar(model: partial).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                    size: CGSize(width: ContentView.sidebarIdealWidth, height: 600),
                     appearance: appearance,
                     name: "sidebar-sign-in-\(suffix)"
                 )
@@ -366,7 +362,7 @@ struct PreviewRenderTests {
         }
     }
 
-    @Test("Render the Sessions card, Resource use and a job's usage")
+    @Test("Render the session bar, Resource use and a job's usage")
     func renderSessionsAndUsage() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let now = Date()
@@ -421,12 +417,11 @@ struct PreviewRenderTests {
             )
             model.sessions.first { $0.id == .calder }?.installPreviewState(snapshot: nil, isLoggedIn: false)
             try render(
-                SessionsCard(model: model, confirmation: .constant(nil))
-                    .padding(16)
+                SessionBar(model: model)
                     .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
-                size: CGSize(width: 360, height: 420),
+                size: CGSize(width: ContentView.sidebarIdealWidth, height: 220),
                 appearance: appearance,
-                name: "sessions-card-\(suffix)"
+                name: "session-bar-\(suffix)"
             )
             try render(
                 ScrollView {
@@ -451,20 +446,19 @@ struct PreviewRenderTests {
         }
     }
 
-    @Test("Render the Sessions card in every automatic sign-in state")
-    func renderSessionsCardStates() throws {
+    @Test("Render the session bar in every state")
+    func renderSessionBarStates() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         for state in PreviewModels.SessionsCardState.allCases {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
                 let model = PreviewModels.sessionsCardModel(state)
-                let card = SessionsCard(model: model, confirmation: .constant(nil))
-                    .frame(width: MinimumWindowLayoutTests.sessionsCardWidth)
-                    .padding(16)
+                let bar = SessionBar(model: model)
+                    .frame(width: ContentView.sidebarIdealWidth)
                     .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
-                let height = NSHostingController(rootView: card)
-                    .sizeThatFits(in: CGSize(width: ContentView.sidebarMinimumWidth, height: 10_000)).height
-                try render(card, size: CGSize(width: ContentView.sidebarMinimumWidth, height: ceil(height)), appearance: appearance, name: "sessions-card-\(state.rawValue)-\(suffix)")
+                let height = NSHostingController(rootView: bar)
+                    .sizeThatFits(in: CGSize(width: ContentView.sidebarIdealWidth, height: 10_000)).height
+                try render(bar, size: CGSize(width: ContentView.sidebarIdealWidth, height: ceil(height)), appearance: appearance, name: "session-bar-\(state.rawValue)-\(suffix)")
             }
         }
     }
@@ -683,7 +677,8 @@ enum PreviewModels {
         return model
     }
 
-    /// The Sessions card's states for layout checks and renders: the
+    /// The session bar's states for layout checks and renders (the old
+    /// Sessions card's, hence the name): the
     /// automatic sign-in settings, and what the drop rows and notes say.
     enum SessionsCardState: String, CaseIterable, Sendable {
         case off

@@ -200,7 +200,7 @@ struct QuietHours: Equatable, Codable, Sendable {
         return nil
     }
 
-    /// "00:00" for a minute of the day, in the 24-hour form the card uses.
+    /// "00:00" for a minute of the day, in the 24-hour form Settings uses.
     static func clockText(_ minute: Int) -> String {
         String(format: "%02d:%02d", clamped(minute) / 60, clamped(minute) % 60)
     }
@@ -294,7 +294,7 @@ struct PushBudget: Equatable, Codable, Sendable {
     /// succeeds.
     private(set) var requestsBlocked = false
 
-    /// The retry wait R the Sessions card offers, in minutes.
+    /// The retry wait R Settings > Sessions offers, in minutes.
     static let retryWaitChoices = [5, 10, 15, 30, 60]
     static let defaultRetryWaitMinutes = 15
     static let defaultRetryWait = TimeInterval(defaultRetryWaitMinutes * 60)
@@ -1549,7 +1549,7 @@ struct AutoReconnectPolicy: Equatable {
 
     // MARK: Wording
 
-    /// What happens next for `id`, in words the card, the menu and the
+    /// What happens next for `id`, in words the session bar, the menu and the
     /// notification share.
     func nextStep(for id: ClusterID, in context: Context, isSigningIn: Bool) -> ReconnectNext {
         guard let plan = plans[id] else {
@@ -1665,7 +1665,7 @@ struct AutoReconnectPolicy: Equatable {
 
 // MARK: - Wording
 
-/// What happens next after a drop, as one phrase the Sessions card, the
+/// What happens next after a drop, as one phrase the session bar, the
 /// menu bar and the drop notification share, so they never disagree.
 enum ReconnectNext: Equatable {
     enum WaitReason: Equatable {
@@ -1815,8 +1815,8 @@ enum ReconnectNext: Equatable {
 
 /// Whether "Also while I'm away" can really sign in with nobody at the Mac:
 /// the mode on, a saved password that was not rejected, the Keychain
-/// letting the app read it without a prompt, and sharing on. Shown on the
-/// Sessions card, in the menu bar, in `hpc-session status`, and once per
+/// letting the app read it without a prompt, and sharing on. Shown in the
+/// session bar and Settings > Sessions, in the menu bar, in `hpc-session status`, and once per
 /// launch as a notification when something is missing.
 enum AutoConnectReadiness: Equatable, Sendable {
     enum Missing: String, Equatable, Hashable, CaseIterable, Sendable {

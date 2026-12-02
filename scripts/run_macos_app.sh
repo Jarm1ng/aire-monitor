@@ -10,7 +10,7 @@
 # launched, so LaunchServices never has two copies to choose from.
 #
 # The desktop widget is repackaged from the same build, so its bundle never
-# lags the app: the sidebar and menu-bar Widget buttons open
+# lags the app: Open Desktop Widget (in the app and the menu bar) opens
 # .runtime/AIREDesktopWidget.app, and a widget left running on an older build
 # would not follow the app's current files (it could show stale data, or
 # collect for a cluster the app already feeds). A running widget is restarted

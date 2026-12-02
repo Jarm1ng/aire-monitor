@@ -333,7 +333,7 @@ final class FileBrowserModel: ObservableObject {
     /// session now uses: another account's paths are not this account's to
     /// act on, and Back must never replay them. The view calls this when it
     /// appears and when the session signs in or out — deliberately NOT on
-    /// every identity change, because the host field in the sidebar edits
+    /// every identity change, because the host field in the sign-in sheet edits
     /// the identity per keystroke while the Files tab may be on screen.
     /// Transfers and remote jobs are left alone: each captured its own
     /// settings and names its cluster.

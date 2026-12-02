@@ -110,7 +110,7 @@ final class ConnectivityMonitor {
 /// "3 h 12 min", "45 min", "under a minute": how long a session has been up
 /// or lasted.
 enum SessionAge {
-    /// Past this age the Sessions card suggests renewing. The university
+    /// Past this age the session bar suggests renewing. The university
     /// VPN session has been seen ending about 12 h after it started,
     /// taking every SSH session over it along.
     static let renewSuggestedAfter: TimeInterval = 11 * 3600
@@ -147,7 +147,7 @@ struct SessionDrop: Equatable {
     var whileAppClosed = false
 }
 
-/// How a dropped session is worded, shared by the Sessions card and the
+/// How a dropped session is worded, shared by the session bar and the
 /// menu bar so the two can never describe one drop differently.
 struct SessionDropNote: Equatable {
     /// "14:05", "Fri 14:05" from an earlier day (a drop the last run saw),
@@ -210,9 +210,10 @@ struct SessionDropNote: Equatable {
         return make(drop: drop, next: next)
     }
 
-    /// The Sessions card's line: "dropped 14:05 after 3 h 10 min · sign in to continue".
-    var cardText: String {
-        "dropped \(when)\(lasted.map { " after \($0)" } ?? "") · \(next)"
+    /// The session bar's line: "dropped 14:05 · sign in to continue" (how
+    /// long it lasted is in its tooltip).
+    var barText: String {
+        "dropped \(when) · \(next)"
     }
 
     /// The menu's note under the "Dropped 14:05" header:

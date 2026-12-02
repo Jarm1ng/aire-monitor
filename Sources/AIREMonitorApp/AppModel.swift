@@ -62,13 +62,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             guard rememberPassword != oldValue else {
                 return
             }
-            // Unticking does not delete anything by itself; the sidebar asks
+            // Unticking does not delete anything by itself; the UI asks
             // whether the item that is already saved should go too.
             set(\.offerToForgetSavedPassword, !rememberPassword && hasSavedPassword)
         }
     }
     /// Set when Remember was just switched off while a password is saved:
-    /// the sidebar should ask "Also remove the saved password from
+    /// the UI should ask "Also remove the saved password from
     /// Keychain?" and call `forgetSavedPassword()` or
     /// `dismissForgetSavedPasswordOffer()`.
     @Published private(set) var offerToForgetSavedPassword = false
@@ -103,7 +103,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         set(\.passwordRefusal, nil)
     }
 
-    /// Human-readable notification permission state for the sidebar
+    /// Human-readable notification permission state for Settings
     /// ("Allowed", "Denied — …", "Request failed: …").
     @Published private(set) var notificationAuthorizationSummary = "Checking…"
     /// What a button next to the summary should offer ("Request permission"
@@ -215,7 +215,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// The last sharing pass: each live master's age, its stable link and
     /// what happened to every matching ~/.ssh/config alias.
     @Published private(set) var sharingReport = SessionSharingReport()
-    /// The most recent drop of each cluster, for the Sessions card.
+    /// The most recent drop of each cluster, for the session bar.
     @Published private(set) var lastDrops: [ClusterID: SessionDrop] = [:]
     @Published private(set) var autoReconnect: AutoReconnectPolicy
 
@@ -1046,7 +1046,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     /// An automatic sign-in's Keychain read. A failure sends nothing and
-    /// raises no error box: the Sessions card says what it waits for. A
+    /// raises no error box: the session bar says what it waits for. A
     /// prompt the user denied (or a read that failed outright while they
     /// were there) is not asked again by itself.
     private func automaticSavedPassword(from lookup: SavedPasswordLookup, for ids: [ClusterID], attended: Bool) -> String? {
@@ -1896,7 +1896,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         set(\.notificationPermissionAction, authorization.permissionAction)
     }
 
-    /// The sidebar's permission button: request again, or open System
+    /// The Notifications settings' permission button: request again, or open System
     /// Settings when denied.
     func performNotificationPermissionAction() {
         notificationService.performPermissionAction()
@@ -2039,7 +2039,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
 
         // Sharing passes pick up aliases freed by masters that ended on
         // their own (the user's own `ssh aire-rash`, say) and the timers in
-        // the Sessions card; the policy checks whether a dropped cluster
+        // the session bar; the policy checks whether a dropped cluster
         // may be signed in again now that the user is back at the Mac.
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -2346,9 +2346,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         autoReconnect = policy
     }
 
-    /// Preview/test hook: the saved password needs the user's permission.
+    /// Preview/test hook: the saved password needs the user's permission,
+    /// as the launch checks would find it (the silent read asked for them).
     func installPreviewKeychainNeedsUser(_ needsUser: Bool) {
         keychainNeedsUser = needsUser
+        savedPasswordChecked = true
+        keychainProbe = needsUser ? .needsUser : .readable
     }
 
     /// Test hook: whether App Nap is held off for a waiting drop.
@@ -2417,7 +2420,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         return savedPasswordRejected ? .rejected : .usable
     }
 
-    /// What happens next for a dropped `id`, for the card, the menu and the
+    /// What happens next for a dropped `id`, for the session bar, the menu and the
     /// notification.
     func reconnectNext(for id: ClusterID, now: Date? = nil) -> ReconnectNext {
         let session = session(for: id)
@@ -2785,7 +2788,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         return failure.map { .failed($0) } ?? .notFound
     }
 
-    /// "Allow now" (the Sessions card, the menu, the not-ready notification):
+    /// "Allow now" (the session bar, Settings > Sessions, the menu, the not-ready notification):
     /// reads the saved password with the access prompt allowed (the user is
     /// here to answer it), then checks silently again. "Always Allow" arms
     /// signing in while away; "Allow" lets that one read through only, which
@@ -2930,7 +2933,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     // MARK: Settings log
 
     /// Where a change of the automatic sign-in settings comes from, for the
-    /// log: the Sessions card's controls, unless `answerSettings` is
+    /// log: Settings > Sessions, unless `answerSettings` is
     /// applying a request.
     enum SettingsSource: String {
         case settings = "Settings > Sessions"
@@ -2973,7 +2976,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     /// What `hpc-session` may know: the settings, whether automatic sign-in
-    /// is armed, and each cluster's next step in the Sessions card's words.
+    /// is armed, and each cluster's next step in the session bar's words.
     /// No username, host, path or socket.
     func autoConnectStatus() -> AppStateChannel.Status {
         let now = clock()
@@ -3283,7 +3286,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     /// `hpc-session auto-connect …` while the app runs: validated, applied
-    /// and saved at once, as if changed on the Sessions card.
+    /// and saved at once, as if changed in Settings > Sessions.
     private func answerSettings(_ request: AppStateChannel.Request) -> AppStateChannel.Response {
         guard let change = request.settings else {
             return AppStateChannel.Response(id: request.id, result: .refused, message: "No settings were given.")

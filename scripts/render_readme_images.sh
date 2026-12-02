@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the README's screenshots into docs/images/: the overview and Jobs
 # windows (dark and light), Nodes, Trends, a job's resource use, the
-# Sessions card and the menu bar dropdown. They are drawn offscreen from
+# session bar and the menu bar dropdown. They are drawn offscreen from
 # the checked-in fixtures plus demo data (Tests/AIREMonitorAppTests/
 # ReadmeScreenshotTests.swift), never from .runtime/, so no real account,
 # job or path can end up in the repository.

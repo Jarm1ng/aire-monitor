@@ -176,9 +176,9 @@ struct ClusterStatusContentTests {
         #expect(!runningHelp.contains("nothing else"))
         // A cluster queued by a separate Connect is its own chain link and
         // still signs in (and pushes Duo) after this cancel; only the
-        // sidebar's Cancel sign-in stops every link.
+        // session bar's Cancel stops every link.
         #expect(!runningHelp.contains("no further Duo push"))
-        #expect(runningHelp.contains("the sidebar's Cancel sign-in stops every queued sign-in"))
+        #expect(runningHelp.contains("Cancel in the session bar stops every queued sign-in"))
 
         let queued = try #require(ClusterStatusContent.make(input(phase: .queued)))
         #expect(queued.actions == [.cancelSignIn])
@@ -524,12 +524,17 @@ struct RouteChangeConfirmationTests {
 
 @Suite("Window size constants")
 struct WindowSizeTests {
-    @Test("The detail column minimum is the window minimum less the sidebar")
+    @Test("The detail column keeps 660 pt beside the sidebar's ideal width, under the toolbar")
     @MainActor
     func detailSize() {
-        #expect(ContentView.minimumWindowSize == CGSize(width: 1000, height: 680))
-        #expect(ContentView.minimumDetailSize.width == ContentView.minimumWindowSize.width - ContentView.sidebarMinimumWidth)
+        #expect(ContentView.minimumWindowSize == CGSize(width: 880, height: 600))
+        #expect(ContentView.sidebarMinimumWidth == 200)
+        #expect(ContentView.sidebarIdealWidth == 220)
+        #expect(ContentView.sidebarMaximumWidth == 280)
+        #expect(ContentView.minimumDetailSize.width == 660)
+        #expect(ContentView.minimumDetailSize.width == ContentView.minimumWindowSize.width - ContentView.sidebarIdealWidth)
+        #expect(ContentView.minimumDetailSize.height == ContentView.minimumWindowSize.height - ContentView.toolbarHeight)
         #expect(MinimumWindowLayoutTests.detailWidth == ContentView.minimumDetailSize.width)
-        #expect(MinimumWindowLayoutTests.detailHeight == ContentView.minimumWindowSize.height)
+        #expect(MinimumWindowLayoutTests.detailHeight == ContentView.minimumDetailSize.height)
     }
 }
