@@ -254,6 +254,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// Reading the saved password needs the user (a Keychain prompt nobody
     /// answered, or access denied); set until a read succeeds.
     private(set) var keychainNeedsUser = false
+    /// A Keychain prompt of an automatic sign-in was denied (saved, so a
+    /// relaunch does not ask again by itself either): new drops are held
+    /// until a read finds the password or the user signs in.
+    private var keychainDenied = false
     /// An automatic Keychain read is still waiting (behind a prompt).
     private var keychainReadInFlight = false
     /// The one timer for the next moment an automatic sign-in may become
@@ -366,6 +370,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         autoReconnect = policy
         intents = autoConnectState.intents
+        keychainDenied = autoConnectState.keychainDenied
+        keychainNeedsUser = autoConnectState.keychainDenied
         lastSavedAutoConnectState = autoConnectState
         self.defaults = defaults
         self.credentials = credentials
@@ -913,6 +919,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             keychainNeedsUser = true
             denied = attended
         }
+        if denied {
+            keychainDenied = true
+        }
         for id in ids {
             session(for: id)?.cancelQueuedLogin(reason: "Sign-in needs your password")
             autoReconnect.keychainUnavailable(id, at: now, mode: reconnectMode, denied: denied, notFound: notFound)
@@ -933,6 +942,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             latePassword = (user: user, password: password, at: clock())
             keychainFound()
         case .denied, .failed:
+            keychainDenied = true
             autoReconnect.keychainAnswered(allowed: false, at: clock())
         case .notFound, .needsUser, .timedOut:
             break
@@ -945,6 +955,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// there is what "armed" needs.
     private func keychainFound(probing: Bool = true) {
         keychainNeedsUser = false
+        keychainDenied = false
         var policy = autoReconnect
         policy.keychainAnswered(allowed: true, at: clock())
         if policy != autoReconnect {
@@ -1102,6 +1113,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 // The user (or their request) signed in: whatever needed them
                 // for the Keychain is worth another (silent) try.
                 keychainNeedsUser = false
+                keychainDenied = false
             }
             persistAutoConnectState()
             // Cancelled while this cluster signed in: its own outcome is
@@ -1843,6 +1855,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         if reconnectAutomatically, !session.isPaused {
             dropIdentities[session.id] = session.droppedIdentity?.controlPath
             autoReconnect.sessionDropped(session.id, at: date)
+            if keychainDenied {
+                autoReconnect.holdForDeniedKeychain(session.id)
+            }
         }
         // Decide first, so the notification states the real next step.
         considerAutomaticSignIn()
@@ -1919,6 +1934,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         lastDrops[session.id] = SessionDrop(at: at, lasted: nil, whileAppClosed: !seenWhileRunning)
         dropIdentities[session.id] = controlPath
         autoReconnect.sessionDropped(session.id, at: at)
+        if keychainDenied {
+            autoReconnect.holdForDeniedKeychain(session.id)
+        }
         considerAutomaticSignIn()
         Log.sharing.info("\(session.id.rawValue, privacy: .public): signed in when the app last ran, no session now: a drop")
         // A drop the last run saw was announced then.
@@ -1983,6 +2001,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         state.budget = autoReconnect.budget
         state.intents = intents
         state.automaticSignInSince = automaticSignInSince
+        state.keychainDenied = keychainDenied
         guard state != lastSavedAutoConnectState else {
             return true
         }

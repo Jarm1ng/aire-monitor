@@ -925,6 +925,17 @@ struct AutoReconnectPolicy: Equatable {
         plans[id] = plan
     }
 
+    /// A Keychain prompt was denied before (this run or an earlier one): a
+    /// new drop waits for the user instead of asking again by itself.
+    mutating func holdForDeniedKeychain(_ id: ClusterID) {
+        guard var plan = plans[id], case .pending = plan.stage else {
+            return
+        }
+        plan.lastSetback = .keychain
+        plan.stage = .held(.keychainDenied)
+        plans[id] = plan
+    }
+
     /// A password was saved: clusters held because none was found try again.
     mutating func passwordSaved(at date: Date) {
         for (id, plan) in plans where plan.stage == .held(.passwordMissing) {

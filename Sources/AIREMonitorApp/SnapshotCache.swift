@@ -682,6 +682,11 @@ struct AutoConnectState: Codable, Equatable {
     /// (a crash, a force quit, power loss): that counts as a push that went
     /// unanswered.
     var automaticSignInSince: Date?
+    /// The user denied the Keychain access prompt of an automatic sign-in
+    /// (or the read failed outright while they were there): no automatic
+    /// sign-in asks again by itself, across launches too, until a read
+    /// finds the password or the user signs in.
+    var keychainDenied = false
 
     init() {}
 
@@ -689,6 +694,7 @@ struct AutoConnectState: Codable, Equatable {
         case budget
         case intents
         case automaticSignInSince
+        case keychainDenied
     }
 
     /// The budget and the in-flight marker are strict: one that is there
@@ -700,6 +706,7 @@ struct AutoConnectState: Codable, Equatable {
         budget = try container.decodeIfPresent(PushBudget.self, forKey: .budget) ?? PushBudget()
         intents = (try? container.decodeIfPresent([String: Intent].self, forKey: .intents)) ?? [:]
         automaticSignInSince = try container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
+        keychainDenied = try container.decodeIfPresent(Bool.self, forKey: .keychainDenied) ?? false
     }
 
     /// What a record that exists but cannot be read loads as: stopped until

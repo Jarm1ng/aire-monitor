@@ -626,6 +626,39 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("A Keychain prompt the user denied is not shown again by itself after a relaunch either")
+    func deniedKeychainSurvivesRelaunch() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        first.presence.value = true
+        first.credentials.failInteractiveReads(with: .accessDenied(errSecUserCanceled))
+        try await first.drop(.aire)
+        try await waitUntil("held after the deny") { first.model.reconnectNext(for: .aire) == .waiting(.keychain) }
+        try await waitUntil("saved") { AutoConnectStore(projectRoot: root.path).load().keychainDenied }
+        first.stop()
+
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore(projectRoot: root.path).load(),
+            start: at(2026, 12, 1, 11, 0),
+            live: false
+        )
+        defer { second.stop() }
+        // As after a real deny, reading without a prompt needs the user too.
+        second.credentials.failNonInteractiveReads(with: .needsUser)
+        second.presence.value = true
+        try await second.start(expectLive: false)
+        await settle()
+        try await waitUntil("a drop at launch") { second.model.lastDrops[.aire] != nil }
+        await settle()
+        #expect(second.backend(.aire).loginCalls.isEmpty)
+        #expect(!second.credentials.promptAllowed.contains(true), "no read that could show the prompt again")
+        #expect(second.model.reconnectNext(for: .aire) == .waiting(.keychain))
+    }
+
     @Test("Relaunch: no drop for a cluster the user disconnected, or with signing in while away off")
     func relaunchNoDrop() async throws {
         let root = try TemporaryProjectRoot()
