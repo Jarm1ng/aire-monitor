@@ -380,6 +380,14 @@ extension SnapshotCache {
     }
 }
 
+extension ClusterAppState {
+    /// What the widget concludes from this lease at `now`, by its own rule
+    /// (`WidgetAppOwnership.resolve`).
+    func widgetOwnership(at now: Date) throws -> WidgetAppOwnership {
+        WidgetAppOwnership.resolve(WidgetAppState.decode(try JSONEncoder().encode(self)), fileModificationDate: nil, now: now)
+    }
+}
+
 @MainActor
 final class ManualScheduler: RefreshScheduling {
     private(set) var interval: TimeInterval?

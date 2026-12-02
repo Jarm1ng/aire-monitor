@@ -30,7 +30,7 @@ struct SessionTests {
         #expect(lease.live)
         #expect(!lease.paused)
         #expect(lease.refreshInterval == HPCDefaults.refreshInterval)
-        #expect(lease.isFresh(now: harness.clock.now))
+        #expect(try lease.widgetOwnership(at: harness.clock.now) == .live(refreshInterval: HPCDefaults.refreshInterval))
 
         // The snapshot is compact (rewritten every refresh) and the history
         // is a one-line-per-point log.
@@ -854,16 +854,17 @@ struct SessionRefusalExplanationTests {
 
 @Suite("Widget lease")
 struct ClusterAppStateTests {
-    @Test("Fresh for max(90 s, 3 × the refresh interval)")
-    func freshnessWindow() {
+    @Test("The widget takes the app's lease as current for max(90 s, 3 × the refresh interval)")
+    func freshnessWindow() throws {
         let now = Date(timeIntervalSince1970: 1_791_000_000)
         let lease = ClusterAppState(updatedAt: now, enabled: true, paused: false, live: true, refreshInterval: 10)
-        #expect(lease.freshnessWindow == 90)
-        #expect(lease.isFresh(now: now.addingTimeInterval(89)))
-        #expect(!lease.isFresh(now: now.addingTimeInterval(91)))
+        #expect(try lease.widgetOwnership(at: now.addingTimeInterval(89)) == .live(refreshInterval: 10))
+        #expect(try lease.widgetOwnership(at: now.addingTimeInterval(91)) == WidgetAppOwnership.none)
         let backingOff = ClusterAppState(updatedAt: now, enabled: true, paused: false, live: true, refreshInterval: 60)
-        #expect(backingOff.freshnessWindow == 180)
-        #expect(backingOff.isFresh(now: now.addingTimeInterval(170)))
+        #expect(try backingOff.widgetOwnership(at: now.addingTimeInterval(170)) == .live(refreshInterval: 60))
+        #expect(try backingOff.widgetOwnership(at: now.addingTimeInterval(181)) == WidgetAppOwnership.none)
+        // The heartbeat keeps it well inside the shortest window.
+        #expect(ClusterAppState.heartbeatInterval * 3 <= 90)
     }
 
     @Test("Uses the contract's JSON keys")
@@ -1130,7 +1131,7 @@ struct SessionLeaseLifecycleTests {
 
         let lease = try #require(harness.appState())
         #expect(!lease.paused, "written at start, before the probe finishes")
-        #expect(lease.isFresh(now: harness.clock.now))
+        #expect(try lease.widgetOwnership(at: harness.clock.now).appOwnsCollection, "the widget leaves the cluster to the app")
 
         harness.backend.releaseCollections()
         try await waitUntil("probe") { harness.session.hasCompletedFirstProbe && !harness.session.refreshInFlight }
