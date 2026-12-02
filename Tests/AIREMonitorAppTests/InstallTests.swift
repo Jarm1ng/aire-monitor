@@ -128,6 +128,10 @@ private struct LaunchServicesStubs {
     private var callLog: String { base + "/lsregister.log" }
     private var recordLog: String { base + "/lsregister.records" }
     private var openLog: String { base + "/open.log" }
+    private var openEnvironmentLog: String { base + "/open.env" }
+    /// While this file exists, the fake `open` fails, as `open` does in a
+    /// session with no window server (error -600).
+    var openFailsMarker: String { base + "/open.fails" }
     private var eventLog: String { base + "/events.log" }
 
     struct Record {
@@ -151,11 +155,14 @@ private struct LaunchServicesStubs {
         if pgrep -f -- "$2/Contents/MacOS/AIREMonitorApp" >/dev/null 2>&1; then running=yes; fi
         printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$1" "$node" "$identifier" "$running" "$2" >> '\(recordLog)'
         """)
-        // First on PATH, so `open` never reaches LaunchServices.
+        // First on PATH, so `open` never reaches LaunchServices. It records
+        // the environment it was given: what the app would start with.
         try writeExecutable(folder + "/open", """
         #!/bin/sh
         printf '%s\\n' "$*" >> '\(openLog)'
         printf 'open %s\\n' "$*" >> '\(eventLog)'
+        /usr/bin/env > '\(openEnvironmentLog)'
+        if [ -e '\(openFailsMarker)' ]; then exit 1; fi
         """)
     }
 
@@ -165,6 +172,11 @@ private struct LaunchServicesStubs {
 
     var calls: [String] { lines(callLog) }
     var openCalls: [String] { lines(openLog) }
+
+    /// The environment the last `open` was given.
+    var openEnvironment: [String: String] {
+        environmentDictionary(lines(openEnvironmentLog))
+    }
     var events: [String] { lines(eventLog) }
 
     var records: [Record] {
@@ -255,6 +267,90 @@ private func sleeperExecutable() throws -> String {
         throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "could not build the test sleeper with /usr/bin/cc"])
     }
     return path
+}
+
+// MARK: - Launch environment
+
+/// What the scripts start the app and the widget with (scripts/launch_env.sh).
+private let launchEnvironmentNames: Set<String> = [
+    "HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "__CF_USER_TEXT_ENCODING", "SSH_AUTH_SOCK"
+]
+/// Added by the fake `open`'s own shell before it records the environment.
+private let shellAddedNames: Set<String> = ["PWD", "OLDPWD", "SHLVL", "_"]
+private let systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+/// What the caller exports: none of it may reach the app.
+private let callerExports: [String: String] = [
+    "HPC_TEST_SENTINEL": "exported-by-the-caller",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "SDKROOT": "/caller/sdk"
+]
+
+private func environmentDictionary(_ entries: [String]) -> [String: String] {
+    var environment: [String: String] = [:]
+    for entry in entries {
+        guard let equals = entry.firstIndex(of: "=") else {
+            continue
+        }
+        environment[String(entry[..<equals])] = String(entry[entry.index(after: equals)...])
+    }
+    return environment
+}
+
+/// The environment a running process of this user was started with, as
+/// the kernel keeps it (KERN_PROCARGS2: argc, the executable path, argv,
+/// then the environment). nil when it cannot be read.
+private func processEnvironment(_ pid: pid_t) -> [String: String]? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+        return nil
+    }
+    var buffer = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+        return nil
+    }
+    let argc = Int(buffer.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+    var index = MemoryLayout<Int32>.size
+    while index < size, buffer[index] != 0 {
+        index += 1
+    }
+    while index < size, buffer[index] == 0 {
+        index += 1
+    }
+    var strings: [String] = []
+    var start = index
+    while index < size {
+        if buffer[index] == 0 {
+            if index > start {
+                strings.append(String(decoding: buffer[start..<index], as: UTF8.self))
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    guard strings.count >= argc else {
+        return nil
+    }
+    return environmentDictionary(Array(strings.dropFirst(argc)))
+}
+
+/// The pid of the process whose command line is `executable`, waiting up
+/// to 3 s for it to appear.
+private func waitForProcess(running executable: String) throws -> pid_t? {
+    for _ in 0..<60 {
+        let listing = try runCommand("/bin/ps", ["-axo", "pid=,command="]).stdout
+        for line in listing.split(separator: "\n") {
+            let trimmed = line.drop { $0 == " " }
+            guard let space = trimmed.firstIndex(of: " "), let pid = pid_t(trimmed[..<space]) else {
+                continue
+            }
+            if trimmed[trimmed.index(after: space)...] == Substring(executable) {
+                return pid
+            }
+        }
+        usleep(50_000)
+    }
+    return nil
 }
 
 // MARK: - Finding the checkout
@@ -741,6 +837,50 @@ struct InstallScriptTests {
         let printed = try workspace.install(["--installed-path"])
         #expect(printed.status == 0)
         #expect(printed.stdout == workspace.target + "\n")
+    }
+
+    @Test("The app is opened with a clean environment: nothing the caller exported reaches it")
+    func opensWithCleanEnvironment() throws {
+        let workspace = try Workspace()
+        defer { workspace.remove() }
+        try workspace.makeSource(stamp: "one")
+        let result = try workspace.install(["--skip-build"], environment: callerExports.mapValues { Optional($0) })
+        #expect(result.status == 0, "\(result.stderr)")
+        #expect(workspace.openCalls == [workspace.target])
+        let environment = workspace.stubs.openEnvironment
+        for name in callerExports.keys {
+            #expect(environment[name] == nil, "\(name) reached the app")
+        }
+        #expect(environment["HPC_INSTALL_DIR"] == nil, "nor what the script itself was given")
+        #expect(environment["PATH"] == systemPath)
+        #expect(environment["HOME"] == ProcessInfo.processInfo.environment["HOME"])
+        let unexpected = Set(environment.keys).subtracting(launchEnvironmentNames).subtracting(shellAddedNames)
+        #expect(unexpected.isEmpty, "unexpected: \(unexpected.sorted())")
+    }
+
+    @Test("When open fails, the app started directly gets the same clean environment")
+    func directStartWithCleanEnvironment() throws {
+        let workspace = try Workspace()
+        defer { workspace.remove() }
+        try workspace.makeSource(stamp: "one")
+        FileManager.default.createFile(atPath: workspace.stubs.openFailsMarker, contents: Data())
+        let result = try workspace.install(["--skip-build"], environment: callerExports.mapValues { Optional($0) })
+        #expect(result.status == 0, "\(result.stderr)")
+        #expect(result.stderr.contains("macOS open failed; starting Leeds HPC Monitor directly."))
+        let pid = try #require(try waitForProcess(running: workspace.target + "/Contents/MacOS/AIREMonitorApp"))
+        defer {
+            kill(pid, SIGKILL)
+            for _ in 0..<40 where kill(pid, 0) == 0 {
+                usleep(25_000)
+            }
+        }
+        let environment = try #require(processEnvironment(pid))
+        for name in callerExports.keys {
+            #expect(environment[name] == nil, "\(name) reached the app")
+        }
+        #expect(environment["HPC_INSTALL_DIR"] == nil)
+        #expect(environment["PATH"] == systemPath)
+        #expect(environment["HOME"] == ProcessInfo.processInfo.environment["HOME"])
     }
 
     @Test("An unchanged install is left alone; a changed bundle replaces it")
@@ -1791,7 +1931,7 @@ struct BuildBundleInstallSourceTests {
             let manager = FileManager.default
             try makeCheckout(at: checkout)
             // build_bundle.sh sources swiftpm_toolchain.sh.
-            for name in ["build_bundle.sh", "install_app.sh", "swiftpm_toolchain.sh", "launch_env.sh"] {
+            for name in ["build_bundle.sh", "install_app.sh", "swiftpm_toolchain.sh", "launch_env.sh", "run_macos_app.sh"] {
                 try manager.copyItem(
                     atPath: repositoryRoot.appendingPathComponent("scripts/\(name)").path,
                     toPath: checkout + "/scripts/\(name)"
@@ -1863,12 +2003,44 @@ struct BuildBundleInstallSourceTests {
             )
         }
 
+        /// scripts/run_macos_app.sh with `exports` on top of the build's
+        /// environment: not installed, so it builds and opens .runtime/.
+        func runDevelopmentLauncher(exports: [String: String]) throws -> ProcessResult {
+            var environment = environment
+            for (key, value) in exports {
+                environment[key] = value
+            }
+            return try runCommand(
+                "/bin/bash",
+                [checkout + "/scripts/run_macos_app.sh"],
+                environment: environment,
+                currentDirectory: base
+            )
+        }
+
         var lsregisterCalls: [String] { stubs.calls }
         var openCalls: [String] { stubs.openCalls }
 
         func remove() {
             try? FileManager.default.removeItem(atPath: base)
         }
+    }
+
+    @Test("run_macos_app.sh opens the built bundle with a clean environment: nothing the caller exported reaches it")
+    func developmentLauncherOpensWithCleanEnvironment() throws {
+        let workspace = try Workspace()
+        defer { workspace.remove() }
+        let result = try workspace.runDevelopmentLauncher(exports: callerExports)
+        #expect(result.status == 0, "\(result.stderr)")
+        #expect(workspace.openCalls == [workspace.source])
+        let environment = workspace.stubs.openEnvironment
+        for name in callerExports.keys {
+            #expect(environment[name] == nil, "\(name) reached the app")
+        }
+        #expect(environment["HPC_SWIFTPM_BUILD_DIR"] == nil, "nor what the build was given")
+        #expect(environment["PATH"] == systemPath)
+        let unexpected = Set(environment.keys).subtracting(launchEnvironmentNames).subtracting(shellAddedNames)
+        #expect(unexpected.isEmpty, "unexpected: \(unexpected.sorted())")
     }
 
     @Test("--for-install before the first install: a running copy is not stopped, nothing is opened, the bundle stays registered")
