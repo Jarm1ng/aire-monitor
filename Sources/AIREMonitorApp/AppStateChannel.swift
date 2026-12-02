@@ -73,11 +73,31 @@ final class AppStateChannel {
             case settings
         }
 
+        /// The only request format this app understands; anything else is
+        /// answered "refused".
+        static let currentVersion = 1
+
+        var version: Int?
         var id: String
         var kind: Kind
         var clusters: [String]?
         var settings: SettingsChange?
         var createdEpoch: Double?
+    }
+
+    /// Enough of a request to answer it, even one in a format this app
+    /// does not understand.
+    private struct RequestHeader: Decodable {
+        var id: String
+        var version: Int?
+    }
+
+    /// What reading `request.json` found.
+    enum TakenRequest: Equatable, Sendable {
+        case nothing
+        /// Something that is not a request the app may read; removed.
+        case rejected(String)
+        case data(Data)
     }
 
     struct Response: Encodable, Equatable {
@@ -109,6 +129,8 @@ final class AppStateChannel {
     /// How often the status is rewritten even when nothing changed, so its
     /// time proves the app is alive.
     static let statusHeartbeat: TimeInterval = 60
+    /// At most this many bytes are read from a request.
+    nonisolated static let requestSizeLimit = 64 * 1024
 
     let directory: URL
     private let now: () -> Date
@@ -116,6 +138,10 @@ final class AppStateChannel {
     var onRequest: ((Request) async -> Response)?
     private var source: DispatchSourceFileSystemObject?
     private var answered: [String] = []
+    /// A read of `request.json` is under way (off the main actor); another
+    /// change meanwhile is looked at when it is done.
+    private var isReading = false
+    private var checkAgain = false
     private var lastStatus: Status?
     private var lastStatusWrite: Date?
 
@@ -170,23 +196,124 @@ final class AppStateChannel {
         source = nil
     }
 
-    /// Answers a waiting request, once. Anything unreadable, or older than
-    /// `requestLifetime`, is dropped unanswered.
+    /// Takes a waiting request and answers it, once. The file is read off
+    /// the main actor (`takeRequest`); anything that is not a request is
+    /// removed unanswered, a request in an unknown format or older than
+    /// `requestLifetime` is answered "refused".
     func check() {
-        guard let data = try? Data(contentsOf: requestURL) else {
+        guard !isReading else {
+            checkAgain = true
             return
         }
-        try? FileManager.default.removeItem(at: requestURL)
-        guard let request = try? JSONDecoder().decode(Request.self, from: data) else {
+        isReading = true
+        let url = requestURL
+        Task.detached(priority: .utility) { [weak self] in
+            let taken = AppStateChannel.takeRequest(at: url)
+            await self?.finishReading(taken)
+        }
+    }
+
+    private func finishReading(_ taken: TakenRequest) {
+        isReading = false
+        handle(taken)
+        if checkAgain {
+            checkAgain = false
+            check()
+        }
+    }
+
+    /// Takes `request.json` out of the folder and reads it without trusting
+    /// what is there. It is renamed to a private name first, so the app
+    /// reading it and `hpc-session` taking it back (also a rename) never
+    /// both happen. No link is followed, nothing can block (a FIFO), and
+    /// only a regular file of this user's, at most `requestSizeLimit`
+    /// bytes, is read. Whatever was there is removed.
+    nonisolated static func takeRequest(at url: URL) -> TakenRequest {
+        let taken = url.deletingLastPathComponent().appendingPathComponent(".request-\(UUID().uuidString)").path
+        guard rename(url.path, taken) == 0 else {
+            return .nothing
+        }
+        defer {
+            if unlink(taken) != 0 {
+                rmdir(taken)
+            }
+        }
+        let descriptor = open(taken, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            return .rejected("it cannot be opened as a plain file (errno \(errno))")
+        }
+        defer {
+            close(descriptor)
+        }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else {
+            return .rejected("it cannot be examined")
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            return .rejected("it is not a regular file")
+        }
+        guard info.st_uid == getuid() else {
+            return .rejected("it belongs to another user")
+        }
+        guard info.st_size <= off_t(requestSizeLimit) else {
+            return .rejected("it is larger than \(requestSizeLimit) bytes")
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while data.count <= requestSizeLimit {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count < 0 {
+                if errno == EINTR {
+                    continue
+                }
+                return .rejected("it cannot be read (errno \(errno))")
+            }
+            if count == 0 {
+                break
+            }
+            data.append(buffer, count: count)
+        }
+        guard data.count <= requestSizeLimit else {
+            return .rejected("it is larger than \(requestSizeLimit) bytes")
+        }
+        return .data(data)
+    }
+
+    private func handle(_ taken: TakenRequest) {
+        let data: Data
+        switch taken {
+        case .nothing:
+            return
+        case .rejected(let reason):
+            Log.app.error("hpc-session request.json removed unread: \(reason, privacy: .public)")
+            return
+        case .data(let read):
+            data = read
+        }
+        guard let header = try? JSONDecoder().decode(RequestHeader.self, from: data) else {
             Log.app.info("hpc-session request ignored: unreadable")
             return
         }
-        guard !answered.contains(request.id) else {
+        guard !answered.contains(header.id) else {
             return
         }
-        answered.append(request.id)
+        answered.append(header.id)
         if answered.count > 32 {
             answered.removeFirst(answered.count - 32)
+        }
+        guard header.version == Request.currentVersion else {
+            Log.app.info("hpc-session request \(header.id, privacy: .public) refused: format \(header.version.map(String.init) ?? "none", privacy: .public)")
+            answer(Response(
+                id: header.id,
+                result: .refused,
+                message: "This hpc-session speaks another version of the request format (\(header.version.map(String.init) ?? "none"); this Leeds HPC Monitor understands \(Request.currentVersion)): use the hpc-session in the app's own checkout."
+            ))
+            return
+        }
+        guard let request = try? JSONDecoder().decode(Request.self, from: data) else {
+            Log.app.info("hpc-session request \(header.id, privacy: .public) refused: not understood")
+            answer(Response(id: header.id, result: .refused, message: "Leeds HPC Monitor did not understand the request: nothing was done."))
+            return
         }
         let age = now().timeIntervalSince1970 - (request.createdEpoch ?? 0)
         guard age >= -5, age < Self.requestLifetime else {

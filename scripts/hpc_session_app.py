@@ -46,6 +46,8 @@ EX_OK = 0
 EX_USAGE = 64
 EX_TEMPFAIL = 75
 
+# The request format; the app refuses any other.
+REQUEST_VERSION = 1
 CLUSTERS = ("aire", "calder")
 RETRY_WAITS = (5, 10, 15, 30, 60)
 PROGRAM = os.environ.get("HPC_SESSION_PROGRAM", "hpc-session")
@@ -194,7 +196,7 @@ def send_request(kind, payload):
     if not os.path.isdir(directory):
         return None, UNASKED
     request_id = str(uuid.uuid4())
-    request = dict(payload, id=request_id, kind=kind, createdEpoch=time.time())
+    request = dict(payload, version=REQUEST_VERSION, id=request_id, kind=kind, createdEpoch=time.time())
     request_path = os.path.join(directory, "request.json")
     response_path = os.path.join(directory, "response.json")
     write_atomic(request_path, request)

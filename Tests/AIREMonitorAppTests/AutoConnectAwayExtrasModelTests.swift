@@ -26,11 +26,20 @@ private func stateFolder() throws -> URL {
     return url
 }
 
+/// Whether anything (a file, a FIFO, a link, dangling or not) is at `path`.
+private func entryExists(_ path: String) -> Bool {
+    var info = stat()
+    return lstat(path, &info) == 0
+}
+
 /// Writes a request the way `hpc-session` does and waits for the answer.
 @MainActor
 private func ask(_ h: ReconnectHarness, folder: URL, _ request: [String: Any]) async throws -> [String: Any] {
     let id = UUID().uuidString
     var body = request
+    if body["version"] == nil {
+        body["version"] = AppStateChannel.Request.currentVersion
+    }
     body["id"] = id
     body["createdEpoch"] = h.clock.now.timeIntervalSince1970
     let data = try JSONSerialization.data(withJSONObject: body)
@@ -560,14 +569,14 @@ struct AutoConnectAwayExtrasModelTests {
         let folder = try stateFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let request: [String: Any] = [
-            "id": "old", "kind": "settings", "settings": ["retryWaitMinutes": 60],
+            "version": 1, "id": "old", "kind": "settings", "settings": ["retryWaitMinutes": 60],
             "createdEpoch": at(2026, 12, 1, 9, 0).timeIntervalSince1970
         ]
         try JSONSerialization.data(withJSONObject: request).write(to: folder.appendingPathComponent("request.json"))
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
         defer { h.stop() }
         try await h.start()
-        await settle()
+        try await waitUntil("answered") { FileManager.default.fileExists(atPath: folder.appendingPathComponent("response.json").path) }
         #expect(h.model.retryWaitMinutes == 15)
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("request.json").path))
         // Answered, so a command still waiting for it is told.
@@ -576,6 +585,55 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(answer["id"] as? String == "old")
         #expect(answer["result"] as? String == "refused")
         #expect((answer["message"] as? String)?.contains("too old") == true)
+    }
+
+    @Test("request.json is read without trusting it: a FIFO, a link to /dev/zero or a huge file never hangs or kills the app, and is removed")
+    func hostileRequestFiles() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        let request = folder.appendingPathComponent("request.json").path
+        // A FIFO nobody writes to: a plain open for reading would block.
+        #expect(mkfifo(request, 0o600) == 0)
+        try await waitUntil("the FIFO removed") { !entryExists(request) }
+        // A link to /dev/zero: a plain read would never end.
+        try FileManager.default.createSymbolicLink(atPath: request, withDestinationPath: "/dev/zero")
+        try await waitUntil("the link removed") { !entryExists(request) }
+        #expect(FileManager.default.fileExists(atPath: "/dev/zero"), "the link's target is left alone")
+        // Larger than the limit.
+        try Data(repeating: 0x20, count: AppStateChannel.requestSizeLimit + 1).write(to: URL(fileURLWithPath: request))
+        try await waitUntil("the big file removed") { !entryExists(request) }
+        // Still answering, and nothing left behind under a private name.
+        let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+        #expect(answer["result"] as? String == "nothing-to-do")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".request-") }
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("A request in another format (or with none) is refused with an answer, and nothing is done")
+    func requestVersion() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        for version in [2 as Any, NSNull()] {
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"], "version": version])
+            #expect(answer["result"] as? String == "refused")
+            #expect((answer["message"] as? String)?.contains("another version") == true)
+        }
+        let settings = try await ask(h, folder: folder, ["kind": "settings", "settings": ["retryWaitMinutes": 60], "version": 2])
+        #expect(settings["result"] as? String == "refused")
+        await settle()
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        #expect(h.model.retryWaitMinutes == 15)
+        // An unknown kind in the current format: refused, not ignored.
+        let odd = try await ask(h, folder: folder, ["kind": "reboot"])
+        #expect(odd["result"] as? String == "refused")
     }
 
     @Test("A request whose checks run past the deadline starts nothing, and says so")

@@ -228,6 +228,7 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertIn("approve the Duo push on your phone", result.stdout)
         self.assertEqual(len(app.requests), 1)
         self.assertEqual(app.requests[0]["kind"], "reconnect")
+        self.assertEqual(app.requests[0]["version"], 1)
         self.assertEqual(app.requests[0]["clusters"], ["calder"])
         self.assertEqual(app.request_modes[0], 0o600)
         self.assertNotIn("password", json.dumps(app.requests[0]).lower())
