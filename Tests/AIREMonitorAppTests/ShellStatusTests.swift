@@ -647,6 +647,7 @@ struct WindowSizeTests {
         #expect(ContentView.minimumDetailSize.width == 660)
         #expect(ContentView.minimumDetailSize.width == ContentView.minimumWindowSize.width - ContentView.sidebarIdealWidth)
         #expect(ContentView.minimumDetailSize.height == ContentView.minimumWindowSize.height - ContentView.toolbarHeight)
+        #expect(ContentView.minimumContentHeight == ContentView.minimumDetailSize.height)
         #expect(MinimumWindowLayoutTests.detailWidth == ContentView.minimumDetailSize.width)
         #expect(MinimumWindowLayoutTests.detailHeight == ContentView.minimumDetailSize.height)
     }

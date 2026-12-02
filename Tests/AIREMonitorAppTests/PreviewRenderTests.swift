@@ -112,6 +112,37 @@ struct MinimumWindowLayoutTests {
         try expectClusterFits(model: model, id: id, tab: .jobs)
     }
 
+    @Test("The window, toolbar included, shrinks to exactly 880 x 600")
+    func windowMinimum() throws {
+        let model = PreviewModels.fixtureModel { session, snapshot in
+            session.installPreviewState(snapshot: snapshot, isLoggedIn: true, statusMessage: "Last refresh 11:49:50")
+        }
+        model.selection = .cluster(.aire)
+        // As DashboardWindowPresenter builds it: the pages' toolbars and
+        // titles become the window's own unified toolbar.
+        let controller = NSHostingController(rootView: ContentView(model: model))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1220, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .unified
+        window.contentViewController = controller
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        #expect(window.toolbar != nil, "the toolbar is bridged into the window")
+        window.setContentSize(NSSize(width: 100, height: 100))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let minimum = ContentView.minimumWindowSize
+        #expect(abs(window.frame.width - minimum.width) <= 1, "width \(window.frame.width)")
+        #expect(abs(window.frame.height - minimum.height) <= 1, "height \(window.frame.height)")
+    }
+
     @Test("The session bar fits the narrowest sidebar in every state", arguments: PreviewModels.SessionsCardState.allCases)
     func sessionBar(state: PreviewModels.SessionsCardState) {
         let model = PreviewModels.sessionsCardModel(state)
@@ -463,6 +494,98 @@ struct PreviewRenderTests {
         }
     }
 
+    /// The shell for review, in both colour schemes, at the minimum window
+    /// and at 1440 x 900: the cluster page with its toolbar and tab row,
+    /// the overview, the banner for each failure kind, the session bar in
+    /// each state, each empty and waiting state, and the Settings tabs.
+    @Test("Render the shell for review")
+    func renderShell() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let sizes: [(label: String, size: CGSize)] = [
+            ("880x600", ContentView.minimumWindowSize),
+            ("1440x900", CGSize(width: 1440, height: 900)),
+        ]
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            for (label, size) in sizes {
+                func shot(_ model: AppModel, _ name: String) throws {
+                    try renderShellWindow(model, size: size, appearance: appearance, name: "shell-\(name)-\(label)-\(suffix)")
+                }
+                func calder(of model: AppModel) throws -> ClusterSession {
+                    try #require(model.session(for: .calder))
+                }
+
+                let live = makeModel()
+                live.selection = .cluster(.aire)
+                try shot(live, "aire-jobs")
+                live.selection = .overview
+                try shot(live, "overview")
+
+                for state in PreviewModels.FailureState.allCases {
+                    let model = makeModel()
+                    let session = try calder(of: model)
+                    let snapshot = try #require(session.snapshot)
+                    state.install(on: session, snapshot: snapshot)
+                    model.selection = .cluster(.calder)
+                    try shot(model, "banner-\(state.rawValue)")
+                }
+
+                for state in PreviewModels.SessionsCardState.allCases {
+                    let model = PreviewModels.sessionsCardModel(state)
+                    model.selection = .cluster(.aire)
+                    try shot(model, "session-bar-\(state.rawValue)")
+                }
+
+                for state in PreviewModels.SignInState.allCases {
+                    let model = makeModel()
+                    state.install(on: try calder(of: model))
+                    model.selection = .cluster(.calder)
+                    // The session bar's signing-in state comes with it.
+                    try shot(model, "empty-\(state.rawValue)")
+                }
+                let checking = makeModel()
+                try calder(of: checking).installPreviewState(snapshot: nil, isLoggedIn: false, hasCompletedFirstProbe: false)
+                checking.selection = .cluster(.calder)
+                try shot(checking, "empty-checking")
+                let paused = makeModel()
+                try calder(of: paused).installPreviewState(snapshot: nil, isLoggedIn: false, isPaused: true)
+                paused.selection = .cluster(.calder)
+                try shot(paused, "empty-paused")
+                let off = makeModel()
+                try calder(of: off).isEnabled = false
+                off.selection = .cluster(.calder)
+                try shot(off, "empty-off")
+
+                let tabs = makeModel()
+                tabs.selection = .cluster(.aire)
+                let aire = try #require(tabs.session(for: .aire))
+                aire.dashboard.selectedTab = .terminal
+                try shot(tabs, "empty-no-shells")
+                aire.dashboard.selectedTab = .files
+                try shot(tabs, "empty-no-files")
+            }
+
+            // The Settings tabs at the window's width; the real window
+            // shows the tab names as toolbar buttons above the form.
+            let settingsModel = PreviewModels.sessionsCardModel(.awayKeychain)
+            let tabs: [(String, AnyView)] = [
+                ("account", AnyView(AccountSettings(model: settingsModel))),
+                ("sessions", AnyView(SessionsSettings(model: settingsModel))),
+                ("notifications", AnyView(NotificationsSettings(model: settingsModel))),
+                ("general", AnyView(GeneralSettings(model: settingsModel))),
+            ]
+            for (name, view) in tabs {
+                let content = view
+                    .frame(width: SettingsView.width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
+                let height = NSHostingController(rootView: content)
+                    .sizeThatFits(in: CGSize(width: SettingsView.width, height: 10_000)).height
+                try render(content, size: CGSize(width: SettingsView.width, height: min(max(ceil(height), 200), 900)), appearance: appearance, name: "settings-\(name)-\(suffix)")
+            }
+        }
+    }
+
     @Test("Render the sign-in sheet: empty, and after a rejected password")
     func renderSignInSheet() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -619,6 +742,110 @@ struct PreviewRenderTests {
             appearance: appearance,
             name: name
         )
+    }
+
+    /// The real window, as `DashboardWindowPresenter` builds it: titled,
+    /// with the unified toolbar the pages bridge into it, drawn with
+    /// `cacheDisplay` of its frame view so the toolbar, title and subtitle
+    /// show. The sidebar column is drawn on its own and put in place: the
+    /// offscreen renderer cannot draw the sidebar material, so its
+    /// background is a flat stand-in, and a selected row's highlight (a
+    /// material too) comes out dark.
+    private func renderShellWindow(_ model: AppModel, size: CGSize, appearance: NSAppearance.Name, name: String) throws {
+        // HPC_RENDER_ONLY=<part of a name> renders just those shots.
+        if let only = ProcessInfo.processInfo.environment["HPC_RENDER_ONLY"], !name.contains(only) {
+            return
+        }
+        let settle = ProcessInfo.processInfo.environment["HPC_RENDER_SETTLE"].flatMap(TimeInterval.init) ?? 1.0
+        _ = NSApplication.shared
+        let controller = NSHostingController(rootView: ContentView(model: model))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .unified
+        window.title = "Leeds HPC Monitor"
+        window.appearance = NSAppearance(named: appearance)
+        window.contentViewController = controller
+        window.setContentSize(size)
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(settle))
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        let frameView = try #require(window.contentView?.superview)
+        frameView.layoutSubtreeIfNeeded()
+        let bounds = frameView.bounds
+        let windowRep = try #require(frameView.bitmapImageRepForCachingDisplay(in: bounds))
+        frameView.cacheDisplay(in: bounds, to: windowRep)
+
+        let sidebarWidth = Self.sidebarColumnWidth(in: frameView) ?? ContentView.sidebarIdealWidth
+        let sidebarSize = CGSize(width: sidebarWidth, height: bounds.height - ContentView.toolbarHeight)
+        let hosted = LayoutHost.host(
+            AppSidebar(model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+            size: sidebarSize,
+            appearance: appearance,
+            settle: 0.5
+        )
+        defer { hosted.window.orderOut(nil) }
+        let sidebarLayer = try #require(hosted.view.layer)
+
+        let scale: CGFloat = 2
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+            let cg = context.cgContext
+            cg.scaleBy(x: scale, y: scale)
+            windowRep.draw(in: NSRect(origin: .zero, size: bounds.size))
+            // The sidebar column, top to bottom, with the window's buttons.
+            NSColor(white: appearance == .darkAqua ? 0.155 : 0.925, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height).fill()
+            let lights = [
+                NSColor(red: 1, green: 0.37, blue: 0.34, alpha: 1),
+                NSColor(red: 1, green: 0.74, blue: 0.18, alpha: 1),
+                NSColor(red: 0.16, green: 0.79, blue: 0.25, alpha: 1),
+            ]
+            for (index, color) in lights.enumerated() {
+                color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: 14 + CGFloat(index) * 20, y: bounds.height - ContentView.toolbarHeight / 2 - 6, width: 12, height: 12)).fill()
+            }
+            cg.saveGState()
+            cg.translateBy(x: 0, y: sidebarSize.height)
+            cg.scaleBy(x: 1, y: -1)
+            sidebarLayer.render(in: cg)
+            cg.restoreGState()
+            NSColor.separatorColor.setFill()
+            NSRect(x: sidebarWidth, y: 0, width: 1, height: bounds.height).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: outputDirectory.appendingPathComponent("\(name).png"))
+    }
+
+    /// The split view's sidebar column, as laid out in the window: where
+    /// its first divider sits.
+    private static func sidebarColumnWidth(in view: NSView) -> CGFloat? {
+        if let split = view as? NSSplitView, split.isVertical, split.arrangedSubviews.count > 1 {
+            return split.arrangedSubviews[0].frame.width
+        }
+        for subview in view.subviews {
+            if let width = sidebarColumnWidth(in: subview) {
+                return width
+            }
+        }
+        return nil
     }
 
     /// Hosts `view` in a borderless window parked off-screen, lets SwiftUI

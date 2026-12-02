@@ -121,7 +121,7 @@ struct DashboardRootView: View {
             Color(nsColor: .windowBackgroundColor)
                 .frame(
                     minWidth: ContentView.minimumWindowSize.width,
-                    minHeight: ContentView.minimumWindowSize.height
+                    minHeight: ContentView.minimumContentHeight
                 )
         }
     }

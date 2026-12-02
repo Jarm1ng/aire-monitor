@@ -29,7 +29,13 @@ struct ContentView: View {
     /// narrower: at the minimum window the sidebar cannot widen past its
     /// ideal width.
     static var minimumDetailSize: CGSize {
-        CGSize(width: minimumWindowSize.width - sidebarIdealWidth, height: minimumWindowSize.height - toolbarHeight)
+        CGSize(width: minimumWindowSize.width - sidebarIdealWidth, height: minimumContentHeight)
+    }
+    /// The root view's own minimum height. SwiftUI lays the root out under
+    /// the toolbar and adds the toolbar to the window's minimum, so this is
+    /// what keeps the whole window at `minimumWindowSize`.
+    static var minimumContentHeight: CGFloat {
+        minimumWindowSize.height - toolbarHeight
     }
 
     var body: some View {
@@ -59,7 +65,7 @@ struct ContentView: View {
             .frame(minWidth: Self.minimumDetailSize.width)
             .background(DashboardBackdrop())
         }
-        .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height)
+        .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumContentHeight)
         .environment(\.signInFlow, signInFlow)
         .sheet(item: $signInFlow.sheet) { request in
             SignInSheet(
@@ -202,11 +208,15 @@ struct ClusterDashboardView: View {
         let presentation = session.presentation
         let showsTabs = showsTabs
 
+        // The page margin sits inside the scroll view, not around it: a
+        // visible scroller then sits at the window's edge instead of over
+        // the content.
         VStack(alignment: .leading, spacing: Spacing.group) {
             if showsTabs {
                 DashboardTabBar(selection: $dashboard.selectedTab, badges: tabBadges) {
                     pageActions
                 }
+                .padding(.horizontal, Spacing.pageMargin)
 
                 // One line under the tab row; the last snapshot stays on
                 // screen under it.
@@ -216,13 +226,15 @@ struct ClusterDashboardView: View {
                     onConnect: { signInFlow?.connect([session.id]) },
                     onCancelSignIn: { session.cancelLogin() }
                 )
+                .padding(.horizontal, Spacing.pageMargin)
 
                 tabArea(presentation)
             } else {
                 ClusterEmptyStateView(model: model, session: session)
+                    .padding([.horizontal, .bottom], Spacing.pageMargin)
             }
         }
-        .padding(Spacing.pageMargin)
+        .padding(.top, Spacing.pageMargin)
         .navigationTitle(session.displayName)
         .background {
             ClusterToolbarSubtitle(session: session)
@@ -269,6 +281,7 @@ struct ClusterDashboardView: View {
             // The terminal fills the remaining space and manages its own
             // scrollback — never wrap it in the dashboard scroller.
             TerminalDashboard(session: session, manager: session.terminals)
+                .padding([.horizontal, .bottom], Spacing.pageMargin)
         case .files:
             // The file table likewise scrolls itself; wrapping it in the
             // shared scroller would collapse its height.
@@ -284,6 +297,7 @@ struct ClusterDashboardView: View {
                 showNewFolderSheet: $dashboard.filesNewFolderPresented,
                 showUploadImporter: $dashboard.filesUploadPresented
             )
+            .padding([.horizontal, .bottom], Spacing.pageMargin)
         default:
             if session.snapshot == nil {
                 EmptyStateView(
@@ -296,9 +310,11 @@ struct ClusterDashboardView: View {
                 ) { _ in
                     openShell()
                 }
+                .padding([.horizontal, .bottom], Spacing.pageMargin)
             } else {
                 ScrollView {
                     tabContent
+                        .padding(.horizontal, Spacing.pageMargin)
                         .padding(.bottom, Spacing.pageMargin)
                 }
             }
