@@ -354,6 +354,11 @@ struct AutoReconnectPolicy: Equatable {
         /// Reading the saved password was refused: the user denied the
         /// Keychain prompt, or the read failed outright.
         case keychainDenied
+        /// The read found no saved password (deleted meanwhile, or Keychain
+        /// out of step with its own existence check): waits until a
+        /// password is saved again or the user signs in, instead of reading
+        /// again at once.
+        case passwordMissing
     }
 
     /// Why the last attempt ended without sending a push (or, for
@@ -741,12 +746,15 @@ struct AutoReconnectPolicy: Equatable {
     /// - Otherwise the read needed someone (no prompt allowed while away) or
     ///   the prompt went unanswered. While away the gate waits for someone
     ///   to be there; at the Mac the next try is in ten minutes.
-    mutating func keychainUnavailable(_ id: ClusterID, at date: Date, mode: Mode = .whilePresent, denied: Bool = false) {
+    mutating func keychainUnavailable(_ id: ClusterID, at date: Date, mode: Mode = .whilePresent, denied: Bool = false, notFound: Bool = false) {
         guard var plan = plans[id], case .attempting = plan.stage else {
             return
         }
         plan.lastSetback = .keychain
-        if denied {
+        if notFound {
+            plan.attempts = max(plan.attempts - 1, 0)
+            plan.stage = .held(.passwordMissing)
+        } else if denied {
             plan.attempts = max(plan.attempts - 1, 0)
             plan.stage = .held(.keychainDenied)
         } else {
@@ -761,6 +769,13 @@ struct AutoReconnectPolicy: Equatable {
             }
         }
         plans[id] = plan
+    }
+
+    /// A password was saved: clusters held because none was found try again.
+    mutating func passwordSaved(at date: Date) {
+        for (id, plan) in plans where plan.stage == .held(.passwordMissing) {
+            plans[id]?.stage = .pending(notBefore: date)
+        }
     }
 
     /// A prompt that outlived its read was answered: Allow lets every
@@ -1062,6 +1077,8 @@ struct AutoReconnectPolicy: Equatable {
             return .gaveUp
         case .keychainDenied:
             return .keychain
+        case .passwordMissing:
+            return .passwordMissing
         }
     }
 
@@ -1110,6 +1127,7 @@ enum ReconnectNext: Equatable {
         case attemptsUsedUp
         case passwordRejected
         case keychain
+        case passwordMissing
         case gaveUp
 
         /// What the app waits for the user about: "push declined", …
@@ -1131,6 +1149,8 @@ enum ReconnectNext: Equatable {
                 return "the saved password was rejected"
             case .keychain:
                 return "allow Keychain access"
+            case .passwordMissing:
+                return "no saved password found"
             case .gaveUp:
                 return "automatic tries stop 24 h after a drop"
             }

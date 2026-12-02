@@ -467,8 +467,18 @@ final class FakeCredentialStore: CredentialStore, @unchecked Sendable {
         if let failure = releasedFailure ?? readFailure {
             return .failure(failure)
         }
-        return .success(items[account])
+        return .success(readsFindNothing ? nil : items[account])
     }
+
+    /// Reads find nothing while `exists` still says "saved": Keychain out
+    /// of step with its own existence check.
+    func setReadsFindNothing(_ value: Bool) {
+        lock.lock()
+        readsFindNothing = value
+        lock.unlock()
+    }
+
+    private var readsFindNothing = false
 
     /// Reads from now on wait for `releaseReads(answering:)`.
     func holdReads() {

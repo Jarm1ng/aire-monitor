@@ -296,6 +296,28 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("A read that finds no saved password holds the cluster instead of reading again at once")
+    func missingPasswordHolds() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        // The existence check still says "saved"; every read finds nothing.
+        h.credentials.setReadsFindNothing(true)
+        let reads = h.credentials.reads.count
+        try await h.drop(.aire)
+        try await waitUntil("one read") { h.credentials.reads.count > reads }
+        try await waitUntil("held") { h.model.reconnectNext(for: .aire) == .waiting(.passwordMissing) }
+        let afterFirst = h.credentials.reads.count
+        for _ in 0..<3 {
+            h.clock.advance(600)
+            h.model.considerAutomaticSignIn()
+            await settle()
+        }
+        #expect(h.credentials.reads.count == afterFirst, "no read again by itself")
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        #expect(h.model.reconnectNext(for: .aire) == .waiting(.passwordMissing))
+    }
+
     @Test("A clock change posted off the main thread is handled on it, and quiet hours move with the clock")
     func clockChangeOffMainThread() async throws {
         // A date no real timer reaches during the test: only the

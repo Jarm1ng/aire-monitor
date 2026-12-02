@@ -675,12 +675,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                         }
                     }
                 } else {
-                    // Off the main actor: a Keychain read can sit behind a
+                    // On the Keychain queue: a read can sit behind a
                     // SecurityAgent prompt for as long as the user leaves it
                     // (and awaiting it is not interrupted by a cancel).
-                    lookup = await Task.detached(priority: .userInitiated) {
+                    lookup = await Self.onKeychainQueue {
                         Self.lookUpSavedPassword(accounts: accounts, in: credentials)
-                    }.value
+                    }
                 }
                 loginPassword = self?.savedPassword(
                     from: lookup,
@@ -764,11 +764,15 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     private func automaticSavedPassword(from lookup: SavedPasswordLookup, for ids: [ClusterID], attended: Bool) -> String? {
         let now = clock()
         var denied = false
+        var notFound = false
         switch lookup {
         case .found(let saved):
             return saved
         case .notFound:
+            // Held until a password is saved again: an existence check that
+            // still says "saved" must not make this read again at once.
             Log.keychain.info("Automatic sign-in: no saved password")
+            notFound = true
             refreshSavedPasswordStatus()
         case .needsUser, .timedOut:
             Log.keychain.info("Automatic sign-in: reading the saved password needs you (\(String(describing: lookup), privacy: .public))")
@@ -784,7 +788,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         for id in ids {
             session(for: id)?.cancelQueuedLogin(reason: "Sign-in needs your password")
-            autoReconnect.keychainUnavailable(id, at: now, mode: reconnectMode, denied: denied)
+            autoReconnect.keychainUnavailable(id, at: now, mode: reconnectMode, denied: denied, notFound: notFound)
         }
         considerAutomaticSignIn()
         return nil
@@ -1162,7 +1166,20 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
     }
 
-    nonisolated private static let keychainQueue = DispatchQueue(label: "local.aire.monitor.keychain-read")
+    /// Every Keychain call of the app, in order, one at a time (the store
+    /// also holds one lock for them: a read that may not prompt switches
+    /// user interaction off for the whole process). Its own thread, never
+    /// one of the shared pool, which a call waiting behind a prompt would
+    /// hold for as long as the prompt stays up.
+    nonisolated private static let keychainQueue = DispatchQueue(label: "local.aire.monitor.keychain")
+
+    nonisolated private static func onKeychainQueue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            keychainQueue.async {
+                continuation.resume(returning: body())
+            }
+        }
+    }
 
     private func persistPasswordIfNeeded(typedPassword: String, loginPassword: String, account user: String) {
         guard rememberPassword else {
@@ -1173,7 +1190,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let credentials = self.credentials
         let typed = !typedPassword.isEmpty
         Task { [weak self] in
-            let outcome: Result<Bool, Error> = await Task.detached(priority: .utility) {
+            let outcome: Result<Bool, Error> = await Self.onKeychainQueue {
                 // Overwrite only when the user typed a new password or
                 // nothing is readable under the shared account yet (first
                 // run after upgrading).
@@ -1195,7 +1212,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 } catch {
                     return .failure(error)
                 }
-            }.value
+            }
             guard let self else {
                 return
             }
@@ -1203,6 +1220,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             case .success(let saved):
                 if saved {
                     self.keychainWarning = nil
+                    self.autoReconnect.passwordSaved(at: self.clock())
                     if typed {
                         // A typed password just worked and is now the saved
                         // one: the old rejection no longer applies.
@@ -1224,7 +1242,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         set(\.offerToForgetSavedPassword, false)
         clearSavedPasswordRejected(account: user)
         Task { [weak self] in
-            let failure: String? = await Task.detached(priority: .userInitiated) {
+            let failure: String? = await Self.onKeychainQueue {
                 for account in accounts {
                     do {
                         try credentials.delete(account: account)
@@ -1233,7 +1251,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     }
                 }
                 return nil
-            }.value
+            }
             guard let self else {
                 return
             }
@@ -1261,9 +1279,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let accounts = [keychainAccount(for: user)] + legacyKeychainAccounts(for: user)
         let credentials = self.credentials
         Task { [weak self] in
-            let exists = await Task.detached(priority: .utility) {
+            let exists = await Self.onKeychainQueue {
                 accounts.contains { credentials.exists(account: $0) }
-            }.value
+            }
             self?.set(\.hasSavedPassword, exists)
         }
     }

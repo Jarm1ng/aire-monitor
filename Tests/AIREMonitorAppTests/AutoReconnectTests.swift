@@ -726,6 +726,24 @@ struct AutoReconnectTransitionTests {
         }
     }
 
+    @Test("A read that finds no saved password holds the cluster, in both modes, until a password is saved")
+    func passwordMissingHolds() {
+        for mode in [AutoReconnectPolicy.Mode.whilePresent, .alsoWhileAway] {
+            var policy = AutoReconnectPolicy()
+            policy.sessionDropped(.aire, at: t0)
+            policy.attemptStarted(.aire, at: t0)
+            policy.keychainUnavailable(.aire, at: t0, mode: mode, notFound: true)
+            #expect(policy.plan(of: .aire)?.stage == .held(.passwordMissing))
+            #expect(policy.plan(of: .aire)?.attempts == 0)
+            let later = t0.addingTimeInterval(3600)
+            let context = mode == .alsoWhileAway ? away(later) : present(later)
+            #expect(policy.nextStep(for: .aire, in: context, isSigningIn: false) == .waiting(.passwordMissing))
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: context) == .blocked(.held(.passwordMissing), until: nil))
+            policy.passwordSaved(at: later)
+            #expect(policy.plan(of: .aire)?.stage == .pending(notBefore: later))
+        }
+    }
+
     @Test("A Keychain read that needs the user sends nothing and waits for them")
     func keychain() {
         var policy = AutoReconnectPolicy()
@@ -819,6 +837,7 @@ struct AutoReconnectWordingTests {
             (.waiting(.cancelled), "waiting for you: sign-in cancelled"),
             (.waiting(.passwordRejected), "waiting for you: the saved password was rejected"),
             (.waiting(.keychain), "waiting for you: allow Keychain access"),
+            (.waiting(.passwordMissing), "waiting for you: no saved password found"),
             (.waiting(.gaveUp), "waiting for you: automatic tries stop 24 h after a drop"),
             (.waiting(.attemptsUsedUp), "sign in to continue")
         ]
