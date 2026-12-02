@@ -298,6 +298,17 @@ struct DesignTokenAccessibilityTests {
             let ratio = TextContrast.ratio(TextContrast.composite(text, over: background), background)
             #expect(ratio >= TextContrast.minimum, "\(isDark ? "dark" : "light"): \(ratio)")
         }
+        // And on the darkest case there is, whatever this Mac draws: macOS 14
+        // and 15 have a lighter dark window (50/255 grey) than later
+        // systems, where the system's own secondary colour (white at 55 %)
+        // measures 4.1:1 on the selection fill.
+        let olderWindow = NSColor(srgbRed: 50 / 255, green: 50 / 255, blue: 50 / 255, alpha: 1)
+        let olderSelection = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85 * Opacity.selection)
+        let olderFill = TextContrast.composite(olderSelection, over: olderWindow)
+        let darkSecondary = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: TextContrast.darkSecondaryAlpha)
+        #expect(TextContrast.ratio(TextContrast.composite(darkSecondary, over: olderFill), olderFill) >= TextContrast.minimum)
+        let systemOnOlder = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.55)
+        #expect(TextContrast.ratio(TextContrast.composite(systemOnOlder, over: olderFill), olderFill) < TextContrast.minimum)
         // Passed through legibleText unchanged: made opaque it would read
         // as primary text.
         #expect(AppColor.textSecondary.legibleText(in: .light) == AppColor.textSecondary)

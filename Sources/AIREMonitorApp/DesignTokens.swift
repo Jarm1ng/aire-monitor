@@ -148,14 +148,17 @@ enum AppColor {
     // Text
     /// Primary text.
     static let textPrimary = Color.primary
-    /// Secondary text: supporting lines and captions. The system's
-    /// secondary label colour in dark mode (5.4:1 on the group fill); in
-    /// light mode that colour measures 3.9:1 on the group fill, under the
-    /// 4.5:1 minimum, so light mode uses the label colour at 60 % (5.6:1).
+    /// Secondary text: supporting lines and captions. The label colour at a
+    /// fixed opacity in each scheme, not the system's secondary label
+    /// colour, whose strength differs between macOS versions: in light mode
+    /// it measures 3.9:1 on the group fill, and in dark mode on macOS 14 and
+    /// 15 (white at 55 %) 4.1:1 on the selection fill, both under the 4.5:1
+    /// minimum. Black at 60 % (light) and white at 62 % (dark) read at 4.5:1
+    /// or better on every fill, whatever the system draws.
     static let textSecondary = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor.secondaryLabelColor
-            : NSColor.labelColor.withAlphaComponent(TextContrast.lightSecondaryAlpha)
+            ? NSColor.white.withAlphaComponent(TextContrast.darkSecondaryAlpha)
+            : NSColor.black.withAlphaComponent(TextContrast.lightSecondaryAlpha)
     })
     /// Tertiary text: separators between crumbs, hints.
     static let textTertiary = Color(nsColor: .tertiaryLabelColor)
@@ -377,8 +380,12 @@ enum AppMotion {
 enum TextContrast {
     /// The minimum contrast ratio for text.
     static let minimum = 4.5
-    /// Opacity of the label colour used for secondary text in light mode.
+    /// Opacity of black used for secondary text in light mode.
     static let lightSecondaryAlpha: CGFloat = 0.6
+    /// Opacity of white used for secondary text in dark mode: 4.7:1 on the
+    /// selection fill over macOS 14's window background (0.594 is where it
+    /// crosses 4.5:1).
+    static let darkSecondaryAlpha: CGFloat = 0.62
 
     /// The WCAG contrast ratio of two opaque sRGB colours.
     static func ratio(_ a: NSColor, _ b: NSColor) -> Double {
@@ -451,7 +458,9 @@ extension Color {
         }
         let isDark = scheme == .dark
         if self == .secondary {
-            return isDark ? self : AppColor.textSecondary
+            // The system's secondary colour is under 4.5:1 in light mode
+            // and, on older systems, in dark mode too.
+            return AppColor.textSecondary
         }
         let resolved = TextContrast.resolved(self, isDark: isDark)
         let background = TextContrast.background(isDark: isDark)
