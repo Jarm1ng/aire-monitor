@@ -87,9 +87,15 @@ struct MinimumWindowLayoutTests {
             guard let content else {
                 continue
             }
+            // Placed as the cluster page places it: one line inside the
+            // page margin, across the narrowest detail column. (On macOS 14
+            // and 15 a push button's bezel reaches a few points past its
+            // layout frame; the margin is where it lands, as for the tab
+            // row's buttons above.)
             let measurement = LayoutHost.measure(
-                StatusStripView(content: content, clusterName: "Calder", initiallyExpanded: true),
-                width: Self.detailWidth - 36,
+                StatusStripView(content: content, clusterName: "Calder", initiallyExpanded: true)
+                    .padding(.horizontal, Spacing.pageMargin),
+                width: Self.detailWidth,
                 height: Self.detailHeight
             )
             #expect(measurement.fits, "\(state.rawValue) strip, details open: \(measurement.problem)")
