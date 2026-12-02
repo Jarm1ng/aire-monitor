@@ -801,6 +801,7 @@ scripts/render_previews.sh [output-dir] [data-dir]       # offscreen PNG renders
 | `ContentView.swift`, `Sidebar.swift`, `ClusterViews.swift`, `ShellStatusStrip.swift`, `Components.swift`, `Theme.swift` | window, sidebar, session menu and confirmations, status strip, shared components |
 | `OverviewDashboard.swift`, `OverviewModel.swift` | overview |
 | `JobsDashboard.swift`, `PartitionsDashboard.swift`, `NodesDashboard.swift`, `TrendsDashboard.swift`, `TrendSeries.swift`, `StorageDashboard.swift`, `SlurmFormatting.swift` | cluster tabs |
+| `ShapeCharts.swift` | the charts, drawn with SwiftUI shapes: time and value mapping, the monotone curve, axis ticks and labels, legend. Swift Charts' renderer took about 130 MB of graphics memory while any chart was on screen |
 | `FilesDashboard.swift`, `FileBrowserModel.swift`, `FileActivity.swift`, `FileActivityStrip.swift`, `FilePreviewSheet.swift`, `TrashSheet.swift`, `RemoteTrashModel.swift`, `RemoteFileService.swift`, `RemoteFileRules.swift`, `RemoteFileScripts.swift` | file manager |
 | `TerminalDashboard.swift`, `TerminalManager.swift`, `TerminalQuickCommands.swift` | terminal |
 | `StatusBarMonitorController.swift`, `StatusBarSummary.swift`, `MenuBarModel.swift`, `MenuBarMenuLayout.swift`, `StatusMenuBuilder.swift` | menu bar: the status item, the digest, the menu as data, and the native menu |

@@ -1,5 +1,4 @@
 import HPCCore
-import Charts
 import SwiftUI
 
 // Time-based trend charts for the Trends and Storage tabs. History points
@@ -215,8 +214,10 @@ struct TrendSlice {
 
     /// One metric over the window, split into segments at gaps and missing
     /// values, and thinned to at most `maxPoints` marks with min/max
-    /// buckets so spikes survive. Swift Charts cost grows with marks: 1,440
-    /// points in a 300 pt chart took ~35 ms per render.
+    /// buckets so spikes survive. Drawing costs grow with the points, and a
+    /// chart a few hundred points wide shows no more than this (Swift
+    /// Charts, before the charts were drawn with shapes, took ~35 ms per
+    /// render for 1,440 points in a 300 pt chart).
     func series(maxPoints: Int = 320, _ value: (TrendPoint) -> Double?) -> TrendSeries {
         var segments: [[TrendSample]] = []
         var current: [TrendSample] = []
@@ -375,66 +376,37 @@ struct TimeTrendChart: View, Equatable {
     }
 
     var body: some View {
-        Chart {
-            ForEach(series.samples) { sample in
-                AreaMark(
-                    x: .value("Time", sample.date),
-                    y: .value("Value", sample.value),
-                    series: .value("Run", sample.segment)
+        GeometryReader { geometry in
+            let domain = yDomain
+            let valueTicks = AxisTicks.values(in: domain, desiredCount: 3)
+            let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: AxisTicks.label($0, among: valueTicks)) }.max() ?? 0
+            let mapping = PlotMapping(
+                plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),
+                start: series.start,
+                end: series.end,
+                values: domain
+            )
+            ZStack(alignment: .topLeading) {
+                ChartAxes(
+                    mapping: mapping,
+                    timeTicks: AxisTicks.dates(from: series.start, to: series.end, desiredCount: compact ? 3 : 4),
+                    // A label centred on a tick at either end of the domain
+                    // would hang half outside the plot: such a tick keeps
+                    // its gridline but shows no time.
+                    labelsTime: series.labelsAxisTick(at:),
+                    valueTicks: valueTicks
                 )
-                .interpolationMethod(.monotone)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [color.opacity(0.26), color.opacity(0.02)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-
-                LineMark(
-                    x: .value("Time", sample.date),
-                    y: .value("Value", sample.value),
-                    series: .value("Run", sample.segment)
-                )
-                .interpolationMethod(.monotone)
-                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                .foregroundStyle(color)
-            }
-
-            ForEach(Array(thresholds.enumerated()), id: \.offset) { _, threshold in
-                RuleMark(y: .value("Threshold", threshold.value))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .foregroundStyle(threshold.color.opacity(0.5))
-            }
-        }
-        .chartXScale(domain: series.start...series.end)
-        .chartYScale(domain: yDomain)
-        .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: compact ? 3 : 4)) { value in
-                AxisGridLine()
-                    .foregroundStyle(Color.primary.opacity(0.05))
-                // A label centred on a tick at either end of the domain
-                // hangs half outside the plot and is clipped to a stray
-                // "2" under the y-axis labels: such a tick keeps its grid
-                // line but shows no time.
-                if let date = value.as(Date.self), series.labelsAxisTick(at: date) {
-                    AxisValueLabel(format: .dateTime.hour().minute())
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
+                marks(mapping, height: geometry.size.height)
+                ForEach(Array(thresholds.enumerated()), id: \.offset) { _, threshold in
+                    Path { path in
+                        let y = mapping.y(threshold.value)
+                        path.move(to: CGPoint(x: mapping.plot.minX, y: y))
+                        path.addLine(to: CGPoint(x: mapping.plot.maxX, y: y))
+                    }
+                    .stroke(threshold.color.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 }
+                TrendHoverLayer(mapping: mapping, series: series, color: color, isPercentage: isPercentage)
             }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
-                AxisGridLine()
-                    .foregroundStyle(Color.primary.opacity(0.06))
-                AxisValueLabel()
-                    .font(.caption2)
-                    .foregroundStyle(Color.secondary)
-            }
-        }
-        .chartOverlay { proxy in
-            TrendHoverLayer(proxy: proxy, series: series, color: color, isPercentage: isPercentage)
         }
         .overlay {
             if series.isEmpty {
@@ -445,12 +417,51 @@ struct TimeTrendChart: View, Equatable {
         }
         .accessibilityHidden(true)
     }
+
+    /// Area and line for each continuous run, the area shaded from the
+    /// line down to zero, fading towards the bottom of the plot.
+    private func marks(_ mapping: PlotMapping, height: CGFloat) -> some View {
+        var runs: [[CGPoint]] = []
+        var current: [CGPoint] = []
+        var segment: Int?
+        for sample in series.samples {
+            if sample.segment != segment, !current.isEmpty {
+                runs.append(current)
+                current = []
+            }
+            segment = sample.segment
+            current.append(mapping.point(sample.date, sample.value))
+        }
+        if !current.isEmpty {
+            runs.append(current)
+        }
+        let baseline = mapping.y(yDomain.lowerBound)
+        var area = Path()
+        var line = Path()
+        for run in runs where run.count > 1 {
+            MonotoneCurve.add(run, to: &area)
+            area.addLine(to: CGPoint(x: run[run.count - 1].x, y: baseline))
+            area.addLine(to: CGPoint(x: run[0].x, y: baseline))
+            area.closeSubpath()
+            MonotoneCurve.add(run, to: &line)
+        }
+        let top = height > 0 ? mapping.plot.minY / height : 0
+        let bottom = height > 0 ? mapping.plot.maxY / height : 1
+        return ZStack {
+            area.fill(LinearGradient(
+                colors: [color.opacity(0.26), color.opacity(0.02)],
+                startPoint: UnitPoint(x: 0.5, y: top),
+                endPoint: UnitPoint(x: 0.5, y: bottom)
+            ))
+            line.stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        }
+    }
 }
 
 /// The hover rule, dot and "14:05 · 87%" readout. Its own view with its own
 /// state: a hover change re-renders only this layer, not the chart marks.
 private struct TrendHoverLayer: View {
-    let proxy: ChartProxy
+    let mapping: PlotMapping
     let series: TrendSeries
     let color: Color
     let isPercentage: Bool
@@ -458,57 +469,52 @@ private struct TrendHoverLayer: View {
     @State private var hovered: TrendSample?
 
     var body: some View {
-        GeometryReader { geometry in
-            let plot = geometry[proxy.plotAreaFrame]
-            ZStack(alignment: .topLeading) {
-                Rectangle()
-                    .fill(Color.clear)
-                    .contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            let date: Date? = proxy.value(atX: location.x - plot.origin.x)
-                            let nearest = date.flatMap(series.nearest(to:))
-                            if nearest != hovered {
-                                hovered = nearest
-                            }
-                        case .ended:
-                            if hovered != nil {
-                                hovered = nil
-                            }
+        let plot = mapping.plot
+        ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(Color.clear)
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                        let nearest = series.nearest(to: mapping.date(atX: location.x))
+                        if nearest != hovered {
+                            hovered = nearest
+                        }
+                    case .ended:
+                        if hovered != nil {
+                            hovered = nil
                         }
                     }
+                }
 
-                if let hovered,
-                   let x = proxy.position(forX: hovered.date),
-                   let y = proxy.position(forY: hovered.value) {
-                    let pointX = plot.origin.x + x
-                    let pointY = plot.origin.y + y
-                    Path { path in
-                        path.move(to: CGPoint(x: pointX, y: plot.minY))
-                        path.addLine(to: CGPoint(x: pointX, y: plot.maxY))
-                    }
-                    .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+            if let hovered {
+                let pointX = mapping.x(hovered.date)
+                let pointY = mapping.y(hovered.value)
+                Path { path in
+                    path.move(to: CGPoint(x: pointX, y: plot.minY))
+                    path.addLine(to: CGPoint(x: pointX, y: plot.maxY))
+                }
+                .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+                .allowsHitTesting(false)
+
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+                    .position(x: pointX, y: pointY)
                     .allowsHitTesting(false)
 
-                    Circle()
-                        .fill(color)
-                        .frame(width: 8, height: 8)
-                        .position(x: pointX, y: pointY)
-                        .allowsHitTesting(false)
-
-                    Text(readout(hovered))
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .fixedSize()
-                        .position(
-                            x: min(max(pointX, plot.minX + 44), plot.maxX - 44),
-                            y: max(pointY - 16, plot.minY + 8)
-                        )
-                        .allowsHitTesting(false)
-                }
+                Text(readout(hovered))
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .fixedSize()
+                    .position(
+                        x: min(max(pointX, plot.minX + 44), plot.maxX - 44),
+                        y: max(pointY - 16, plot.minY + 8)
+                    )
+                    .allowsHitTesting(false)
             }
         }
     }
