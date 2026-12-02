@@ -70,7 +70,6 @@ struct JobUsageTests {
             history.record(["1": sample], running: ["1", "2"])
         }
         #expect(history.series(for: "1").count == JobUsageHistory.maximumPoints)
-        #expect(history.sustainedGPUUtilization(for: "1") == 75)
         // The same sample twice is one point.
         let last = JobUsageSummary(displayID: "1", sampledAt: history.series(for: "1").last!.date, nodes: [])
         history.record(["1": last], running: ["1"])

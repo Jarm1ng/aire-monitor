@@ -268,24 +268,6 @@ struct SnapshotCache: Sendable {
         }
     }
 
-    /// Load-append-return in one call (tests and one-off tools; the app
-    /// keeps history in memory and appends through ClusterCacheWriter).
-    @discardableResult
-    func recordHistory(from snapshot: ClusterSnapshot) throws -> [TrendPoint] {
-        let log = loadHistoryLog()
-        let point = TrendPoint(snapshot: snapshot)
-        guard !log.points.contains(where: { $0.collectedAt == point.collectedAt }) else {
-            return log.points
-        }
-        let history = HistoryRetention.retained(log.points + [point])
-        if log.needsCompaction || log.lineCount + 1 > history.count + Self.historyCompactionSlack {
-            try rewriteHistory(history)
-        } else {
-            try appendHistory(point)
-        }
-        return history
-    }
-
     // MARK: Job states
 
     func loadJobStateSnapshot() -> JobStateSnapshot? {
@@ -301,13 +283,6 @@ struct SnapshotCache: Sendable {
     }
 
     // MARK: App state (widget lease)
-
-    func loadAppState() -> ClusterAppState? {
-        guard let data = try? Data(contentsOf: appStateURL) else {
-            return nil
-        }
-        return try? JSONDecoder().decode(ClusterAppState.self, from: data)
-    }
 
     func saveAppState(_ state: ClusterAppState) throws {
         try JSONFile.write(state, to: appStateURL, pretty: true)

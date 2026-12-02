@@ -394,11 +394,4 @@ public struct JobUsageHistory: Equatable, Sendable {
     public func series(for jobID: String) -> [JobUsagePoint] {
         points[jobID] ?? []
     }
-
-    /// Mean GPU utilisation over the recorded points, so one busy or quiet
-    /// minute does not decide the verdict alone.
-    public func sustainedGPUUtilization(for jobID: String) -> Double? {
-        let values = series(for: jobID).compactMap(\.gpuUtilization)
-        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
-    }
 }

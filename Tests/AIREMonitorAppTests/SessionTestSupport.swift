@@ -343,6 +343,44 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
 }
 
 @MainActor
+extension AppModel {
+    /// Signs in every enabled cluster that is not live, signing in, queued
+    /// or still on its first probe (`sessionsNeedingSignIn`), as one plain
+    /// sign-in: what the sidebar's Connect all does.
+    func connectAll() {
+        signIn(sessionsNeedingSignIn.map(\.id))
+    }
+}
+
+extension SnapshotCache {
+    /// Load-append-return in one call; the app keeps history in memory and
+    /// appends through ClusterCacheWriter.
+    @discardableResult
+    func recordHistory(from snapshot: ClusterSnapshot) throws -> [TrendPoint] {
+        let log = loadHistoryLog()
+        let point = TrendPoint(snapshot: snapshot)
+        guard !log.points.contains(where: { $0.collectedAt == point.collectedAt }) else {
+            return log.points
+        }
+        let history = HistoryRetention.retained(log.points + [point])
+        if log.needsCompaction || log.lineCount + 1 > history.count + Self.historyCompactionSlack {
+            try rewriteHistory(history)
+        } else {
+            try appendHistory(point)
+        }
+        return history
+    }
+
+    /// The lease as written (the widget reads it with its own decoder).
+    func loadAppState() -> ClusterAppState? {
+        guard let data = try? Data(contentsOf: appStateURL) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(ClusterAppState.self, from: data)
+    }
+}
+
+@MainActor
 final class ManualScheduler: RefreshScheduling {
     private(set) var interval: TimeInterval?
     private var tick: (@MainActor () -> Void)?

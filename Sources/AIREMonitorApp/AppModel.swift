@@ -692,20 +692,6 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
     }
 
-    /// Signs in to every enabled cluster that is not live yet (plain
-    /// sign-in: a healthy master is reused). It never touches a live
-    /// cluster: replacing a ControlMaster kills every terminal, tail and vim
-    /// multiplexed over it, so re-authenticating live sessions is a
-    /// separate, confirmed action (`reconnect(_:)`), never a side effect of
-    /// Connect or Return.
-    func connectAll() {
-        enqueueLogins(for: sessionsNeedingSignIn, forceReplace: false)
-    }
-
-    var connectAllTitle: String {
-        enabledSessions.count > 1 ? "Connect all" : "Connect"
-    }
-
     /// Plain sign-in for clusters that are not live (Connect, Connect all,
     /// Return in the password field). A healthy ControlMaster found on the
     /// way is reused — no teardown, no Duo push (HPC_FORCE_RELOGIN is not
@@ -1884,11 +1870,6 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         set(\.notificationPermissionAction, authorization.permissionAction)
     }
 
-    /// Re-reads the notification permission (no prompt).
-    func refreshNotificationAuthorizationStatus() {
-        notificationService.refreshAuthorization(requestIfUndetermined: false)
-    }
-
     /// The sidebar's permission button: request again, or open System
     /// Settings when denied.
     func performNotificationPermissionAction() {
@@ -2116,11 +2097,6 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             lastKnownSessionStart[status.name] = status.since
         }
         set(\.sharingReport, report)
-    }
-
-    /// How long `id`'s session has been up, from its master's socket.
-    func sessionAge(of id: ClusterID, now: Date = Date()) -> TimeInterval? {
-        sharingReport.session(named: id.rawValue)?.since.map { now.timeIntervalSince($0) }
     }
 
     private func sessionDropped(_ session: ClusterSession, at date: Date) {

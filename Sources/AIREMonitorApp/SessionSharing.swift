@@ -249,12 +249,6 @@ enum SessionSharing {
         case unknown
     }
 
-    /// True when something accepts connections on the unix socket at
-    /// `path` (symlinks followed): a live master.
-    static func socketAnswers(_ path: String) -> Bool {
-        socketState(path) == .answers
-    }
-
     /// Connects to the unix socket at `path` (symlinks followed) and hangs
     /// up without a word, which is harmless to an OpenSSH mux master.
     static func socketState(_ path: String) -> SocketState {

@@ -141,7 +141,7 @@ struct SessionSharingTests {
         #expect(outcome.owned == [sandbox.file("ctl/aire.sock"): socket, sandbox.file("control/a.sock"): socket])
         #expect(outcome.sessions.first?.since != nil)
         // Riding the link reaches the master.
-        #expect(SessionSharing.socketAnswers(sandbox.file("control/a.sock")))
+        #expect(SessionSharing.socketState(sandbox.file("control/a.sock")) == .answers)
     }
 
     @Test("The user's own live master on an alias is never touched")
@@ -164,7 +164,7 @@ struct SessionSharingTests {
             share: true
         )
         #expect(SessionSharing.pathKind(theirs) == .socket)
-        #expect(SessionSharing.socketAnswers(theirs))
+        #expect(SessionSharing.socketState(theirs) == .answers)
         #expect(sandbox.readLink("control/theirs-link.sock") == theirs)
         for status in outcome.aliases {
             guard case .heldByOtherSession(let since) = status.state else {
@@ -222,7 +222,7 @@ struct SessionSharingTests {
         // Reconnect: same path, new master.
         sandbox.stop("ctl/aire-direct.sock")
         try sandbox.listen("ctl/aire-direct.sock")
-        #expect(SessionSharing.socketAnswers(sandbox.file("control/a.sock")))
+        #expect(SessionSharing.socketState(sandbox.file("control/a.sock")) == .answers)
 
         // Route change: a different socket; our link moves with it.
         let viaRash = try sandbox.listen("ctl/aire-rash.sock")
@@ -259,7 +259,7 @@ struct SessionSharingTests {
         #expect(SessionSharing.socketState(socket) == .answers)
         #expect(chmod(socket, 0) == 0)
         #expect(SessionSharing.socketState(socket) == .unknown, "a socket that cannot be opened may still have a master behind it")
-        #expect(!SessionSharing.socketAnswers(socket))
+        #expect(SessionSharing.socketState(socket) != .answers)
         #expect(chmod(socket, 0o600) == 0)
         sandbox.kill("ctl/aire-abc.sock")
         #expect(SessionSharing.socketState(socket) == .gone, "nothing listening: a dead master's leftover")
