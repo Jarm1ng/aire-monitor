@@ -407,6 +407,49 @@ struct AutoReconnectModelTests {
         try await waitUntil("live") { g.session(.aire).isLoggedIn }
         await settle()
         #expect(g.model.autoReconnect.budget.stop == .cancelled)
+
+        // Nor a decline that came after the attempt: AIRE charged, then the
+        // user's own push for Calder declined, then AIRE found live.
+        let d = try ReconnectHarness(away: true, start: at(2026, 12, 1, 14, 0))
+        defer { d.stop() }
+        try await d.start()
+        d.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .processFailed("verify failed"), duo: .approved)))
+        try await d.drop(.aire)
+        try await waitUntil("tried") { d.backend(.aire).loginCalls.count == 1 }
+        try await d.waitForChain()
+        #expect(d.model.autoReconnect.budget.unansweredInARow == 1)
+        d.clock.advance(60)
+        try await d.drop(.calder)
+        d.backend(.calder).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("declined"), duo: .declined)))
+        d.model.connect(.calder)
+        try await waitUntil("declined") { d.model.autoReconnect.budget.stop == .declined }
+        try await d.waitForChain()
+        d.clock.advance(60)
+        d.schedulers[.aire]!.fire()
+        try await waitUntil("AIRE live") { d.session(.aire).isLoggedIn }
+        await settle()
+        #expect(d.model.autoReconnect.budget.stop == .declined, "the decline stands")
+        d.clock.advance(3600)
+        d.model.considerAutomaticSignIn()
+        await settle()
+        #expect(d.backend(.calder).loginCalls.count == 1, "no automatic push after the decline")
+
+        // Nor for another identity: AIRE charged, the account edited, AIRE
+        // found live under the new one.
+        let e = try ReconnectHarness(away: true, start: at(2026, 12, 1, 14, 0))
+        defer { e.stop() }
+        try await e.start()
+        e.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("watchdog"), duo: .unanswered)))
+        try await e.drop(.aire)
+        try await waitUntil("tried") { e.backend(.aire).loginCalls.count == 1 }
+        try await e.waitForChain()
+        e.model.username = "someone-else"
+        await settle()
+        e.clock.advance(60)
+        e.schedulers[.aire]!.fire()
+        try await waitUntil("live") { e.session(.aire).isLoggedIn }
+        await settle()
+        #expect(e.model.autoReconnect.budget.unansweredInARow == 1, "another identity's session takes nothing back")
     }
 
     @Test("A session that drops again within 5 minutes of an automatic sign-in counts a strike, and the next push waits")

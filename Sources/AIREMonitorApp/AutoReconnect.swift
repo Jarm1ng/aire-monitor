@@ -1035,13 +1035,35 @@ struct AutoReconnectPolicy: Equatable {
         }
     }
 
-    /// A session came up soon after an automatic attempt that was counted
-    /// as a push not ending in a session (the helper was given up on, say,
-    /// during a slow verify): its push was approved after all, so it counts
-    /// as the approved success it was. A cancel still stands.
-    mutating func lateSuccess(_ id: ClusterID, at date: Date) {
-        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: budget)
-        budget.pushApproved()
+    /// An automatic attempt counted as a push that did not end in a
+    /// session (unanswered, not provably unsent, or approved with the
+    /// sign-in failing after it): when, the identity it signed in (its
+    /// control socket), and the budget just before and right after its
+    /// charge.
+    struct ChargedAttempt: Equatable, Sendable {
+        var at: Date
+        var identity: String
+        var budgetBefore: PushBudget
+        var budgetAfter: PushBudget
+    }
+
+    /// A session of the identity a charged attempt signed in came up soon
+    /// after it (the helper was given up on during a slow verify, say): its
+    /// push was approved after all. Exactly that attempt's charge is taken
+    /// back, and only while nothing has changed the budget since: another
+    /// strike, a decline, a cancel, a request blocked, a sign-in. A late
+    /// success never lifts or weakens anything but the strike (and the
+    /// pause it alone caused) of that attempt. A drop within
+    /// `quickRedropWindow` charges it again. Returns whether it took the
+    /// charge back.
+    @discardableResult
+    mutating func lateSuccess(_ id: ClusterID, of charge: ChargedAttempt, identity: String, at date: Date) -> Bool {
+        guard identity == charge.identity, budget == charge.budgetAfter else {
+            return false
+        }
+        budget = charge.budgetBefore
+        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: charge.budgetBefore)
+        return true
     }
 
     /// An automatic sign-in's helper was running when the app quit (or, found

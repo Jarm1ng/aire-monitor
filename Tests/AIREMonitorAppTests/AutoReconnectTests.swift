@@ -477,6 +477,89 @@ struct AutoReconnectTransitionTests {
         policy.record(outcome, for: id, automatic: true, at: date, duo: duo, mode: mode)
     }
 
+    /// An automatic attempt of `id` charged with `outcome`/`duo`, as the app
+    /// records it for a late success.
+    private func charged(_ policy: inout AutoReconnectPolicy, _ id: ClusterID, at date: Date, outcome: LoginOutcome = .failed,
+                         duo: DuoPush = .approved, identity: String = "aire-socket") -> AutoReconnectPolicy.ChargedAttempt {
+        policy.attemptStarted(id, at: date)
+        let before = policy.budget
+        policy.record(outcome, for: id, automatic: true, at: date, duo: duo, mode: .alsoWhileAway)
+        return AutoReconnectPolicy.ChargedAttempt(at: date, identity: identity, budgetBefore: before, budgetAfter: policy.budget)
+    }
+
+    @Test("A late success takes back exactly its attempt's charge, for the identity it signed in, and nothing once anything changed since")
+    func lateSuccessTakesBackOnlyItsCharge() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        let charge = charged(&policy, .aire, at: t0)
+        #expect(policy.budget.unansweredInARow == 1)
+        // Another identity (an edited account, a terminal's own sign-in):
+        // nothing.
+        var other = policy
+        let took1 = other.lateSuccess(.aire, of: charge, identity: "someone-else", at: t0.addingTimeInterval(60))
+        #expect(!took1)
+        #expect(other.budget == charge.budgetAfter)
+        // Nothing since: exactly the charge comes off; a quick drop puts it back.
+        var same = policy
+        let took2 = same.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(60))
+        #expect(took2)
+        #expect(same.budget == charge.budgetBefore)
+        same.sessionDropped(.aire, at: t0.addingTimeInterval(120))
+        #expect(same.budget.unansweredInARow == 1)
+        // A cancel since: it stands, nothing taken back.
+        var cancelled = policy
+        cancelled.userCancelledEverything(at: t0.addingTimeInterval(30))
+        let took3 = cancelled.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(60))
+        #expect(!took3)
+        #expect(cancelled.budget.stop == .cancelled)
+        #expect(cancelled.budget.unansweredInARow == 1)
+        // Another strike since: neither comes off.
+        var twice = policy
+        twice.sessionDropped(.calder, at: t0)
+        _ = charged(&twice, .calder, at: t0.addingTimeInterval(300), duo: .unanswered)
+        let took4 = twice.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(360))
+        #expect(!took4)
+        #expect(twice.budget.unansweredInARow == 2)
+        // The pause the charge alone caused (the third strike) goes with it.
+        var paused = AutoReconnectPolicy()
+        paused.sessionDropped(.aire, at: t0)
+        unansweredAt(&paused, t0)
+        unansweredAt(&paused, t0.addingTimeInterval(900))
+        let third = charged(&paused, .aire, at: t0.addingTimeInterval(3600), duo: .unanswered)
+        #expect(paused.budget.stop == .unanswered)
+        let took5 = paused.lateSuccess(.aire, of: third, identity: "aire-socket", at: t0.addingTimeInterval(3660))
+        #expect(took5)
+        #expect(paused.budget.stop == nil)
+        #expect(paused.budget.unansweredInARow == 2)
+    }
+
+    @Test("The review's sequence (away, R = 5): AIRE charged at 14:04, Calder declined at 14:09, AIRE found live at 14:11: the decline stands and Calder gets no push")
+    func lateSuccessNeverLiftsALaterDecline() {
+        let start = at(2026, 12, 1, 14, 0)
+        func ctx(_ minutes: Double) -> AutoReconnectPolicy.Context {
+            var context = away(start.addingTimeInterval(minutes * 60))
+            context.retryWait = 5 * 60
+            return context
+        }
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: start)
+        let aire = charged(&policy, .aire, at: start.addingTimeInterval(4 * 60))
+        policy.sessionDropped(.calder, at: start.addingTimeInterval(4 * 60))
+        #expect(policy.mayStartAutomaticPush(for: .calder, in: ctx(9)) == .allowed)
+        attempt(&policy, .calder, at: start.addingTimeInterval(9 * 60), outcome: .duoNotApproved, duo: .declined)
+        #expect(policy.budget.stop == .declined)
+        let took6 = policy.lateSuccess(.aire, of: aire, identity: "aire-socket", at: start.addingTimeInterval(11 * 60))
+        #expect(!took6)
+        #expect(policy.budget.stop == .declined)
+        for minutes: Double in [11, 12.5, 60, 1440] {
+            #expect(policy.mayStartAutomaticPush(for: .calder, in: ctx(minutes)) == .blocked(.budgetStopped(.declined), until: nil))
+        }
+    }
+
+    private func unansweredAt(_ policy: inout AutoReconnectPolicy, _ date: Date) {
+        attempt(&policy, .aire, at: date, outcome: .duoNotApproved, duo: .unanswered)
+    }
+
     @Test("A declined push (or one that ended for no known reason) stops every cluster until the user signs in")
     func declinedStops() {
         for evidence in [DuoPush.declined, .unknown] {

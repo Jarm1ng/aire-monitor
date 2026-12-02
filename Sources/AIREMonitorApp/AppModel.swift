@@ -240,9 +240,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// and a push must not go to whatever the fields hold now.
     private var dropIdentities: [ClusterID: String] = [:]
     /// Automatic attempts counted as a push that did not end in a session
-    /// (not a decline or a cancel), and when: a session found live soon
-    /// after was that push's success (`AutoReconnectPolicy.lateSuccess`).
-    private var chargedAutomaticAttempts: [ClusterID: Date] = [:]
+    /// (not a decline or a cancel): when, the identity, and what the charge
+    /// changed. A session of that identity found live soon after was that
+    /// push's success (`AutoReconnectPolicy.lateSuccess`).
+    private var chargedAutomaticAttempts: [ClusterID: AutoReconnectPolicy.ChargedAttempt] = [:]
     /// The password a read found after its sign-in had given up on it (the
     /// user answered the prompt late). Kept only for the very next
     /// automatic sign-in of that account, so "Allow" (rather than "Always
@@ -1174,6 +1175,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             if origin.isRequested {
                 reportRequested(id, Self.requestReportWord(outcome, duo: duo))
             }
+            // What the outcome's charge changes (a late success may take
+            // back exactly that).
+            let budgetBeforeOutcome = autoReconnect.budget
             switch origin {
             case .requested:
                 autoReconnect.recordRequested(
@@ -1201,7 +1205,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 chargedAutomaticAttempts[id] = nil
             case (_, .unanswered), (_, .unproven), (_, .approved):
                 if automatic {
-                    chargedAutomaticAttempts[id] = clock()
+                    chargedAutomaticAttempts[id] = AutoReconnectPolicy.ChargedAttempt(
+                        at: clock(),
+                        identity: session.settings(using: configuration).controlPath,
+                        budgetBefore: budgetBeforeOutcome,
+                        budgetAfter: autoReconnect.budget
+                    )
                 }
             default:
                 chargedAutomaticAttempts[id] = nil
@@ -2095,10 +2104,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         relaunchChecked.insert(session.id)
         lastDrops[session.id] = nil
         if let charged = chargedAutomaticAttempts.removeValue(forKey: session.id),
-           clock().timeIntervalSince(charged) <= AutoReconnectPolicy.lostAttemptAfter,
+           clock().timeIntervalSince(charged.at) <= AutoReconnectPolicy.lostAttemptAfter,
            !session.isLoggingIn {
-            Log.sharing.info("\(session.id.rawValue, privacy: .public): live soon after an automatic attempt counted as unanswered: its push was approved after all")
-            autoReconnect.lateSuccess(session.id, at: clock())
+            if autoReconnect.lateSuccess(session.id, of: charged, identity: live.controlPath, at: clock()) {
+                Log.sharing.info("\(session.id.rawValue, privacy: .public): live soon after an automatic attempt counted as unanswered: its push was approved after all, and its strike is taken back")
+            } else {
+                Log.sharing.info("\(session.id.rawValue, privacy: .public): live soon after an automatic attempt counted as unanswered, but another identity or something since: nothing taken back")
+            }
         }
         autoReconnect.forget(session.id)
         intents[session.id.rawValue] = AutoConnectState.Intent(
