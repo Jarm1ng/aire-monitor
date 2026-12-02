@@ -714,30 +714,6 @@ private struct OverviewCardPlaceholder<Action: View>: View {
     }
 }
 
-// MARK: - Meters
-
-/// One pool's GPUs split into idle (startable), in use, stranded,
-/// unavailable and unknown, in the shared capacity colours. Shared by the
-/// overview tiles and the menu bar's GPU rows, so a pool looks the same on
-/// both.
-struct GPUPoolMeter: View {
-    let pool: GPUPool
-    var height: CGFloat = MeterSize.primary
-
-    nonisolated static func segments(_ pool: GPUPool) -> [MeterSegment] {
-        [
-            MeterSegment(id: "Idle", value: pool.idle, color: AppColor.idle),
-            MeterSegment(id: "In use", value: pool.allocated, color: AppColor.inUse),
-            MeterSegment(id: "Stranded", value: pool.stranded, color: AppColor.stranded),
-            .unavailable(value: pool.unavailable),
-            MeterSegment(id: "Unknown", value: pool.unknown, color: AppColor.unknown)
-        ]
-    }
-
-    var body: some View {
-        SegmentedMeter(segments: Self.segments(pool), height: height)
-    }
-}
 
 // MARK: - Layouts
 
