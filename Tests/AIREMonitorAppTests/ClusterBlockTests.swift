@@ -65,3 +65,17 @@ struct ClusterBlockTests {
         #expect(block.jobsText == "0 running · 0 pending")
     }
 }
+
+@Suite("Test defaults suites")
+struct TestDefaultsSuiteTests {
+    @Test("Only a harness's own hpc-monitor-tests-<UUID> plist is ever removed")
+    func onlyOwnFiles() {
+        let name = TestDefaultsSuite.makeName()
+        #expect(TestDefaultsSuite.isTestSuite(name))
+        #expect(TestDefaultsSuite.file(for: name)?.lastPathComponent == "\(name).plist")
+        #expect(TestDefaultsSuite.file(for: name)?.deletingLastPathComponent().path.hasSuffix("/Library/Preferences") == true)
+        for other in ["local.aire.monitor", "AIREMonitorApp", "local.aire.desktop-widget", "hpc-monitor-tests-", "hpc-monitor-tests-../x", "hpc-monitor-soak-\(UUID().uuidString)", name + ".plist", " " + name] {
+            #expect(TestDefaultsSuite.file(for: other) == nil, "\(other)")
+        }
+    }
+}

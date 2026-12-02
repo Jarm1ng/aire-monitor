@@ -320,9 +320,9 @@ struct PerformanceSoakTests {
                 now: { clock.now }
             ))
         }
-        let suite = "hpc-monitor-soak-\(UUID().uuidString)"
+        let suite = TestDefaultsSuite.makeName()
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        defer { TestDefaultsSuite.remove(suite) }
         var preferences = AppPreferences()
         preferences.username = testUsername
         let channel = root.url.appendingPathComponent("app-state", isDirectory: true)

@@ -9,7 +9,7 @@ import Testing
 @MainActor
 final class ModelHarness {
     let root: TemporaryProjectRoot
-    let suiteName = "hpc-monitor-tests-\(UUID().uuidString)"
+    let suiteName = TestDefaultsSuite.makeName()
     let defaults: UserDefaults
     let credentials: FakeCredentialStore
     let poster = FakeNotificationPoster()
@@ -70,7 +70,7 @@ final class ModelHarness {
     }
 
     deinit {
-        UserDefaults().removePersistentDomain(forName: suiteName)
+        TestDefaultsSuite.remove(suiteName)
         root.remove()
     }
 }
