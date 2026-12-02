@@ -891,6 +891,29 @@ struct AutoReconnectModelTests {
         #expect(third.backend(.calder).loginCalls.isEmpty)
     }
 
+    @Test("A record with intents but no run heartbeat (an older build wrote it) counts no drop at launch")
+    func intentsWithoutHeartbeat() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        try await waitUntil("intents written") { AutoConnectStore(projectRoot: root.path).load().intents.count == 2 }
+        first.stop()
+        // As a build from before the heartbeat writes it.
+        var state = AutoConnectStore(projectRoot: root.path).load()
+        state.lastRunAt = nil
+        let second = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 11, 0), live: false)
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        await settle()
+        #expect(second.model.lastDrops.isEmpty, "no drop counted at launch")
+        #expect(second.backend(.aire).loginCalls.isEmpty && second.backend(.calder).loginCalls.isEmpty)
+        try await waitUntil("the stale intents gone from the record, the heartbeat written") {
+            let saved = AutoConnectStore(projectRoot: root.path).load()
+            return saved.intents.isEmpty && saved.lastRunAt != nil
+        }
+    }
+
     @Test("Relaunch: a route changed since then means no drop")
     func relaunchOtherRoute() async throws {
         let root = try TemporaryProjectRoot()
@@ -898,6 +921,8 @@ struct AutoReconnectModelTests {
         var state = AutoConnectState()
         state.intents["aire"] = .init(route: .rashJump, username: testUsername, signedInAt: at(2026, 12, 1, 9, 0), droppedAt: nil)
         state.intents["calder"] = .init(route: .directVPN, username: "someone-else", signedInAt: at(2026, 12, 1, 9, 0), droppedAt: nil)
+        // Trusted (this build's heartbeat): the route alone rules it out.
+        state.lastRunAt = Date()
         let h = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 10, 0), route: .directVPN, live: false)
         defer { h.stop() }
         try await h.start(expectLive: false)
@@ -1298,6 +1323,8 @@ struct AutoReconnectReviewTests {
         defer { root.remove() }
         var state = AutoConnectState()
         state.intents["aire"] = .init(route: .directVPN, username: testUsername, signedInAt: at(2026, 12, 1, 9, 0), droppedAt: nil, controlPath: "/elsewhere/aire.sock")
+        // Trusted (this build's heartbeat): the socket alone rules it out.
+        state.lastRunAt = Date()
         let h = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 10, 0), live: false)
         defer { h.stop() }
         try await h.start(expectLive: false)

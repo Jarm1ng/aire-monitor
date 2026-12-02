@@ -415,13 +415,22 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         autoReconnect = policy
         intents = autoConnectState.intents
-        if let lastRun = autoConnectState.lastRunAt,
-           !autoConnectState.intents.isEmpty,
-           AutoConnectState.anotherAppRan(since: lastRun, projectRoot: projectRoot) {
-            // Another build ran here since (a rollback): what it left signed
-            // in or signed out is unknown, so these intents count nothing.
-            Log.sharing.info("Another build of the app ran since this one last did: the clusters left signed in then count as no drop")
-            intents = [:]
+        if !autoConnectState.intents.isEmpty {
+            if let lastRun = autoConnectState.lastRunAt {
+                if AutoConnectState.anotherAppRan(since: lastRun, projectRoot: projectRoot) {
+                    // Another build ran here since (a rollback): what it
+                    // left signed in or signed out is unknown, so these
+                    // intents count nothing.
+                    Log.sharing.info("Another build of the app ran since this one last did: the clusters left signed in then count as no drop")
+                    intents = [:]
+                }
+            } else {
+                // No heartbeat: an older build wrote them (one from before
+                // the heartbeat existed). When it last ran, and what ran
+                // since, is unknown, so they count nothing either.
+                Log.sharing.info("The record has no run heartbeat (an older build wrote it): the clusters left signed in then count as no drop")
+                intents = [:]
+            }
         }
         lastRunAt = autoConnectState.lastRunAt
         keychainDenied = autoConnectState.keychainDenied
