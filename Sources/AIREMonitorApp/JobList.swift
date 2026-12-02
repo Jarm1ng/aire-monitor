@@ -1,0 +1,581 @@
+import Foundation
+import HPCCore
+
+// The rules behind the one job list (a cluster's Jobs page and the
+// overview's "My jobs"): what each row says, its sections, its orders, the
+// filter, which columns fit, and the summary line above it. Pure values and
+// functions, so every rule is unit-tested; the views only lay them out.
+
+// MARK: - Row
+
+/// One job as a list row. Built once per render from the snapshot, with the
+/// times that order the list read once, as absolute dates: the order then
+/// never shifts as the clock moves, only the texts do.
+struct JobListItem: Identifiable, Equatable, Sendable {
+    let clusterID: ClusterID
+    /// The cluster's display name, for the overview's cluster column.
+    let clusterName: String
+    /// The cluster's place in the catalogue, the last tie-break of a list
+    /// that mixes clusters.
+    let clusterOrder: Int
+    let row: JobRow
+    /// The latest usage sample of a job on nodes (nil when not sampled).
+    let usage: JobUsageFigures?
+    /// Running: when it reaches its time limit (Slurm's end time, or the
+    /// limit left at collection time).
+    let endDate: Date?
+    /// Pending: when it was submitted.
+    let submitDate: Date?
+    /// Running: elapsed and limit as of the snapshot.
+    let walltime: JobWalltime?
+
+    var job: Job { row.job }
+
+    /// Unique across clusters: Slurm ids are only unique within one.
+    var id: String { JobListItem.id(clusterID: clusterID, jobID: row.job.jobId) }
+
+    static func id(clusterID: ClusterID, jobID: String) -> String {
+        "\(clusterID.rawValue):\(jobID)"
+    }
+
+    init(
+        row: JobRow,
+        clusterID: ClusterID,
+        clusterName: String,
+        clusterOrder: Int = 0,
+        usage: JobUsageSummary? = nil,
+        collectedAt: Date? = nil
+    ) {
+        self.row = row
+        self.clusterID = clusterID
+        self.clusterName = clusterName
+        self.clusterOrder = clusterOrder
+        let job = row.job
+        let onNodes = row.state.occupiesNodes
+        self.usage = onNodes ? usage.map(JobUsageFigures.init) : nil
+        submitDate = job.submitTime.flatMap(SlurmTimestamp.parse)
+        if onNodes {
+            let walltime = JobWalltime(elapsed: job.elapsed, limit: job.timeLimit)
+            self.walltime = walltime
+            // For a job on nodes Slurm's EndTime is start + limit. Without
+            // it, the limit left when the snapshot was taken.
+            if let end = job.endTime.flatMap(SlurmTimestamp.parse) {
+                endDate = end
+            } else if let collectedAt, let remaining = walltime.remainingSeconds {
+                endDate = collectedAt.addingTimeInterval(TimeInterval(remaining))
+            } else {
+                endDate = nil
+            }
+        } else {
+            walltime = nil
+            endDate = nil
+        }
+    }
+
+    /// Items for one cluster's jobs, in the shared display order.
+    static func items(
+        for jobs: [Job],
+        profile: ClusterProfile,
+        clusterOrder: Int = 0,
+        usage: [String: JobUsageSummary] = [:],
+        collectedAt: Date? = nil
+    ) -> [JobListItem] {
+        JobRow.rows(for: jobs, profile: profile).map { row in
+            JobListItem(
+                row: row,
+                clusterID: profile.id,
+                clusterName: profile.displayName,
+                clusterOrder: clusterOrder,
+                usage: usage[row.job.jobId],
+                collectedAt: collectedAt
+            )
+        }
+    }
+
+    var section: JobListSection.Kind {
+        JobListSection.Kind(row)
+    }
+
+    /// "Running", "Pending", "Held", "Completing": Slurm's state, except
+    /// that a held job reads "Held" (it will not start until released).
+    var stateWord: String { row.statusText }
+
+    /// Where it runs ("gpu · gpu003"), or why it waits.
+    var placeText: String {
+        if row.state.occupiesNodes || row.reason == nil {
+            return [row.job.partition, row.nodeListText]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+        }
+        return row.reason?.explanation ?? row.job.partition
+    }
+
+    /// "Waiting 2 h 05" since submission, for a queued job.
+    func waitedText(now: Date) -> String? {
+        guard row.state.isPending, let submitDate else {
+            return nil
+        }
+        return "waiting " + JobListFormat.duration(seconds: Int(now.timeIntervalSince(submitDate)))
+    }
+}
+
+/// Elapsed time against the limit for a job on nodes: the row's 4 pt meter
+/// and "23 h 21 of 1 day".
+struct JobWalltime: Equatable, Sendable {
+    let elapsedSeconds: Int?
+    /// nil for no limit ("infinite") or an unreadable one.
+    let limitSeconds: Int?
+    let limitText: String
+
+    /// From this share of the limit on, the meter and text take the warning
+    /// colour: the job is close to being killed.
+    static let warningFraction = 0.9
+
+    init(elapsed: String, limit: String) {
+        elapsedSeconds = slurmElapsedSeconds(elapsed)
+        let seconds = slurmDurationSeconds(limit)
+        limitSeconds = seconds.flatMap { $0 > 0 ? $0 : nil }
+        limitText = formatSlurmTimeLimit(limit)
+    }
+
+    /// 0...1; nil without both figures.
+    var fraction: Double? {
+        guard let elapsedSeconds, let limitSeconds else {
+            return nil
+        }
+        return min(max(Double(elapsedSeconds) / Double(limitSeconds), 0), 1)
+    }
+
+    var isNearLimit: Bool {
+        (fraction ?? 0) >= Self.warningFraction
+    }
+
+    var remainingSeconds: Int? {
+        guard let elapsedSeconds, let limitSeconds else {
+            return nil
+        }
+        return max(limitSeconds - elapsedSeconds, 0)
+    }
+
+    /// "23 h 21 of 1 day"; "5 min · no limit" for a job without one.
+    var text: String {
+        let elapsed = elapsedSeconds.map { JobListFormat.duration(seconds: $0) } ?? missingValuePlaceholder
+        if limitSeconds == nil {
+            return limitText == missingValuePlaceholder ? elapsed : "\(elapsed) · \(limitText)"
+        }
+        return "\(elapsed) of \(limitText)"
+    }
+}
+
+/// The last usage sample as the row's three small figures.
+struct JobUsageFigures: Equatable, Sendable {
+    /// 0...100, nil for a job with no GPU figure.
+    let gpuPercent: Double?
+    /// Busy CPUs over allocated, 0...100 (capped).
+    let cpuPercent: Double?
+    /// Memory against the job's limit, 0...100.
+    let memoryPercent: Double?
+    let sampledAt: Date
+
+    init(_ summary: JobUsageSummary) {
+        gpuPercent = summary.meanGPUUtilization
+        cpuPercent = summary.cpuFraction.map { min($0, 1) * 100 }
+        memoryPercent = summary.memoryFraction.map { $0 * 100 }
+        sampledAt = summary.sampledAt
+    }
+
+    init(gpuPercent: Double?, cpuPercent: Double?, memoryPercent: Double?, sampledAt: Date = Date(timeIntervalSince1970: 0)) {
+        self.gpuPercent = gpuPercent
+        self.cpuPercent = cpuPercent
+        self.memoryPercent = memoryPercent
+        self.sampledAt = sampledAt
+    }
+
+    /// The figure the Usage column sorts by: GPU utilisation, or CPU for a
+    /// job with no GPU figure.
+    var sortValue: Double? {
+        gpuPercent ?? cpuPercent
+    }
+
+    static func text(_ percent: Double?) -> String {
+        percent.map { "\(Int($0.rounded()))%" } ?? missingValuePlaceholder
+    }
+}
+
+// MARK: - Sections
+
+/// A section of the list: Running, then Pending (held jobs at its end),
+/// then Other (suspended, finishing or unknown states) when there are any.
+struct JobListSection: Identifiable, Equatable {
+    enum Kind: Int, CaseIterable, Sendable {
+        case running
+        case pending
+        case other
+
+        init(_ row: JobRow) {
+            if row.state.occupiesNodes {
+                self = .running
+            } else if row.state.isPending {
+                self = .pending
+            } else {
+                self = .other
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .running: return "Running"
+            case .pending: return "Pending"
+            case .other: return "Other"
+            }
+        }
+    }
+
+    let kind: Kind
+    let items: [JobListItem]
+
+    var id: Kind { kind }
+    var title: String { kind.title }
+
+    /// Jobs the section stands for: array remainders count as their
+    /// queued tasks.
+    var jobCount: Int {
+        items.reduce(0) { $0 + $1.row.multiplicity }
+    }
+
+    /// The header's count: "3", or "61 in 2 rows" when array remainders
+    /// stand for many jobs.
+    var countText: String {
+        let jobs = jobCount
+        return jobs == items.count ? "\(jobs)" : "\(groupedNumber(jobs)) in \(pluralized(items.count, "row"))"
+    }
+
+    /// The sections in display order, each sorted, empty ones left out.
+    static func sections(_ items: [JobListItem], sort: JobListSort = .default, filter: String = "") -> [JobListSection] {
+        let query = JobListFilter(filter)
+        let shown = items.filter(query.matches)
+        return Kind.allCases.compactMap { kind in
+            let members = shown.filter { $0.section == kind }
+            guard !members.isEmpty else {
+                return nil
+            }
+            return JobListSection(kind: kind, items: sort.sorted(members, in: kind))
+        }
+    }
+}
+
+// MARK: - Columns
+
+/// The list's columns, in the order they stand. Usage only appears while
+/// job sampling is on; Cluster only in the overview's list across clusters.
+enum JobListColumn: String, CaseIterable, Identifiable, Sendable {
+    case state
+    case cluster
+    case job
+    case place
+    case time
+    case usage
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .state: return "State"
+        case .cluster: return "Cluster"
+        case .job: return "Job"
+        case .place: return "Where"
+        case .time: return "Time"
+        case .usage: return "GPU · CPU · Mem"
+        }
+    }
+
+    /// Fixed widths; the Job column takes what is left, never less than
+    /// its minimum.
+    var width: CGFloat {
+        switch self {
+        case .state: return 92
+        case .cluster: return 76
+        case .job: return 150
+        case .place: return 150
+        case .time: return 156
+        case .usage: return 132
+        }
+    }
+
+    /// The order columns leave the list when it gets narrow: usage first,
+    /// then where the job runs. State, cluster, job and time always stay.
+    static let dropOrder: [JobListColumn] = [.usage, .place]
+
+    /// Space between columns, and inside a row on either side.
+    static let spacing: CGFloat = 12
+    static let rowInset: CGFloat = 8
+
+    /// The columns that fit `width`: every column wanted, then dropping
+    /// `dropOrder` one by one until the minimum widths fit.
+    static func visible(forWidth width: CGFloat, showsUsage: Bool, showsCluster: Bool) -> [JobListColumn] {
+        var columns = allCases.filter { column in
+            switch column {
+            case .usage: return showsUsage
+            case .cluster: return showsCluster
+            default: return true
+            }
+        }
+        for candidate in dropOrder where requiredWidth(columns) > width {
+            columns.removeAll { $0 == candidate }
+        }
+        return columns
+    }
+
+    /// The narrowest a row of these columns can be.
+    static func requiredWidth(_ columns: [JobListColumn]) -> CGFloat {
+        let widths = columns.reduce(0) { $0 + $1.width }
+        let gaps = CGFloat(max(columns.count - 1, 0)) * spacing
+        return widths + gaps + 2 * rowInset
+    }
+}
+
+// MARK: - Sorting
+
+/// How the list is ordered. The default reads the queue as it moves: the
+/// running jobs that end soonest first, then the pending jobs that have
+/// waited longest. A header click sorts by that column; a second click on
+/// it reverses. Sections are sorted on their own, so a sort never mixes
+/// running and pending jobs.
+struct JobListSort: Equatable, Sendable {
+    var column: JobListColumn
+    var ascending: Bool
+
+    static let `default` = JobListSort(column: .time, ascending: true)
+
+    /// A header click: the same column flips direction, another column
+    /// starts ascending.
+    func toggled(_ clicked: JobListColumn) -> JobListSort {
+        if clicked == column {
+            return JobListSort(column: column, ascending: !ascending)
+        }
+        return JobListSort(column: clicked, ascending: true)
+    }
+
+    /// `items` (one section) in this order. A row missing the column's key
+    /// (no end time, no usage sample) goes last in either direction; ties
+    /// fall back to the default order, then the cluster and the job id, so
+    /// the order is total and stable.
+    func sorted(_ items: [JobListItem], in kind: JobListSection.Kind) -> [JobListItem] {
+        items.sorted { lhs, rhs in
+            if let decided = Self.decide(lhs, rhs, by: column, ascending: ascending, in: kind) {
+                return decided
+            }
+            if column != .time, let decided = Self.decide(lhs, rhs, by: .time, ascending: true, in: kind) {
+                return decided
+            }
+            return Self.tieBreak(lhs, rhs)
+        }
+    }
+
+    /// Whether `lhs` goes before `rhs` by `column` alone; nil on a tie.
+    private static func decide(_ lhs: JobListItem, _ rhs: JobListItem, by column: JobListColumn, ascending: Bool, in kind: JobListSection.Kind) -> Bool? {
+        let leftMissing = isMissing(lhs, column, in: kind)
+        let rightMissing = isMissing(rhs, column, in: kind)
+        if leftMissing != rightMissing {
+            return rightMissing
+        }
+        guard !leftMissing else {
+            return nil
+        }
+        switch compare(lhs, rhs, by: column, in: kind) {
+        case .orderedAscending: return ascending
+        case .orderedDescending: return !ascending
+        case .orderedSame: return nil
+        }
+    }
+
+    private static func isMissing(_ item: JobListItem, _ column: JobListColumn, in kind: JobListSection.Kind) -> Bool {
+        switch column {
+        case .time:
+            switch kind {
+            case .running: return item.endDate == nil
+            case .pending: return item.submitDate == nil
+            case .other: return false
+            }
+        case .usage:
+            return item.usage?.sortValue == nil
+        case .state, .cluster, .job, .place:
+            return false
+        }
+    }
+
+    /// Ascending by `column`, both keys present.
+    private static func compare(_ lhs: JobListItem, _ rhs: JobListItem, by column: JobListColumn, in kind: JobListSection.Kind) -> ComparisonResult {
+        switch column {
+        case .state:
+            return compare(jobDisplayRank(lhs.job), jobDisplayRank(rhs.job))
+                .then(lhs.stateWord.localizedStandardCompare(rhs.stateWord))
+        case .cluster:
+            return compare(lhs.clusterOrder, rhs.clusterOrder)
+        case .job:
+            return lhs.job.name.localizedStandardCompare(rhs.job.name)
+        case .place:
+            return lhs.placeText.localizedStandardCompare(rhs.placeText)
+        case .time:
+            switch kind {
+            case .running:
+                // Soonest end first.
+                return compare(lhs.endDate ?? .distantFuture, rhs.endDate ?? .distantFuture)
+            case .pending:
+                // Jobs that can start before held ones, then the longest
+                // waiting (earliest submitted) first.
+                return compare(lhs.row.isHeld ? 1 : 0, rhs.row.isHeld ? 1 : 0)
+                    .then(compare(lhs.submitDate ?? .distantFuture, rhs.submitDate ?? .distantFuture))
+            case .other:
+                return .orderedSame
+            }
+        case .usage:
+            return compare(lhs.usage?.sortValue ?? 0, rhs.usage?.sortValue ?? 0)
+        }
+    }
+
+    private static func compare<T: Comparable>(_ lhs: T, _ rhs: T) -> ComparisonResult {
+        lhs < rhs ? .orderedAscending : (lhs > rhs ? .orderedDescending : .orderedSame)
+    }
+
+    /// Cluster order, then job id in natural order (9 before 10).
+    private static func tieBreak(_ lhs: JobListItem, _ rhs: JobListItem) -> Bool {
+        if lhs.clusterOrder != rhs.clusterOrder {
+            return lhs.clusterOrder < rhs.clusterOrder
+        }
+        if lhs.clusterID != rhs.clusterID {
+            return lhs.clusterID.rawValue < rhs.clusterID.rawValue
+        }
+        return lhs.job.jobId.localizedStandardCompare(rhs.job.jobId) == .orderedAscending
+    }
+}
+
+private extension ComparisonResult {
+    /// This result, or `next` when this one is a tie.
+    func then(_ next: @autoclosure () -> ComparisonResult) -> ComparisonResult {
+        self == .orderedSame ? next() : self
+    }
+}
+
+// MARK: - Filter
+
+/// The tab row's filter: every word must appear in the job's name, id,
+/// partition or state (case and accents ignored), so "gpu run" finds the
+/// running jobs on gpu partitions.
+struct JobListFilter: Equatable, Sendable {
+    let words: [String]
+
+    init(_ text: String) {
+        words = text
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { Self.fold(String($0)) }
+            .filter { !$0.isEmpty }
+    }
+
+    var isEmpty: Bool { words.isEmpty }
+
+    func matches(_ item: JobListItem) -> Bool {
+        guard !words.isEmpty else {
+            return true
+        }
+        let job = item.job
+        let haystack = [job.name, job.jobId, job.displayJobID, job.partition, item.stateWord, job.state]
+            .map(Self.fold)
+        return words.allSatisfy { word in
+            haystack.contains { $0.contains(word) }
+        }
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+}
+
+// MARK: - Summary line
+
+/// The line above the list: Running, Pending (and Held when any), the GPUs
+/// the running jobs hold, and when the first of them reaches its limit.
+/// Held jobs are counted apart from pending ones, as on every surface
+/// (HPCCore `JobQueueCounts`).
+struct JobsSummaryLine: Equatable, Sendable {
+    let counts: JobQueueCounts
+    /// GPUs held by running jobs, per model, most first ("" for untyped
+    /// requests). Models are never added together.
+    let gpusHeld: [GPUHolding]
+    /// The running job that reaches its limit first.
+    let soonestEnd: Date?
+    let soonestEndJobName: String?
+
+    struct GPUHolding: Equatable, Sendable {
+        let model: String
+        let count: Int
+    }
+
+    init(items: [JobListItem]) {
+        counts = JobQueueCounts(jobs: items.map(\.job))
+        var byModel: [String: Int] = [:]
+        var soonest: JobListItem?
+        for item in items where item.row.state.occupiesNodes {
+            if item.row.gpuCount > 0 {
+                byModel[item.row.gpu?.modelDisplayName ?? "", default: 0] += item.row.gpuCount
+            }
+            if let end = item.endDate, end < (soonest?.endDate ?? .distantFuture) {
+                soonest = item
+            }
+        }
+        gpusHeld = byModel
+            .map { GPUHolding(model: $0.key, count: $0.value) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.model < $1.model }
+        soonestEnd = soonest?.endDate
+        soonestEndJobName = soonest?.job.name
+    }
+
+    /// "4", or "2 + 1" with several models (labelled in `gpuLabel`).
+    var gpuFigure: String {
+        gpusHeld.isEmpty ? "0" : gpusHeld.map { "\($0.count)" }.joined(separator: " + ")
+    }
+
+    /// "H200 GPUs held", "H200 + L40 GPUs held", "GPUs held".
+    var gpuLabel: String {
+        let models = gpusHeld.map(\.model).filter { !$0.isEmpty }
+        guard models.count == gpusHeld.count, !models.isEmpty else {
+            return "GPUs held"
+        }
+        return models.joined(separator: " + ") + " GPUs held"
+    }
+
+    /// "in 37 min", "in 2 h 05", "now" once the time has passed; the
+    /// placeholder without a running job with a limit.
+    func soonestEndFigure(now: Date) -> String {
+        guard let soonestEnd else {
+            return missingValuePlaceholder
+        }
+        let seconds = Int(soonestEnd.timeIntervalSince(now))
+        return seconds < 60 ? "now" : "in " + JobListFormat.duration(seconds: seconds)
+    }
+}
+
+// MARK: - Wording
+
+enum JobListFormat {
+    /// A compact duration for rows and figures: "45 s", "37 min",
+    /// "23 h 21" (hours and minutes), "1 day 4 h", "3 days".
+    static func duration(seconds total: Int) -> String {
+        let total = max(total, 0)
+        if total < 60 {
+            return "\(total) s"
+        }
+        let days = total / 86_400
+        let hours = total % 86_400 / 3600
+        let minutes = total % 3600 / 60
+        if days > 0 {
+            let dayText = days == 1 ? "1 day" : "\(days) days"
+            return hours > 0 ? "\(dayText) \(hours) h" : dayText
+        }
+        if hours > 0 {
+            return minutes > 0 ? String(format: "%d h %02d", hours, minutes) : "\(hours) h"
+        }
+        return "\(minutes) min"
+    }
+}
