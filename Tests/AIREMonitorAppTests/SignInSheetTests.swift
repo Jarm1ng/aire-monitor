@@ -226,6 +226,33 @@ struct SignInFlowTests {
         #expect(harness.model.password.isEmpty)
     }
 
+    @Test("From the sheet, clusters that are all live are replaced only after asking, once the sheet has closed")
+    func sheetThenConfirmation() throws {
+        let harness = try ModelHarness()
+        for id in [ClusterID.aire, .calder] {
+            harness.session(id).installPreviewState(snapshot: makeSnapshot(cluster: id), isLoggedIn: true)
+        }
+        let flow = SignInFlow(model: harness.model)
+        flow.signInWithAnotherAccount()
+        harness.model.password = "typed-password"
+        flow.submit(try #require(flow.sheet))
+        #expect(flow.sheet == nil)
+        #expect(flow.confirmation == nil, "never over the closing sheet")
+        #expect(harness.model.password == "typed-password", "kept for the answer")
+
+        flow.sheetDismissed()
+        #expect(flow.confirmation?.kind == .reconnect)
+        #expect(flow.confirmation?.clusterIDs == [.aire, .calder])
+        #expect(!harness.model.isAnyLoginActive, "nothing replaced before the answer")
+
+        // The dialog's Cancel: the binding clears it, then the flow forgets
+        // what was typed.
+        flow.confirmation = nil
+        flow.dialogCancelled()
+        #expect(harness.model.password.isEmpty)
+        #expect(harness.backend(.aire).loginCalls.isEmpty)
+    }
+
     @Test("Connect to clusters that are all live only asks to replace them")
     func connectToLiveAsksFirst() async throws {
         let harness = try ModelHarness(credentials: FakeCredentialStore(items: [sharedAccount: "saved-password"]))

@@ -67,7 +67,7 @@ struct ContentView: View {
         }
         .frame(minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumContentHeight)
         .environment(\.signInFlow, signInFlow)
-        .sheet(item: $signInFlow.sheet) { request in
+        .sheet(item: $signInFlow.sheet, onDismiss: { signInFlow.sheetDismissed() }) { request in
             SignInSheet(
                 model: model,
                 request: request,

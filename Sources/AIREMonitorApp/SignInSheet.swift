@@ -185,6 +185,9 @@ struct SignInSheetRequest: Identifiable {
 final class SignInFlow: ObservableObject {
     @Published var sheet: SignInSheetRequest?
     @Published var confirmation: SessionActionConfirmation?
+    /// A confirmation the sheet's Connect handed back: asked once the sheet
+    /// has gone (`sheetDismissed()`), never over it.
+    private(set) var confirmationAfterSheet: SessionActionConfirmation?
 
     private let model: AppModel
 
@@ -246,9 +249,10 @@ final class SignInFlow: ObservableObject {
         switch request.action {
         case .signIn(let ids):
             if let confirmation = model.signInOrConfirm(ids ?? model.connectTargets) {
-                // Every target is live: replacing them asks first, and the
-                // typed password waits in the field for the answer.
-                self.confirmation = confirmation
+                // Every target is live: replacing them asks first, once the
+                // sheet has closed, and the typed password waits in the
+                // field for the answer.
+                confirmationAfterSheet = confirmation
                 return
             }
         case .confirmed(let confirmation):
@@ -259,8 +263,19 @@ final class SignInFlow: ObservableObject {
 
     func cancel() {
         sheet = nil
+        confirmationAfterSheet = nil
         model.dismissPasswordRefusal()
         clearTypedPassword()
+    }
+
+    /// The sheet has closed (its `onDismiss`): the confirmation its Connect
+    /// handed back, if any, is asked now.
+    func sheetDismissed() {
+        guard sheet == nil, let pending = confirmationAfterSheet else {
+            return
+        }
+        confirmationAfterSheet = nil
+        confirmation = pending
     }
 
     /// A sign-in the user started was refused for its password: the sheet
@@ -273,7 +288,7 @@ final class SignInFlow: ObservableObject {
     /// The sign-in read the typed password when it was queued; the field
     /// does not keep it once the sheet and its dialog are closed.
     private func clearTypedPassword() {
-        if sheet == nil, confirmation == nil {
+        if sheet == nil, confirmation == nil, confirmationAfterSheet == nil {
             model.password = ""
         }
     }
