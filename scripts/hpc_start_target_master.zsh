@@ -27,6 +27,16 @@
 #   HPC_FORCE_RELOGIN      "1" replaces this cluster's master even if it still
 #                          works (default: reuse a healthy one, and leave one
 #                          that does not answer end to end running; exit 5)
+#   HPC_KEEP_LIVE_MASTERS  "1" (the app's unattended sign-ins) replaces, or
+#                          cleans up after, this cluster's master ONLY when
+#                          it is proven gone (hpc_master_proven_gone in
+#                          hpc_ssh_common.zsh: its socket absent or refusing
+#                          connections, and no process that is its master).
+#                          Any other failed check (a broken ~/.ssh/config, a
+#                          timeout, a process that may still be its master)
+#                          exits 5 and touches nothing, before any password
+#                          is handed over. It wins over HPC_FORCE_RELOGIN.
+#                          Without it, nothing changes
 #   HPC_REUSE_ONLY         "1" adopts a healthy existing master and otherwise
 #                          exits 4 without touching anything: no password
 #                          needed, no teardown, no Duo. Also retires what
@@ -45,6 +55,9 @@
 #   HPC_VERIFY_TIMEOUT     seconds to wait for the new master to verify (default 90)
 #   HPC_SSH_VERBOSE        "1" adds -vv to the master's ssh log
 #   HPC_DEBUG              "1" enables the redacted askpass prompt log
+#   HPC_REPORT_DUO         "1" adds one "HPC-DUO:" line to stdout (below).
+#                          Without it the output is exactly what it was
+#                          before the line existed
 #
 # The password is read from the first line of stdin when stdin is not a
 # terminal; HPC_PASSWORD is accepted as a legacy fallback. Every password
@@ -64,15 +77,31 @@
 # A "waiting for Duo approval" line is printed only once the server has
 # actually asked for Duo, never while ssh is still connecting.
 #
+# With HPC_REPORT_DUO=1, the last stdout line before the exit says whether
+# this run asked Duo for a push and how that ended (the app's push budget
+# for automatic sign-ins relies on it):
+#   HPC-DUO: <outcome> (<label>)
+#   none        no Duo prompt was answered, so this run requested no push
+#   approved    a push was requested and Duo approved it
+#   declined    Duo reported the push as denied
+#   unanswered  the push expired, or the wait for it ended first (HPC_TIMEOUT,
+#               or the connection was lost while waiting)
+#   unknown     a push was, or may have been, requested, and nothing tells
+#               how it ended
+# Exit codes and every other line are the same with or without it.
+#
 # Exit codes:
 #   0    connected (a new master, or a healthy existing one reused)
-#   2    configuration error (missing variable, helper or password)
+#   2    configuration error (missing variable, helper or password), or the
+#        per-login record file cannot be written (nothing was sent)
 #   3    HPC_USE_JUMP_HOST=1 but the shared jump master is not running
 #   4    HPC_REUSE_ONLY=1 and there is no healthy master to reuse
 #   5    without HPC_FORCE_RELOGIN=1: a master answers on this cluster's
 #        socket, but the read-only check command did not come back through
 #        it within 15 s. It was left running (nothing on it closed, no
-#        password sent, no Duo); HPC_FORCE_RELOGIN=1 replaces it
+#        password sent, no Duo); HPC_FORCE_RELOGIN=1 replaces it.
+#        With HPC_KEEP_LIVE_MASTERS=1 also: the existing master could not be
+#        checked (not proven gone), and was left running the same way
 #   13   the remote host rejected the password (wrong password)
 #   14   the remote host demanded a password change (expired password)
 #   15   the password was accepted but Duo approval was not completed (push
@@ -95,6 +124,11 @@ JUMP_CONTROL_PATH="${HPC_JUMP_CONTROL_PATH:-}"
 DUO_OPTION="${HPC_DUO_OPTION:-1}"
 FORCE_RELOGIN="${HPC_FORCE_RELOGIN:-0}"
 REUSE_ONLY="${HPC_REUSE_ONLY:-0}"
+KEEP_LIVE="${HPC_KEEP_LIVE_MASTERS:-0}"
+if [[ "$KEEP_LIVE" == "1" ]]; then
+  # An unattended sign-in never replaces a master.
+  FORCE_RELOGIN=0
+fi
 AUTH_TIMEOUT="${HPC_TIMEOUT:-150}"
 VERIFY_TIMEOUT="${HPC_VERIFY_TIMEOUT:-90}"
 if [[ "$AUTH_TIMEOUT" != <-> ]] || (( AUTH_TIMEOUT < 1 )); then
@@ -103,6 +137,16 @@ fi
 if [[ "$VERIFY_TIMEOUT" != <-> ]]; then
   VERIFY_TIMEOUT=90
 fi
+
+# The "HPC-DUO:" line (see the header); printed at most once, and only when
+# the caller asked for it.
+duo_reported=0
+report_duo() {
+  [[ "${HPC_REPORT_DUO:-0}" == "1" ]] || return 0
+  (( ! duo_reported )) || return 0
+  duo_reported=1
+  print -r -- "HPC-DUO: $1 ($TARGET_LABEL)" 2>/dev/null || true
+}
 
 # Password: stdin first line (preferred), legacy env var as fallback.
 PASSWORD=""
@@ -131,11 +175,13 @@ ASKPASS="$ROOT_DIR/scripts/hpc_ssh_askpass.sh"
 COMMON="$ROOT_DIR/scripts/hpc_ssh_common.zsh"
 if [[ ! -r "$COMMON" ]]; then
   print -u2 "Shared login helpers are missing: $COMMON"
+  report_duo none
   exit 2
 fi
 source "$COMMON"
 if [[ ! -x "$ASKPASS" ]]; then
   print -u2 "Askpass helper is missing or not executable: $ASKPASS"
+  report_duo none
   exit 2
 fi
 
@@ -146,10 +192,12 @@ chmod 700 "$control_dir" "$RUNTIME_DIR" 2>/dev/null || true
 if [[ "$USE_JUMP_HOST" == "1" ]]; then
   if [[ -z "$JUMP_CONTROL_PATH" ]]; then
     print -u2 "HPC_JUMP_CONTROL_PATH is required when HPC_USE_JUMP_HOST=1"
+    report_duo none
     exit 2
   fi
   if [[ "$JUMP_CONTROL_PATH" == "$CONTROL_PATH" ]]; then
     print -u2 "HPC_CONTROL_PATH must differ from the shared jump master's HPC_JUMP_CONTROL_PATH"
+    report_duo none
     exit 2
   fi
 fi
@@ -198,8 +246,43 @@ hpc_stop_legacy_keepalives "$CONTROL_PATH" "$legacy_keepalive_pid_path"
 # link also closes itself within about five minutes (ServerAlive 30 s x 10),
 # after which a plain sign-in finds no master and logs in normally.
 # ---------------------------------------------------------------------------
+# With HPC_KEEP_LIVE_MASTERS=1 the check's exit status and own words are
+# kept: they tell "nothing listens there" from "could not check" (see
+# hpc_master_proven_gone), and the check is bounded at 10 s, so a mux socket
+# that never answers cannot hold the sign-in (a check cut off that way ends
+# with 142, never 255, so it never proves anything; one that cannot start
+# ends with 127). LogLevel=ERROR: ssh's socket error is printed even when
+# ~/.ssh/config says LogLevel QUIET.
+check_master() {
+  check_output=""
+  check_status=0
+  if [[ "$KEEP_LIVE" == "1" ]]; then
+    check_output="$(perl -e 'alarm shift; exec @ARGV or exit 127' 10 \
+      "${verify_base[@]}" -o LogLevel=ERROR -O check "$TARGET_HOSTNAME" 2>&1)" || check_status=$?
+  else
+    "${verify_base[@]}" -O check "$TARGET_HOSTNAME" >/dev/null 2>&1 || check_status=$?
+  fi
+}
+
+# HPC_KEEP_LIVE_MASTERS=1 and the last check did not prove the master gone:
+# leave everything as it is (no password has been handed over yet).
+leave_unchecked_master() {
+  local first_line="${${(f)${check_output//$'\r'/}}[1]:-}"
+  if (( check_status == 0 )); then
+    first_line="it answers again"
+  elif (( check_status == 142 )); then
+    first_line="no answer in time"
+  elif [[ -z "$first_line" ]]; then
+    first_line="ssh exited $check_status"
+  fi
+  print -u2 "The existing $TARGET_LABEL session could not be checked ($first_line), so it was left running: nothing on it was closed and no password was sent. An unattended sign-in replaces a session only once it is proven gone."
+  report_duo none
+  exit 5
+}
+
 if [[ "$FORCE_RELOGIN" != "1" || "$REUSE_ONLY" == "1" ]]; then
-  if "${verify_base[@]}" -O check "$TARGET_HOSTNAME" >/dev/null 2>&1; then
+  check_master
+  if (( check_status == 0 )); then
     reuse_output=""
     if reuse_output="$(perl -e 'alarm shift; exec @ARGV' 15 \
           "${verify_base[@]}" "$TARGET_HOSTNAME" "$target_command" 2>/dev/null)" \
@@ -211,22 +294,28 @@ if [[ "$FORCE_RELOGIN" != "1" || "$REUSE_ONLY" == "1" ]]; then
       print "HPC-STATUS: reusing the existing $TARGET_LABEL session"
       print "HPC-STATUS: connected to $TARGET_LABEL"
       print -- "$reuse_output"
+      report_duo none
       exit 0
     fi
     if [[ "$REUSE_ONLY" != "1" ]]; then
       print -u2 "The existing $TARGET_LABEL session answers on its control socket, but a check command through it did not come back within 15 s. It was left running, so nothing on it was closed and no password was sent: its login node may be slow, or its connection may have died. Reconnect replaces it (its terminals close); a dead connection also closes by itself within about five minutes, and signing in then works normally."
+      report_duo none
       exit 5
     fi
+  elif [[ "$KEEP_LIVE" == "1" && "$REUSE_ONLY" != "1" ]] && ! hpc_master_proven_gone "$CONTROL_PATH" "$check_status" "$check_output"; then
+    leave_unchecked_master
   fi
 fi
 
 if [[ "$REUSE_ONLY" == "1" ]]; then
   print -u2 "No healthy $TARGET_LABEL session to reuse; sign in to $TARGET_LABEL."
+  report_duo none
   exit 4
 fi
 
 if [[ -z "$PASSWORD" ]]; then
   print -u2 "$TARGET_LABEL password is required (stdin first line, or HPC_PASSWORD)"
+  report_duo none
   exit 2
 fi
 
@@ -238,6 +327,7 @@ if [[ "$USE_JUMP_HOST" == "1" ]]; then
   if ! ssh -n -o BatchMode=yes -o ControlPath="$JUMP_CONTROL_PATH" \
       -O check -o User="$REMOTE_USERNAME" "$JUMP_HOSTNAME" >/dev/null 2>&1; then
     print -u2 "The shared jump-host session ($JUMP_HOSTNAME) is not running, so $TARGET_LABEL cannot be reached through it. Authenticate the jump host first (hpc_ssh_login.expect with HPC_SKIP_TARGET=1), then retry."
+    report_duo none
     exit 3
   fi
 fi
@@ -341,11 +431,22 @@ trap 'stop_auth_ssh; cleanup_secret_handoff; exit 130' INT TERM HUP
 # them to go, so the dying master cannot unlink the replacement's socket.
 # The jump master and other clusters' masters have different control paths
 # and are never matched.
-"${verify_base[@]}" -O exit "$TARGET_HOSTNAME" >/dev/null 2>&1 || true
-rm -f -- "$CONTROL_PATH"
-hpc_stop_master_processes "$CONTROL_PATH" "$pid_path" || true
-if [[ -s "$legacy_pid_path" ]]; then
-  hpc_stop_master_processes "$CONTROL_PATH" "$legacy_pid_path" || true
+if [[ "$KEEP_LIVE" == "1" ]]; then
+  # Proven gone above, so there is nothing to stop: no exit request, no
+  # kill. Only a stale socket file is cleared, after looking once more that
+  # nothing has started listening (or running) there since.
+  check_master
+  if (( check_status == 0 )) || ! hpc_master_proven_gone "$CONTROL_PATH" "$check_status" "$check_output"; then
+    leave_unchecked_master
+  fi
+  rm -f -- "$CONTROL_PATH"
+else
+  "${verify_base[@]}" -O exit "$TARGET_HOSTNAME" >/dev/null 2>&1 || true
+  rm -f -- "$CONTROL_PATH"
+  hpc_stop_master_processes "$CONTROL_PATH" "$pid_path" || true
+  if [[ -s "$legacy_pid_path" ]]; then
+    hpc_stop_master_processes "$CONTROL_PATH" "$legacy_pid_path" || true
+  fi
 fi
 hpc_retire_shared_pid_file "$legacy_pid_path" "$CONTROL_PATH" master
 rm -f -- "$pid_path"
@@ -394,12 +495,23 @@ has_event() {
   (( ${events[(Ie)$1]} ))
 }
 
+# askpass records every answer in the events file before it gives it, and
+# gives none it could not record (no password, no push without a record).
+# Make sure that file can be written now, before any password is handed
+# over: on a full disk, or a path that cannot be written, nothing is sent.
+rm -f -- "$askpass_events" 2>/dev/null || true
+if ! { print -r -- "ready" >> "$askpass_events" } 2>/dev/null \
+    || [[ "$(<"$askpass_events")" != "ready" ]] 2>/dev/null; then
+  print -u2 "$TARGET_LABEL: the sign-in's record file ($askpass_events) cannot be written (a full disk?), so nothing was sent."
+  report_duo none
+  exit 2
+fi
+
 print "HPC-STATUS: starting $TARGET_LABEL authentication"
 # Only the FIFO's path, the events path and the control path (none of them
 # secret) and the Duo menu answer reach ssh's environment. stdin is
 # /dev/null so the daemonized master never holds the caller's pipe.
 start_password_writer
-rm -f -- "$askpass_events"
 HPC_ASKPASS_EVENTS="$askpass_events" \
 HPC_ASKPASS_FIFO="$askpass_fifo" \
 HPC_ASKPASS_DUO_OPTION="$DUO_OPTION" \
@@ -501,10 +613,44 @@ password_rejected() {
   return 1
 }
 
+# How this run's Duo exchange ended, for the "HPC-DUO:" line. pam_duo
+# re-prompts after a failed push with its reason in front ("Login request
+# denied.", "Login timed out."); askpass turned that into duo-denied or
+# duo-timeout. Without a re-prompt only the master log is left: pam_duo's
+# own words, or the connection ending while the push was still pending
+# (LoginGraceTime, a lost network). Anything else stays "unknown", which the
+# app treats like a declined push.
+duo_outcome() {
+  if ! has_event duo; then
+    # A refused prompt of unknown kind got an EMPTY answer, which pam_duo
+    # may take as "push": no proof that nothing was sent.
+    if has_event unknown-prompt; then
+      print unknown
+    else
+      print none
+    fi
+    return
+  fi
+  if (( rc == 0 )) || { [[ -s "$log_path" ]] && grep -qi 'success\. logging you in' "$log_path"; }; then
+    print approved
+  elif has_event duo-denied; then
+    print declined
+  elif has_event duo-timeout || (( timed_out )); then
+    print unanswered
+  elif [[ -s "$log_path" ]] && grep -qi 'request denied' "$log_path"; then
+    print declined
+  elif [[ -s "$log_path" ]] && grep -qiE 'connection (closed|reset)|broken pipe|timed out|timeout|not responding|network is (down|unreachable)|no route to host|host is down' "$log_path"; then
+    print unanswered
+  else
+    print unknown
+  fi
+}
+
 if (( rc != 0 )); then
   print -u2 "$TARGET_LABEL background master failed to start."
   if password_expired; then
     print -u2 "$TARGET_LABEL requires a password change (the password has expired)."
+    report_duo "$(duo_outcome)"
     exit 14
   fi
   if duo_not_approved; then
@@ -515,6 +661,7 @@ if (( rc != 0 )); then
     else
       print -u2 "$TARGET_LABEL did not receive Duo approval (declined, timed out, or the connection dropped while waiting). The password was accepted."
     fi
+    report_duo "$(duo_outcome)"
     exit 15
   fi
   if (( timed_out )); then
@@ -523,16 +670,19 @@ if (( rc != 0 )); then
       print -u2 "$TARGET_LABEL SSH log:"
       tail -n 80 "$log_path" >&2 || true
     fi
+    report_duo "$(duo_outcome)"
     exit 124
   fi
   if password_rejected; then
     print -u2 "$TARGET_LABEL rejected the password."
+    report_duo "$(duo_outcome)"
     exit 13
   fi
   if [[ -s "$log_path" ]]; then
     print -u2 "$TARGET_LABEL SSH log:"
     tail -n 80 "$log_path" >&2 || true
   fi
+  report_duo "$(duo_outcome)"
   exit $rc
 fi
 
@@ -549,6 +699,7 @@ while (( SECONDS < deadline )); do
       capture_master_pid
       print "HPC-STATUS: connected to $TARGET_LABEL"
       print -- "$output"
+      report_duo "$(duo_outcome)"
       exit 0
     fi
   fi
@@ -566,4 +717,5 @@ if [[ -s "$log_path" ]]; then
   print -u2 "$TARGET_LABEL SSH log:"
   tail -n 80 "$log_path" >&2 || true
 fi
+report_duo "$(duo_outcome)"
 exit 1

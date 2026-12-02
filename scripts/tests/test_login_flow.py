@@ -55,6 +55,26 @@ Scenarios (see the PASS/FAIL table at the end):
   S16 ssh option sets: masters run no remote command, the ProxyCommand is
       hardened, nothing uses ControlMaster=auto, the collector stays a
       client
+  S18 Renew all: HPC_RENEW_JUMP_HOST=1 on the first cluster replaces a
+      healthy jump master (one rash push), and every cluster then signs in
+      again through the new one; without the flag it is reused
+  S19 HPC_REPORT_DUO=1: each leg ends with one "HPC-DUO:" line telling a
+      declined push from an unanswered one from none at all, with one push
+      each time it says a push was requested; without the variable the
+      output is unchanged, and the exit codes never change
+  S20 HPC_KEEP_LIVE_MASTERS=1 (unattended sign-ins): a jump master that
+      answers `ssh -O check` is never closed, even a wedged one (exit 5, no
+      push); one that does not answer is signed in again as usual
+  S21 HPC_KEEP_LIVE_MASTERS=1, both legs: a master is replaced only once it
+      is proven gone. An ssh failing every call the way a broken
+      ~/.ssh/config does, a live master whose socket file was deleted, and
+      a check that never answers all exit 5 with every master left running,
+      no password handed over and no push; a stale socket with no process
+      behind it is replaced as today
+  S22 no answer without a record: when askpass cannot write its events file
+      (a full disk), the starter refuses before any password is handed over,
+      and askpass answers neither the password nor the Duo prompt, ending
+      the ssh that asked: no push, HPC-DUO: none, a non-zero exit
 
 Nothing here touches ~/.ssh or the user's real sessions: every control
 socket, runtime directory and log lives under a private temp work dir, and
@@ -76,6 +96,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -380,11 +401,37 @@ class Harness:
     def wedge(self, control_path):
         """A wedged master: pid alive and -O check passes, but every session
         or -W channel through it fails or hangs."""
+        self.set_master_flag(control_path, "wedged", True)
+
+    def set_master_flag(self, control_path, key, value):
+        """Change one field of a fake master's state, atomically: the master
+        re-reads it every 0.2 s and exits on a state it cannot parse."""
         state_path = control_path + ".state"
         st = _read_state(state_path)
-        st["wedged"] = True
-        with open(state_path, "w") as fh:
+        st[key] = value
+        tmp = state_path + ".tmp"
+        with open(tmp, "w") as fh:
             json.dump(st, fh)
+        os.replace(tmp, state_path)
+
+    def set_global_knob(self, name):
+        """A fake behaviour for every ssh (see fake_ssh.py's docstring)."""
+        with open(os.path.join(self.work, name), "w") as fh:
+            fh.write("1\n")
+
+    def clear_global_knob(self, name):
+        try:
+            os.remove(os.path.join(self.work, name))
+        except OSError:
+            pass
+
+    def master_creations(self, since):
+        """Master-creating ssh runs logged after the first `since`
+        invocations: the only kind that asks for a password, so none at all
+        means no password was handed to anything."""
+        return [argv for argv in self.invocations()[since:]
+                if "ControlMaster=yes" in argv and "-O" not in argv
+                and "--__master__" not in argv]
 
     def all_runtime_files(self):
         """Regular files only. Never open() anything else here: a leftover
@@ -1115,6 +1162,501 @@ def s10_duo_not_approved(h):
     return c
 
 
+def duo_lines(proc):
+    text = proc.stdout.decode("utf-8", "replace")
+    return [ln for ln in text.splitlines() if ln.startswith("HPC-DUO:")]
+
+
+def s19_duo_outcome_reported(h):
+    """With HPC_REPORT_DUO=1 each leg ends with ONE "HPC-DUO: <outcome>
+    (<label>)" line saying whether it asked Duo for a push and how that
+    ended: the app's push budget for unattended sign-ins tells a declined
+    push (stop) from an unanswered one (wait and retry) from no push at all
+    (retry soon). Without the variable the output has no such line, so an
+    older app running these scripts sees exactly what it always did. Exit
+    codes are the same either way."""
+    c = Check()
+    report = {"HPC_REPORT_DUO": "1"}
+    with throwaway("duoreport", "DuoReport") as host:
+        failures = [
+            # knobs, extra env, exit code, outcome
+            ({"duo_mode": "deny", "duo_prompts": 3}, {}, 15, "declined"),
+            ({"duo_mode": "timeout", "duo_prompts": 3, "duo_delay": 0.5}, {}, 15, "unanswered"),
+            ({"duo_mode": "grace", "duo_prompts": 3, "duo_delay": 0.5}, {}, 15, "unanswered"),
+            ({"duo_mode": "hang"}, {"HPC_TIMEOUT": "3"}, 15, "unanswered"),
+            # pam_duo told to ask once: only "Permission denied" comes back,
+            # which cannot tell a declined push from an expired one.
+            ({"duo_mode": "deny", "duo_prompts": 1}, {}, 15, "unknown"),
+            ({"password_delay": 20}, {"HPC_TIMEOUT": "2"}, 124, "none"),
+        ]
+        for i, (settings, extra, code, outcome) in enumerate(failures):
+            tag = ",".join("%s=%s" % kv for kv in sorted(settings.items()))
+            env = dict(report, **extra)
+            with h.knobs(host, **settings):
+                before = h.duo_count(host)
+                target = h.run_target_starter("duoreport", "direct", extra=env)
+                pushes = h.duo_count(host) - before
+            c.ok(target.returncode == code, "[target %s] exit %d, want %d (%s)" % (
+                tag, target.returncode, code, err(target)))
+            c.ok(duo_lines(target) == ["HPC-DUO: %s (DuoReport)" % outcome],
+                 "[target %s] reported %r, want %s" % (tag, duo_lines(target), outcome))
+            c.ok(pushes == (0 if outcome == "none" else 1),
+                 "[target %s] %d pushes for outcome %s" % (tag, pushes, outcome))
+            with h.knobs(RASH, **settings):
+                spare = os.path.join(h.ctl, "jump-duoreport-%d.sock" % i)
+                jump_before = h.duo_count(RASH)
+                jump = h.run_expect_jump("duoreport", jump_control_path=spare, extra=env)
+                jump_pushes = h.duo_count(RASH) - jump_before
+            c.ok(jump.returncode == code, "[jump %s] exit %d, want %d (%s)" % (
+                tag, jump.returncode, code, err(jump)))
+            c.ok(duo_lines(jump) == ["HPC-DUO: %s (jump host)" % outcome],
+                 "[jump %s] reported %r, want %s" % (tag, duo_lines(jump), outcome))
+            c.ok(jump_pushes == (0 if outcome == "none" else 1),
+                 "[jump %s] %d pushes for outcome %s" % (tag, jump_pushes, outcome))
+
+        # A wrong password never reaches Duo, on either leg.
+        before = h.duo_count(host)
+        wrong = h.run_target_starter("duoreport", "direct", password="wrong-" + PASSWORD, extra=report)
+        c.ok(wrong.returncode == 13 and duo_lines(wrong) == ["HPC-DUO: none (DuoReport)"]
+             and h.duo_count(host) == before,
+             "wrong password: exit %d, %r, %d pushes" % (wrong.returncode, duo_lines(wrong), h.duo_count(host) - before))
+        rash_before = h.duo_count(RASH)
+        wrong_jump = h.run_expect_jump("duoreport", password="wrong-" + PASSWORD,
+                                       jump_control_path=os.path.join(h.ctl, "jump-duoreport-wrong.sock"),
+                                       extra=report)
+        c.ok(wrong_jump.returncode == 13 and duo_lines(wrong_jump) == ["HPC-DUO: none (jump host)"]
+             and h.duo_count(RASH) == rash_before,
+             "jump wrong password: exit %d, %r, %d pushes" % (
+                 wrong_jump.returncode, duo_lines(wrong_jump), h.duo_count(RASH) - rash_before))
+
+        # Approved (one push), then reused (no push, so "none").
+        before = h.duo_count(host)
+        approved = h.run_target_starter("duoreport", "direct", extra=report)
+        c.ok(approved.returncode == 0 and duo_lines(approved) == ["HPC-DUO: approved (DuoReport)"]
+             and h.duo_count(host) == before + 1,
+             "approved: exit %d, %r, %d pushes (%s)" % (
+                 approved.returncode, duo_lines(approved), h.duo_count(host) - before, err(approved)))
+        before = h.duo_count(host)
+        reused = h.run_target_starter("duoreport", "direct", force=False, extra=report)
+        c.ok(reused.returncode == 0 and duo_lines(reused) == ["HPC-DUO: none (DuoReport)"]
+             and h.duo_count(host) == before,
+             "reused: exit %d, %r, %d pushes" % (reused.returncode, duo_lines(reused), h.duo_count(host) - before))
+        # The same on the jump leg, on a private jump master.
+        spare = os.path.join(h.ctl, "jump-duoreport-ok.sock")
+        rash_before = h.duo_count(RASH)
+        jump_ok = h.run_expect_jump("duoreport", jump_control_path=spare, extra=report)
+        c.ok(jump_ok.returncode == 0 and duo_lines(jump_ok) == ["HPC-DUO: approved (jump host)"]
+             and h.duo_count(RASH) == rash_before + 1,
+             "jump approved: exit %d, %r, %d pushes (%s)" % (
+                 jump_ok.returncode, duo_lines(jump_ok), h.duo_count(RASH) - rash_before, err(jump_ok)))
+        rash_before = h.duo_count(RASH)
+        jump_reused = h.run_expect_jump("duoreport", jump_control_path=spare, extra=report)
+        c.ok(jump_reused.returncode == 0 and duo_lines(jump_reused) == ["HPC-DUO: none (jump host)"]
+             and h.duo_count(RASH) == rash_before,
+             "jump reused: exit %d, %r, %d pushes" % (
+                 jump_reused.returncode, duo_lines(jump_reused), h.duo_count(RASH) - rash_before))
+
+        # Without HPC_REPORT_DUO nothing changes: no line, same exit codes.
+        plain_ok = h.run_target_starter("duoreport", "direct", force=False)
+        c.ok(plain_ok.returncode == 0 and not duo_lines(plain_ok),
+             "without HPC_REPORT_DUO: exit %d, %r" % (plain_ok.returncode, duo_lines(plain_ok)))
+        h.run_stop("duoreport", "direct")
+        with h.knobs(host, duo_mode="deny", duo_prompts=3):
+            plain = h.run_target_starter("duoreport", "direct")
+        c.ok(plain.returncode == 15 and not duo_lines(plain),
+             "without HPC_REPORT_DUO (declined): exit %d, %r" % (plain.returncode, duo_lines(plain)))
+        with h.knobs(RASH, duo_mode="deny", duo_prompts=3):
+            plain_jump = h.run_expect_jump("duoreport", jump_control_path=os.path.join(h.ctl, "jump-duoreport-plain.sock"))
+        c.ok(plain_jump.returncode == 15 and not duo_lines(plain_jump),
+             "without HPC_REPORT_DUO (jump declined): exit %d, %r" % (plain_jump.returncode, duo_lines(plain_jump)))
+
+        pid = h.jump_pid(spare)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+    # askpass: a refused prompt of unknown kind is recorded, because ssh then
+    # sends an empty answer that pam_duo may take as "push".
+    events = os.path.join(h.work, "askpass-unknown.events")
+    env = h.base_env()
+    env["HPC_ASKPASS_EVENTS"] = events
+    refused = subprocess.run([os.path.join(SCRIPTS, "hpc_ssh_askpass.sh"), "Favourite colour: "],
+                             env=env, capture_output=True)
+    c.ok(refused.returncode != 0 and not refused.stdout,
+         "askpass answered an unknown prompt: %r" % refused.stdout)
+    c.ok(_read_lines(events) == ["unknown-prompt"], "askpass events: %r" % _read_lines(events))
+    time.sleep(0.3)
+    c.ok(not h.live_processes_mentioning("duoreport.leeds.ac.uk"),
+         "an ssh for the Duo-report logins is still running: %r" %
+         h.live_processes_mentioning("duoreport.leeds.ac.uk"))
+    return c
+
+
+def s20_keep_live_jump(h):
+    """HPC_KEEP_LIVE_MASTERS=1 (the app's unattended sign-ins): a jump master
+    that answers `ssh -O check` is never closed, even one that carries no
+    traffic (S5's wedged master, which a plain sign-in replaces). The leg
+    exits 5 with no password sent and no push, and the master keeps
+    running for whatever rides on it. A jump master that does NOT answer is
+    signed in again as usual. HPC_RENEW_JUMP_HOST=1 does not override it."""
+    c = Check()
+    keep = {"HPC_KEEP_LIVE_MASTERS": "1", "HPC_REPORT_DUO": "1"}
+    spare = os.path.join(h.ctl, "jump-keep-live.sock")
+
+    # No master there: signed in as usual, one push.
+    rash_before = h.duo_count(RASH)
+    fresh = h.run_expect_jump("calder", jump_control_path=spare, extra=keep)
+    c.ok(fresh.returncode == 0 and h.duo_count(RASH) == rash_before + 1,
+         "no master: exit %d, %d pushes (%s)" % (fresh.returncode, h.duo_count(RASH) - rash_before, err(fresh)))
+    pid = h.jump_pid(spare)
+    c.ok(pid is not None and _pid_alive(pid), "the new jump master is not running")
+
+    # Healthy, with renewal asked for as well: reused, not replaced.
+    rash_before = h.duo_count(RASH)
+    renew = h.run_expect_jump("calder", jump_control_path=spare, extra=dict(keep, HPC_RENEW_JUMP_HOST="1"))
+    c.ok(renew.returncode == 0 and h.jump_pid(spare) == pid and h.duo_count(RASH) == rash_before,
+         "renew with keep: exit %d, pid %s -> %s, %d pushes (%s)" % (
+             renew.returncode, pid, h.jump_pid(spare), h.duo_count(RASH) - rash_before, err(renew)))
+
+    # Wedged: answers -O check, carries nothing. Left running, exit 5.
+    h.wedge(spare)
+    rash_before = h.duo_count(RASH)
+    wedged = h.run_expect_jump("calder", jump_control_path=spare, extra=keep)
+    c.ok(wedged.returncode == 5, "wedged with keep: exit %d, want 5 (%s)" % (wedged.returncode, err(wedged)))
+    c.ok(duo_lines(wedged) == ["HPC-DUO: none (jump host)"], "wedged with keep reported %r" % duo_lines(wedged))
+    c.ok(h.duo_count(RASH) == rash_before, "wedged with keep sent %d pushes" % (h.duo_count(RASH) - rash_before))
+    c.ok(h.jump_pid(spare) == pid and _pid_alive(pid), "the answering jump master was closed (%s)" % pid)
+    c.ok("left running" in wedged.stderr.decode("utf-8", "replace"),
+         "stderr does not say it was left running: %r" % err(wedged))
+
+    # Without the variable the same wedged master is replaced (S5), so the
+    # flag is what kept it.
+    rash_before = h.duo_count(RASH)
+    plain = h.run_expect_jump("calder", jump_control_path=spare, extra={"HPC_REPORT_DUO": "1"})
+    c.ok(plain.returncode == 0 and h.jump_pid(spare) != pid and h.duo_count(RASH) == rash_before + 1,
+         "wedged without keep: exit %d, pid %s -> %s, %d pushes (%s)" % (
+             plain.returncode, pid, h.jump_pid(spare), h.duo_count(RASH) - rash_before, err(plain)))
+    c.ok(_wait_dead(pid), "the wedged master replaced without keep is still running")
+
+    last = h.jump_pid(spare)
+    if last:
+        try:
+            os.kill(last, signal.SIGTERM)
+        except OSError:
+            pass
+    return c
+
+
+def _run_together(*thunks):
+    """Run harness legs at the same time (each waits out its own bounded
+    check); returns their results in order."""
+    results = [None] * len(thunks)
+    errors = []
+
+    def runner(i, fn):
+        try:
+            results[i] = fn()
+        except Exception as exc:  # noqa: BLE001 - re-raised below
+            errors.append(exc)
+    threads = [threading.Thread(target=runner, args=(i, fn)) for i, fn in enumerate(thunks)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return results
+
+
+def s21_keep_live_masters(h):
+    """HPC_KEEP_LIVE_MASTERS=1 (the app's unattended sign-ins) on both legs:
+    a master may be replaced, or its socket cleared, only once it is PROVEN
+    gone: its socket absent or refusing connections, and no process that is
+    its master. Anything else exits 5 before any password is handed over,
+    with no exit request and no kill:
+      (a) an ssh that fails every call the way a broken ~/.ssh/config does
+          (the check's "Bad configuration option", not a socket error);
+      (b) a stale socket with no process behind it: replaced as today
+          (also under a configured LogLevel QUIET, which the checks
+          override), but not while the check fails for another reason (a
+          broken config), since then nothing shows that no master listens
+          there;
+      (c) a live master whose socket file was deleted: left alone (and, as
+          a control, a plain forced sign-in still replaces it);
+      (d) a check that never answers: left alone after the bounded wait.
+    Each part needs the masters the one before left, so the first part
+    that fails ends the scenario.
+    Throwaway clusters and a spare jump socket keep it away from the masters
+    the other scenarios built."""
+    c = Check()
+    keep = {"HPC_KEEP_LIVE_MASTERS": "1", "HPC_REPORT_DUO": "1"}
+    spare = os.path.join(h.ctl, "jump-proven-gone.sock")
+    with throwaway("keepd", "KeepDirect") as direct_host, \
+            throwaway("keepj", "KeepJump") as tunnel_host:
+        direct_cp = h.control_path("keepd", "direct")
+        tunnel_cp = h.control_path("keepj", "jump")
+
+        def run_direct(timeout=None):
+            return h.run_target_starter("keepd", "direct", extra=keep, timeout=timeout)
+
+        def run_jump(timeout=None):
+            return h.run_expect_jump("keepj", jump_control_path=spare, extra=keep,
+                                     timeout=timeout)
+
+        def run_tunnel(timeout=None):
+            return h.run_target_starter("keepj", "jump", jump_control_path=spare,
+                                        extra=keep, timeout=timeout)
+
+        def pushes():
+            return (h.duo_count(direct_host), h.duo_count(RASH), h.duo_count(tunnel_host))
+
+        def live():
+            return (h.master_pid("keepd", "direct"), h.jump_pid(spare),
+                    h.master_pid("keepj", "jump"))
+
+        def all_running(pids):
+            return all(p is not None and _pid_alive(p) for p in pids)
+
+        def left_alone(tag, legs, pids, before_pushes, since):
+            for name, proc, label in legs:
+                c.ok(proc.returncode == 5, "[%s] %s exit %d, want 5 (%s)" % (
+                    tag, name, proc.returncode, err(proc)))
+                c.ok(duo_lines(proc) == ["HPC-DUO: none (%s)" % label],
+                     "[%s] %s reported %r" % (tag, name, duo_lines(proc)))
+                c.ok("left running" in proc.stderr.decode("utf-8", "replace"),
+                     "[%s] %s does not say it left the session running: %r" % (
+                         tag, name, err(proc)))
+            c.ok(all_running(pids) and live() == pids,
+                 "[%s] a master was closed or replaced: %r -> %r" % (tag, pids, live()))
+            c.ok(pushes() == before_pushes, "[%s] pushes %r -> %r" % (
+                tag, before_pushes, pushes()))
+            created = h.master_creations(since)
+            c.ok(not created, "[%s] a master-creating ssh ran (a password could "
+                 "have been handed over): %r" % (tag, created))
+
+        # Live masters on both routes (plain sign-ins, no variable).
+        legs = (h.run_target_starter("keepd", "direct"),
+                h.run_expect_jump("keepj", jump_control_path=spare),
+                h.run_target_starter("keepj", "jump", jump_control_path=spare))
+        c.ok(all(p.returncode == 0 for p in legs),
+             "precondition: sign-ins exit %r (%s)" % ([p.returncode for p in legs],
+                                                      "; ".join(err(p, 120) for p in legs)))
+        pids = live()
+        if not all_running(pids):
+            c.ok(False, "precondition: masters not running: %r" % (pids,))
+            return c
+
+        # (a) A broken ~/.ssh/config: every check fails before it reaches a
+        # socket. Even with HPC_FORCE_RELOGIN=1 (the starter's default here)
+        # nothing is closed.
+        since, before = len(h.invocations()), pushes()
+        h.set_global_knob("broken_config")
+        try:
+            jump = run_jump()
+            tunnel = run_tunnel()
+            direct = run_direct()
+        finally:
+            h.clear_global_knob("broken_config")
+        left_alone("broken config", (("jump leg", jump, "jump host"),
+                                     ("rash target", tunnel, "KeepJump"),
+                                     ("direct target", direct, "KeepDirect")),
+                   pids, before, since)
+        c.ok(all(os.path.exists(p) for p in (direct_cp, spare, tunnel_cp)),
+             "[broken config] a control socket was removed")
+        if c.failures:
+            return c
+
+        # (c) A live master whose socket file was deleted (a real OpenSSH
+        # master carries on without it): the check says "No such file or
+        # directory", but the process is there, so it is not proven gone.
+        since, before = len(h.invocations()), pushes()
+        for cp in (direct_cp, spare):
+            h.set_master_flag(cp, "survive_socket_loss", True)
+            os.remove(cp)
+        time.sleep(0.5)
+        c.ok(all_running(pids), "precondition: a socketless master stopped: %r" % (pids,))
+        jump = run_jump()
+        direct = run_direct()
+        left_alone("socket deleted", (("jump leg", jump, "jump host"),
+                                      ("direct target", direct, "KeepDirect")),
+                   pids, before, since)
+        # Control: without the variable, a forced sign-in still replaces it.
+        before_direct = h.duo_count(direct_host)
+        plain = h.run_target_starter("keepd", "direct")
+        c.ok(plain.returncode == 0 and h.duo_count(direct_host) == before_direct + 1,
+             "[socket deleted] plain forced sign-in: exit %d, %d pushes (%s)" % (
+                 plain.returncode, h.duo_count(direct_host) - before_direct, err(plain)))
+        c.ok(_wait_dead(pids[0]), "[socket deleted] the plain forced sign-in left the old "
+             "master running (pid %s)" % pids[0])
+        # Put the jump socket back so the jump master answers again.
+        with open(spare, "w") as fh:
+            fh.write("mux\n")
+        h.set_master_flag(spare, "survive_socket_loss", False)
+        pids = live()
+        c.ok(all_running(pids), "precondition after (c): masters %r" % (pids,))
+        if c.failures:
+            return c
+
+        # (d) A check that never answers: each leg waits out its bounded
+        # check (10 s; the jump leg's health check first waits 25 s) and
+        # leaves everything alone. The three legs run at the same time.
+        since, before = len(h.invocations()), pushes()
+        h.set_global_knob("check_hang")
+        try:
+            jump, tunnel, direct = _run_together(
+                lambda: run_jump(timeout=scaled(120)),
+                lambda: run_tunnel(timeout=scaled(60)),
+                lambda: run_direct(timeout=scaled(60)))
+        finally:
+            h.clear_global_knob("check_hang")
+        left_alone("check hangs", (("jump leg", jump, "jump host"),
+                                   ("rash target", tunnel, "KeepJump"),
+                                   ("direct target", direct, "KeepDirect")),
+                   pids, before, since)
+        c.ok("no answer in time" in direct.stderr.decode("utf-8", "replace"),
+             "[check hangs] the starter does not say the check did not answer: %r" % err(direct))
+        if c.failures:
+            return c
+
+        # (b) A stale socket with no process behind it: replaced as today.
+        # SIGKILL leaves each socket file behind (no cleanup), and the check
+        # then answers "Connection refused".
+        for pid in (pids[2], pids[1], pids[0]):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            _wait_dead(pid)
+        stale = (direct_cp, spare, tunnel_cp)
+        c.ok(all(os.path.exists(p) for p in stale),
+             "precondition: SIGKILL left no stale socket behind")
+        # With a broken config the check never reaches the socket, so its
+        # words cannot show that nothing listens there: still left alone.
+        since, before = len(h.invocations()), pushes()
+        h.set_global_knob("broken_config")
+        try:
+            jump = run_jump()
+            tunnel = run_tunnel()
+            direct = run_direct()
+        finally:
+            h.clear_global_knob("broken_config")
+        for name, proc in (("jump leg", jump), ("rash target", tunnel), ("direct target", direct)):
+            c.ok(proc.returncode == 5, "[stale socket, broken config] %s exit %d, want 5 (%s)" % (
+                name, proc.returncode, err(proc)))
+        c.ok(all(os.path.exists(p) for p in stale),
+             "[stale socket, broken config] a socket file was removed")
+        c.ok(pushes() == before and not h.master_creations(since),
+             "[stale socket, broken config] a sign-in was started: pushes %r -> %r, %r" % (
+                 before, pushes(), h.master_creations(since)))
+        # ~/.ssh/config says LogLevel QUIET: the checks set LogLevel=ERROR
+        # themselves, so ssh's socket error still shows.
+        before = pushes()
+        h.set_global_knob("log_quiet")
+        try:
+            jump = run_jump()
+            tunnel = run_tunnel()
+            direct = run_direct()
+        finally:
+            h.clear_global_knob("log_quiet")
+        for name, proc in (("jump leg", jump), ("rash target", tunnel), ("direct target", direct)):
+            c.ok(proc.returncode == 0, "[stale socket] %s exit %d, want 0 (%s)" % (
+                name, proc.returncode, err(proc)))
+        after = pushes()
+        c.ok(after == tuple(b + 1 for b in before),
+             "[stale socket] pushes %r -> %r, want one per leg" % (before, after))
+        new = live()
+        c.ok(all_running(new) and not set(new) & set(pids),
+             "[stale socket] masters not replaced: %r -> %r" % (pids, new))
+
+        for pid in live():
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
+    return c
+
+
+def s22_unrecorded_answers_refused(h):
+    """No answer without a record. askpass writes (and reads back) each event
+    before giving the answer it records, and the starter checks the events
+    file can be written before any password is handed over. When it cannot
+    be written (a full disk), nothing that could cost a push is sent:
+      (a) the file cannot be created at all: the starter stops first, exit
+          2, no ssh that could take a password ever runs;
+      (b) it stops being writable just before the password prompt: askpass
+          gives no password and ends the ssh that asked, so the server gets
+          not even an empty answer;
+      (c) it stops being writable just before the Duo prompt: the password
+          went out (and is reported), but the Duo option is never sent and
+          no push is requested.
+    Each ends non-zero with HPC-DUO: none, no FIFO and no ssh left."""
+    c = Check()
+    with throwaway("recfail", "RecFail") as host:
+        events = os.path.join(h.runtime_dir("recfail"), "askpass.events")
+        fifo = os.path.join(h.runtime_dir("recfail"), "askpass.fifo")
+        received = os.path.join(h.logs, "received", host + ".log")
+
+        def leftovers(tag):
+            c.ok(not os.path.exists(fifo), "[%s] askpass FIFO left behind" % tag)
+            c.ok(not h.live_processes_mentioning(host), "[%s] an ssh for %s is still running: %r" % (
+                tag, host, h.live_processes_mentioning(host)))
+            c.ok(not h.master_alive("recfail", "direct"), "[%s] a master was started" % tag)
+
+        # (a) The events path cannot be written (a directory stands there).
+        os.makedirs(h.runtime_dir("recfail"), exist_ok=True)
+        os.makedirs(events)
+        since, pushes = len(h.invocations()), h.duo_count(host)
+        first = h.run_target_starter("recfail", "direct", extra={"HPC_REPORT_DUO": "1"})
+        os.rmdir(events)
+        c.ok(first.returncode == 2, "[no file] exit %d, want 2 (%s)" % (first.returncode, err(first)))
+        c.ok("cannot be written" in first.stderr.decode("utf-8", "replace"), "[no file] stderr: %r" % err(first))
+        c.ok(duo_lines(first) == ["HPC-DUO: none (RecFail)"], "[no file] reported %r" % duo_lines(first))
+        c.ok(not h.master_creations(since), "[no file] an ssh that takes a password ran: %r" % h.master_creations(since))
+        c.ok(h.duo_count(host) == pushes and not _read_lines(received), "[no file] the server got something: %r" % _read_lines(received))
+        leftovers("no file")
+
+        # (b) Unwritable just before the password prompt.
+        pushes = h.duo_count(host)
+        with h.knobs(host, lock_events="before_password"):
+            second = h.run_target_starter("recfail", "direct", extra={"HPC_REPORT_DUO": "1"})
+        c.ok(second.returncode != 0, "[before password] exit 0")
+        c.ok(not any(s.startswith("password sent") for s in status_lines(second)),
+             "[before password] reported the password as sent: %r" % status_lines(second))
+        c.ok(duo_lines(second) == ["HPC-DUO: none (RecFail)"], "[before password] reported %r" % duo_lines(second))
+        c.ok(not _read_lines(received), "[before password] the server got an answer: %r" % _read_lines(received))
+        c.ok(h.duo_count(host) == pushes, "[before password] a push was requested")
+        leftovers("before password")
+
+        # (c) Unwritable just before the Duo prompt.
+        pushes = h.duo_count(host)
+        with h.knobs(host, lock_events="before_duo"):
+            third = h.run_target_starter("recfail", "direct", extra={"HPC_REPORT_DUO": "1"})
+        got = _read_lines(received)
+        c.ok(third.returncode != 0, "[before Duo] exit 0")
+        c.ok("password sent (RecFail)" in status_lines(third), "[before Duo] the password it sent is not reported: %r" % status_lines(third))
+        c.ok(got == ["password"], "[before Duo] the server got %r, want only the password" % got)
+        c.ok(h.duo_count(host) == pushes, "[before Duo] a push was requested")
+        c.ok(not any("Duo approval" in s for s in status_lines(third)), "[before Duo] said a push was coming: %r" % status_lines(third))
+        c.ok(duo_lines(third) == ["HPC-DUO: none (RecFail)"], "[before Duo] reported %r" % duo_lines(third))
+        leftovers("before Duo")
+
+        # The same login with a writable file works (one push).
+        pushes = h.duo_count(host)
+        fourth = h.run_target_starter("recfail", "direct")
+        c.ok(fourth.returncode == 0 and h.duo_count(host) == pushes + 1,
+             "control: exit %d, %d pushes (%s)" % (fourth.returncode, h.duo_count(host) - pushes, err(fourth)))
+        pid = h.master_pid("recfail", "direct")
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    return c
+
+
 def s11_password_expired(h):
     c = Check()
     with throwaway("expired", "Expired") as host:
@@ -1503,6 +2045,10 @@ SCENARIOS = [
     ("S15", "stop helper: one route, jump only if unused", s15_stop_master),
     ("S16", "ssh option sets", s16_option_sets),
     ("S18", "Renew all replaces a healthy jump master", s18_renew_replaces_healthy_jump),
+    ("S19", "HPC_REPORT_DUO: declined / unanswered / none", s19_duo_outcome_reported),
+    ("S20", "HPC_KEEP_LIVE_MASTERS: an answering jump master is kept", s20_keep_live_jump),
+    ("S21", "HPC_KEEP_LIVE_MASTERS: only a master proven gone goes", s21_keep_live_masters),
+    ("S22", "no answer without a record (full disk)", s22_unrecorded_answers_refused),
     ("S7", "password never leaks", s7_password_never_leaks),
 ]
 

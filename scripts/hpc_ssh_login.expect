@@ -22,6 +22,19 @@
 #                          cluster tunnelled through the old one loses its
 #                          connection, so only a caller that signs every
 #                          cluster in again afterwards may set it
+#   HPC_KEEP_LIVE_MASTERS  "1" (the app's unattended sign-ins) replaces, or
+#                          cleans up after, the shared jump master ONLY when
+#                          it is proven gone (hpc_master_proven_gone in
+#                          hpc_ssh_common.zsh: its socket absent or refusing
+#                          connections, and no process that is its master).
+#                          One that answers (even carrying no traffic), or
+#                          that could not be checked (a broken
+#                          ~/.ssh/config, a timeout, a failed spawn), is left
+#                          running: the helper exits 5 before sending any
+#                          password, sends no exit request and kills nothing.
+#                          It wins over HPC_RENEW_JUMP_HOST, and the target
+#                          starter it delegates to inherits it. Without it,
+#                          nothing changes
 #   HPC_SKIP_TARGET        "1" authenticates only the jump leg (what the app does)
 #   HPC_LOGIN_DEBUG_LOG    optional event log (0600)
 #   HPC_DUO_OPTION         Duo menu answer (default 1 = push)
@@ -31,6 +44,9 @@
 #   HPC_RUNTIME_DIR        this cluster's runtime dir, handed to the target
 #                          starter (default $HPC_PROJECT_ROOT/.runtime)
 #   HPC_PROJECT_ROOT       repository root (default: parent of this script's dir)
+#   HPC_REPORT_DUO         "1" adds one "HPC-DUO:" line for the jump leg to
+#                          stdout (below); without it the output is exactly
+#                          what it was before the line existed
 #
 # Reads the password from the first line of stdin (preferred, and what the
 # app does). HPC_PASSWORD is a legacy fallback used ONLY when stdin supplied
@@ -43,6 +59,12 @@
 # Progress is reported on stdout as machine-readable lines:
 #   HPC-STATUS: <human-readable milestone>
 #
+# With HPC_REPORT_DUO=1 the jump leg also says, once it is over, whether it
+# asked Duo for a push and how that ended — the same words as the target
+# starter's line (see hpc_start_target_master.zsh):
+#   HPC-DUO: none|approved|declined|unanswered|unknown (jump host)
+# A reused jump master reports "none". Exit codes do not change.
+#
 # Exit codes (the same contract as hpc_start_target_master.zsh):
 #   13  the remote host rejected the password (wrong password)
 #   14  the remote host demanded a password change (expired password)
@@ -50,6 +72,9 @@
 #       declined, timed out, or the connection dropped while waiting); a
 #       repeated Duo prompt is never answered, so one login sends one push
 #   124 timed out waiting for a prompt before Duo was reached
+#   5   (HPC_KEEP_LIVE_MASTERS=1 only) the shared jump master was not
+#       proven gone (it answers, maybe carrying no traffic, or could not be
+#       checked), and was left running; no password was sent
 # When it delegates the target leg (HPC_SKIP_TARGET unset), the starter's
 # own codes pass through as well, e.g. 5: this cluster's master answers on
 # its socket but not end to end, and was left running.
@@ -96,11 +121,15 @@ set control_path [env_or_default "HPC_CONTROL_PATH" ""]
 set jump_control_path [env_or_default "HPC_JUMP_CONTROL_PATH" ""]
 set skip_target [env_or_default "HPC_SKIP_TARGET" "0"]
 set renew_jump [env_or_default "HPC_RENEW_JUMP_HOST" "0"]
+set keep_live [env_or_default "HPC_KEEP_LIVE_MASTERS" "0"]
 set debug_log [resolve_path [env_or_default "HPC_LOGIN_DEBUG_LOG" ""]]
 set duo_option [env_or_default "HPC_DUO_OPTION" "1"]
 set timeout [env_or_default "HPC_TIMEOUT" "120"]
 set jump_probe_timeout [env_or_default "HPC_JUMP_PROBE_TIMEOUT" "10"]
 set runtime_dir [resolve_path [env_or_default "HPC_RUNTIME_DIR" ".runtime"]]
+set report_duo_outcome [env_or_default "HPC_REPORT_DUO" "0"]
+# How this run's (jump leg) Duo exchange ended; see "HPC-DUO" above.
+set duo_outcome "none"
 
 if {$username eq ""} {
     puts stderr "HPC_USERNAME is required"
@@ -304,8 +333,16 @@ proc cleanup_orphan_master {control_path} {
 }
 
 proc close_master {close_args label control_path} {
-    global timeout
+    global timeout keep_live
     if {$control_path eq ""} {
+        return
+    }
+    if {$keep_live eq "1"} {
+        # Reached only once the master is proven gone: no exit request (its
+        # spawn could fail and fall through to deleting a socket) and no kill.
+        # Only the stale socket file is cleared.
+        log_event "Clearing the $label socket of a master proven gone"
+        cleanup_control_socket $control_path
         return
     }
     log_event "Closing $label master before re-authenticating"
@@ -352,12 +389,38 @@ proc abort_spawned_ssh {} {
     catch {wait -i $spawn_id}
 }
 
+# How a Duo exchange ended when ssh exited without pam_duo re-prompting: its
+# own words if they made it through, or the connection ending while the push
+# was still pending (sshd's LoginGraceTime, a lost network). Anything else is
+# "unknown", which the app treats like a declined push.
+proc duo_outcome_from_text {text} {
+    set lower [string tolower $text]
+    if {[string match "*request denied*" $lower]} {
+        return declined
+    }
+    if {[regexp {connection (closed|reset)|broken pipe|timed out|timeout|not responding|network is (down|unreachable)|no route to host|host is down} $lower]} {
+        return unanswered
+    }
+    return unknown
+}
+
+# The "HPC-DUO:" line, once, and only when the caller asked for it.
+proc report_duo {label} {
+    global report_duo_outcome duo_outcome
+    if {$report_duo_outcome ne "1"} {
+        return
+    }
+    set report_duo_outcome "reported"
+    puts "HPC-DUO: $duo_outcome ($label)"
+}
+
 proc run_interactive_ssh {ssh_args success_re label} {
     global password duo_option timeout expect_out
     set saw_success 0
     set password_prompts 0
     set duo_prompts 0
     set duo_approved 0
+    set duo_context ""
     set hostkey_prompts 0
     # True between sending the password and the next Duo prompt. A
     # keyboard-interactive-only server (AIRE, Calder, rash) never re-prompts
@@ -429,7 +492,10 @@ proc run_interactive_ssh {ssh_args success_re label} {
         }
         -nocase -re {select one of the following options[^\r\n]*} {
             # Duo menu header; the actionable "Passcode or option (1-N):"
-            # prompt follows. Consume it without answering.
+            # prompt follows. Consume it without answering, but keep the
+            # text: after a failed push pam_duo's reason ("Login request
+            # denied.", "Login timed out.") arrives in front of it.
+            append duo_context $expect_out(buffer)
             exp_continue
         }
         -nocase -re {passcode\s+or\s+option[^\r\n]*:\s*$|option\s*\([^\)]*\)\s*:\s*$|verification code[^\r\n]*:\s*$|response[^\r\n]*:\s*$} {
@@ -438,7 +504,17 @@ proc run_interactive_ssh {ssh_args success_re label} {
             incr duo_prompts
             set password_prompts 0
             set awaiting_password_verdict 0
+            set duo_text [string tolower "$duo_context$expect_out(buffer)"]
+            set duo_context ""
             if {$duo_prompts > 1} {
+                # The same words askpass looks for on the target leg.
+                if {[string match "*denied*" $duo_text]} {
+                    set ::duo_outcome declined
+                } elseif {[string match "*timed out*" $duo_text] || [string match "*timeout*" $duo_text]} {
+                    set ::duo_outcome unanswered
+                } else {
+                    set ::duo_outcome unknown
+                }
                 # pam_duo asks again only when the push we requested was not
                 # approved (declined, timed out; its `prompts` option allows
                 # up to 3). Answering would send the user another push for a
@@ -452,6 +528,9 @@ proc run_interactive_ssh {ssh_args success_re label} {
                 return 15
             }
             log_event "$label prompt: sending Duo option"
+            # From here on a push may be on its way; how it ended is decided
+            # below.
+            set ::duo_outcome unknown
             send -- "$duo_option\r"
             status_line "waiting for Duo approval on your phone ($label)"
             exp_continue
@@ -459,6 +538,7 @@ proc run_interactive_ssh {ssh_args success_re label} {
         -nocase -re {success\.\s*logging you in} {
             # pam_duo's approval message.
             set duo_approved 1
+            set ::duo_outcome approved
             exp_continue
         }
         -re $effective_success_re {
@@ -487,7 +567,11 @@ proc run_interactive_ssh {ssh_args success_re label} {
                 # waiting for it.
                 puts stderr "$label did not receive Duo approval (declined, timed out, or the connection dropped while waiting). The password was accepted."
                 log_event "$label Duo approval not completed (exit $exit_code)"
+                set ::duo_outcome [duo_outcome_from_text $leftover]
                 return 15
+            }
+            if {$exit_code == 0 && $duo_prompts > 0} {
+                set ::duo_outcome approved
             }
             if {$success_re ne "" && $saw_success == 0 && $exit_code == 0} {
                 return 1
@@ -500,6 +584,7 @@ proc run_interactive_ssh {ssh_args success_re label} {
             if {$duo_prompts > 0 && !$awaiting_password_verdict && !$duo_approved} {
                 puts stderr "$label: the Duo push was not approved in time. The password was accepted."
                 log_event "$label timed out waiting for Duo approval"
+                set ::duo_outcome unanswered
                 return 15
             }
             puts stderr "Timed out while waiting for $label SSH, password, or Duo prompt"
@@ -741,9 +826,103 @@ proc jump_master_is_healthy {check_args} {
     }
 }
 
+# HPC_KEEP_LIVE_MASTERS=1: whether the shared jump master is PROVEN gone (see
+# hpc_master_proven_gone): the check ran to its end and ssh itself failed
+# (255) with its own socket-level error (or the socket is absent), and no
+# process is that socket's master. A check that answers, times out, fails to
+# spawn, is killed or fails for another reason (a broken ~/.ssh/config)
+# proves nothing. Sets jump_check_answered when the check answered, so the
+# caller can say which it was.
+set jump_check_answered 0
+proc jump_master_proven_gone {check_args} {
+    global jump_control_path timeout expect_out jump_check_answered
+    set jump_check_answered 0
+    set saved_timeout $timeout
+    set timeout 10
+    set output ""
+    set status other
+    log_user 0
+    # LogLevel=ERROR: ssh's socket error is printed even when ~/.ssh/config
+    # says LogLevel QUIET.
+    if {[catch {spawn -noecho {*}[linsert $check_args 1 -o LogLevel=ERROR]} spawn_error]} {
+        set timeout $saved_timeout
+        log_user 1
+        log_event "Jump master check could not start ($spawn_error): cannot tell, left alone"
+        return 0
+    }
+    expect {
+        -re {.+} {
+            append output $expect_out(buffer)
+            exp_continue
+        }
+        eof {
+            # {pid spawn_id os_error status}: os_error 0 and exactly four
+            # fields (no CHILDKILLED) mean the check exited by itself.
+            set wait_result [wait]
+            if {[llength $wait_result] == 4 && [lindex $wait_result 2] == 0} {
+                switch -- [lindex $wait_result 3] {
+                    0 { set status ok }
+                    255 { set status failed }
+                }
+            }
+        }
+        timeout {
+            catch {close}
+            catch {wait}
+            set status timeout
+        }
+    }
+    set timeout $saved_timeout
+    log_user 1
+    if {$status eq "ok"} {
+        set jump_check_answered 1
+    }
+    if {$status ne "failed"} {
+        log_event "Jump master check: $status; not proven gone"
+        return 0
+    }
+    set no_listener 0
+    if {[catch {file lstat $jump_control_path unused}]} {
+        set no_listener 1
+    } elseif {[regexp {Control socket connect\(.*\): (No such file or directory|Connection refused)} $output]} {
+        set no_listener 1
+    }
+    if {!$no_listener} {
+        log_event "Jump master check failed without ssh's socket error ([string range [string trim $output] 0 199]); not proven gone"
+        return 0
+    }
+    set state [master_process_state $jump_control_path]
+    if {$state != 0} {
+        log_event "Jump master socket is gone, but a master process may remain (state $state); not proven gone"
+        return 0
+    }
+    log_event "Jump master proven gone"
+    return 1
+}
+
+# 0: no process is <control-path>'s master; 1: one is; 2: cannot tell. The
+# rule lives in hpc_ssh_common.zsh (hpc_master_process_state).
+proc master_process_state {control_path} {
+    set common [resolve_path "scripts/hpc_ssh_common.zsh"]
+    if {![file readable $common]} {
+        return 2
+    }
+    if {[catch {
+        exec -ignorestderr /bin/zsh -f -c {source "$1" && hpc_master_process_state "$2"} \
+            hpc-state $common $control_path
+    } result options]} {
+        set code [dict get $options -errorcode]
+        if {[lindex $code 0] eq "CHILDSTATUS"} {
+            return [lindex $code 2]
+        }
+        return 2
+    }
+    return 0
+}
+
 proc ensure_jump_master {check_args interactive_args close_args} {
-    global jump_control_path renew_jump
-    if {$renew_jump eq "1"} {
+    global jump_control_path jump_hostname renew_jump keep_live
+    if {$renew_jump eq "1" && $keep_live ne "1"} {
         # "Renew all": a fresh jump session even though the old one works,
         # so its age starts over. The caller signs every cluster in again.
         log_event "Renewing the shared jump master by request"
@@ -752,6 +931,19 @@ proc ensure_jump_master {check_args interactive_args close_args} {
         status_line "reusing the shared jump-host session"
         status_line [connected_message "jump host"]
         return 0
+    } elseif {$keep_live eq "1" && ![jump_master_proven_gone $check_args]} {
+        # It answers on its socket (other clusters' tunnels may still ride
+        # on it), or it could not be checked: an unattended sign-in never
+        # closes it. A dead link ends by itself (ServerAlive); the caller
+        # tries again later.
+        global jump_check_answered
+        log_event "Jump master not proven gone; left running (HPC_KEEP_LIVE_MASTERS=1)"
+        if {$jump_check_answered} {
+            puts stderr "The shared $jump_hostname session answers on this Mac but did not pass traffic; it was left running because other clusters may use it."
+        } else {
+            puts stderr "The shared $jump_hostname session could not be checked, so it was left running: nothing was closed and no password was sent, because other clusters may use it."
+        }
+        return 5
     }
     # Missing, unusable or being renewed: clear whatever is left of it (any
     # tunnel through a master in this state is already dead, or is about to
@@ -833,6 +1025,7 @@ if {$use_jump_host eq "1"} {
     # HPC_FORCE_RELOGIN deliberately plays no part here; see "Shared jump
     # master policy" above. Only HPC_RENEW_JUMP_HOST=1 replaces a healthy one.
     set jump_exit [ensure_jump_master $check_jump_args $jump_args $close_jump_args]
+    report_duo "jump host"
     if {$jump_exit != 0} {
         exit $jump_exit
     }

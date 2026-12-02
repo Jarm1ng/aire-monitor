@@ -59,12 +59,59 @@ private enum JSONFile {
         try writeData(data, to: url)
     }
 
+    /// Any directory it has to create (`.runtime` first of all) is 0700.
     static func writeData(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
         )
         try data.write(to: url, options: .atomic)
+    }
+
+    /// Like `writeData`, but the file is created with `mode` from the start
+    /// (a temporary file opened with it, then renamed over the old one), so
+    /// it is never readable by others, not even for a moment.
+    static func writeData(_ data: Data, to url: URL, mode: mode_t) throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, mode)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var failure: Int32 = 0
+        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            var offset = 0
+            while offset < buffer.count, let base = buffer.baseAddress {
+                let written = Darwin.write(descriptor, base + offset, buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR {
+                        continue
+                    }
+                    failure = errno
+                    return
+                }
+                offset += written
+            }
+        }
+        if failure == 0, fsync(descriptor) != 0 {
+            failure = errno
+        }
+        if close(descriptor) != 0, failure == 0 {
+            failure = errno
+        }
+        if failure == 0, rename(temporary.path, url.path) != 0 {
+            failure = errno
+        }
+        if failure != 0 {
+            unlink(temporary.path)
+            throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+        }
     }
 }
 
@@ -468,6 +515,11 @@ struct AppPreferences: Codable, Equatable {
     var shareSessions: Bool = true
     /// Sign a dropped session in again by itself (AutoReconnectPolicy).
     var reconnectAutomatically: Bool = true
+    /// …also while nobody is at the Mac. Off by default: it sends Duo
+    /// pushes unattended.
+    var reconnectWhileAway: Bool = false
+    /// While signing in away: no automatic sign-in in this daily window.
+    var quietHours: QuietHours = .standard
     /// Sample running jobs' GPU, CPU and memory use on their nodes.
     var sampleJobUsage: Bool = true
     /// What the menu bar item shows next to its icon.
@@ -487,6 +539,8 @@ struct AppPreferences: Codable, Equatable {
         case rememberPassword = "rememberInKeychain"
         case shareSessions
         case reconnectAutomatically
+        case reconnectWhileAway
+        case quietHours
         case sampleJobUsage
         case menuBarTitleMode
         case clusters
@@ -504,6 +558,8 @@ struct AppPreferences: Codable, Equatable {
         rememberPassword = (try? container.decodeIfPresent(Bool.self, forKey: .rememberPassword)) ?? true
         shareSessions = (try? container.decodeIfPresent(Bool.self, forKey: .shareSessions)) ?? true
         reconnectAutomatically = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectAutomatically)) ?? true
+        reconnectWhileAway = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectWhileAway)) ?? false
+        quietHours = (try? container.decodeIfPresent(QuietHours.self, forKey: .quietHours)) ?? .standard
         sampleJobUsage = (try? container.decodeIfPresent(Bool.self, forKey: .sampleJobUsage)) ?? true
         menuBarTitleMode = (try? container.decodeIfPresent(StatusTitleMode.self, forKey: .menuBarTitleMode)) ?? .runningJobs
         clusters = try container.decodeIfPresent([String: ClusterPreference].self, forKey: .clusters) ?? [:]
@@ -583,6 +639,108 @@ struct PreferencesStore {
                 )
             }
         }
+    }
+}
+
+// MARK: - Automatic sign-in state
+
+/// What automatic sign-in remembers across launches, in
+/// `.runtime/auto_connect.json`: the Duo push budget, so a relaunch never
+/// refills it, and which clusters the user left signed in, for the relaunch
+/// rule (one signed in last time and gone at launch counts as a drop).
+struct AutoConnectState: Codable, Equatable {
+    /// A cluster the user wants signed in: written when a sign-in succeeds
+    /// or a live session is found. Removed when the user disconnects it
+    /// (before anything closes), switches it off or changes route, and
+    /// when a Reconnect or Renew they asked for fails or is
+    /// cancelled (the old session is gone by then; a probe that finds it
+    /// alive writes it again). A drop leaves it in place.
+    struct Intent: Codable, Equatable {
+        var route: ConnectionRoute
+        var username: String
+        var signedInAt: Date
+        /// When the app saw the session drop; nil while it is live.
+        var droppedAt: Date?
+        /// The live session's control socket. A drop counts at launch only
+        /// when the cluster's socket is still this one (no host or account
+        /// edit since); nil (an older file) never counts.
+        var controlPath: String?
+    }
+
+    var budget = PushBudget()
+    /// Keyed by ClusterID.rawValue.
+    var intents: [String: Intent] = [:]
+    /// Set while an automatic sign-in's helper runs, before it can send a
+    /// push. Still set at launch, the app ended without seeing how it went
+    /// (a crash, a force quit, power loss): that counts as a push that went
+    /// unanswered.
+    var automaticSignInSince: Date?
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case budget
+        case intents
+        case automaticSignInSince
+    }
+
+    /// The budget and the in-flight marker are strict: one that is there
+    /// but does not read throws, and the store then loads the whole record
+    /// as unreadable (stopped). Unreadable intents only mean "no drop at
+    /// launch".
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        budget = try container.decodeIfPresent(PushBudget.self, forKey: .budget) ?? PushBudget()
+        intents = (try? container.decodeIfPresent([String: Intent].self, forKey: .intents)) ?? [:]
+        automaticSignInSince = try container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
+    }
+
+    /// What a record that exists but cannot be read loads as: stopped until
+    /// the user signs in, with no intents (no drop at launch).
+    static var unreadable: AutoConnectState {
+        var state = AutoConnectState()
+        state.budget = .unreadable
+        return state
+    }
+}
+
+struct AutoConnectStore {
+    let projectRoot: String
+
+    var url: URL {
+        URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
+    }
+
+    /// Fails closed. No file: a fresh record. A file that is there but
+    /// cannot be read or decoded (empty, cut short, unreadable, a budget or
+    /// marker of the wrong shape): stopped until the user signs in
+    /// (`AutoConnectState.unreadable`), never a refilled budget. The file
+    /// is left in place, so a relaunch reads the same until a save replaces
+    /// it; a copy is kept beside it as `.bad`.
+    func load() -> AutoConnectState {
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            if errno == ENOENT {
+                return AutoConnectState()
+            }
+            Log.cache.error("auto_connect.json cannot be looked at (errno \(errno, privacy: .public)): automatic sign-in stays stopped")
+            return .unreadable
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            return try JSONDecoder().decode(AutoConnectState.self, from: data)
+        } catch {
+            Log.cache.error("auto_connect.json cannot be read: automatic sign-in stays stopped until you sign in: \(String(describing: error), privacy: .public)")
+            let copy = url.appendingPathExtension("bad")
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.copyItem(at: url, to: copy)
+            return .unreadable
+        }
+    }
+
+    /// Written 0600 (atomically), in a `.runtime` the app creates 0700.
+    func save(_ state: AutoConnectState) throws {
+        try JSONFile.writeData(JSONEncoder.prettySorted.encode(state), to: url, mode: 0o600)
     }
 }
 

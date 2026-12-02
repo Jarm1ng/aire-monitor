@@ -28,6 +28,16 @@ protocol ClusterSessionHost: AnyObject {
     var eventNotifier: ClusterEventNotifying? { get }
     /// A cache write kind keeps failing for this session (nil: it recovered).
     func session(_ session: ClusterSession, persistenceProblem: String?)
+    /// The user cancelled this session's sign-in while it still waited in
+    /// the queue (a running one reports `.cancelled` itself).
+    func sessionCancelledQueuedSignIn(_ session: ClusterSession)
+    /// A refresh (or probe) finished and its result is applied.
+    func sessionCompletedRefresh(_ session: ClusterSession)
+}
+
+extension ClusterSessionHost {
+    func sessionCancelledQueuedSignIn(_ session: ClusterSession) {}
+    func sessionCompletedRefresh(_ session: ClusterSession) {}
 }
 
 /// One-glance connection state of a cluster, for badges, sidebar rows, the
@@ -248,6 +258,16 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// report the drop and, if allowed, sign in again. Cleared once the
     /// session is live again, signed out, or re-targeted.
     @Published private(set) var droppedAt: Date?
+    /// What the last sign-in did about Duo (see `DuoPush`), read by the
+    /// coordinator right after `performLogin` returns.
+    private(set) var lastLoginDuo: DuoPush = .none
+    /// Hears the live master's process exit (see `MasterExitWatcher`).
+    private let masterWatcher = MasterExitWatcher()
+    /// The control path whose master is watched (or being looked up), so a
+    /// live session costs one local `ssh -O check` for its pid, not one per
+    /// refresh.
+    private var watchedControlPath: String?
+    private var masterWatchTask: Task<Void, Never>?
     /// The last sign-in failed (wrong password, Duo declined, timed out…)
     /// and nothing has replaced it since: no new sign-in, no session found,
     /// no sign-out. Unlike `errorMessage`, a failed refresh never sets it,
@@ -698,6 +718,7 @@ final class ClusterSession: ObservableObject, Identifiable {
 
     private func suspendAfterDisable() {
         stopBackgroundRefresh()
+        stopWatchingMaster()
         refreshGeneration += 1
         refreshTask?.cancel()
         refreshInFlight = false
@@ -796,6 +817,7 @@ final class ClusterSession: ObservableObject, Identifiable {
     func cancelLogin() {
         if isLoginQueued {
             cancelQueuedLogin(reason: "Sign-in cancelled")
+            host?.sessionCancelledQueuedSignIn(self)
             return
         }
         guard isLoggingIn, !loginCancelRequested else {
@@ -816,12 +838,18 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// A plain sign-in reuses a healthy ControlMaster (no teardown, no Duo
     /// push); `forceReplace` — only the confirmed Reconnect and Renew all —
     /// replaces it, and `renewJumpHost` the shared rash master as well.
+    /// `automatic` (the app signing a dropped session in again by itself)
+    /// touches no master that still answers: a shared rash master is kept
+    /// even when it carries no traffic, and no earlier identity's master is
+    /// retired.
     func performLogin(
         password: String,
         configuration: SignInConfiguration,
         forceReplace: Bool = false,
-        renewJumpHost: Bool = false
+        renewJumpHost: Bool = false,
+        automatic: Bool = false
     ) async -> LoginOutcome {
+        lastLoginDuo = .none
         guard isLoginQueued, isEnabled, !isLoggingIn else {
             set(\.isLoginQueued, false)
             startBackgroundRefresh()
@@ -839,6 +867,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         }
 
         isLoggingIn = true
+        stopWatchingMaster()
         // Logging in implicitly resumes monitoring: the completion paths
         // below restart the background timer, which stays disabled while
         // paused or signed out, so clear both first.
@@ -891,21 +920,30 @@ final class ClusterSession: ObservableObject, Identifiable {
         }
 
         let backend = self.backend
+        let duoPrompt = DuoPromptSeen()
+        // Made here, not inside the task below: its weak capture of `self`
+        // is then the only one.
+        let onStatus: @Sendable (String) -> Void = { [weak self] status in
+            if status.lowercased().hasPrefix("waiting for duo approval") {
+                duoPrompt.set()
+            }
+            Task { @MainActor in
+                guard let self, self.isLoggingIn, !self.loginCancelRequested else {
+                    return
+                }
+                self.set(\.loginProgress, status)
+                self.set(\.statusMessage, status)
+            }
+        }
         let loginTask = Task<LoginResult, Error> {
             try await backend.login(
                 settings: loginSettings,
                 password: password,
                 forceReplace: forceReplace,
-                renewJumpHost: renewJumpHost
-            ) { [weak self] status in
-                Task { @MainActor in
-                    guard let self, self.isLoggingIn, !self.loginCancelRequested else {
-                        return
-                    }
-                    self.set(\.loginProgress, status)
-                    self.set(\.statusMessage, status)
-                }
-            }
+                renewJumpHost: renewJumpHost,
+                keepLiveMasters: automatic,
+                onStatus: onStatus
+            )
         }
         activeLoginTask = loginTask
 
@@ -916,6 +954,7 @@ final class ClusterSession: ObservableObject, Identifiable {
                 loginTask.cancel()
             }
             activeLoginTask = nil
+            lastLoginDuo = result.duo
             consecutiveFailedRefreshes = 0
             transportFailuresTowardLogout = 0
             updateRefreshInterval(to: backgroundRefreshInterval)
@@ -940,14 +979,29 @@ final class ClusterSession: ObservableObject, Identifiable {
             // A sign-in under a different account or host must not leave the
             // previous identity's folder listing on screen.
             files.reconcileConnectionIdentity()
-            retireEarlierIdentities(previousIdentity, current: loginSettings, replacedByForce: forceReplace)
+            if !automatic {
+                // Nobody asked for an automatic sign-in: it never closes a
+                // master, even an earlier identity's (it checked that the
+                // dropped one was gone; any other is left to the user).
+                retireEarlierIdentities(previousIdentity, current: loginSettings, replacedByForce: forceReplace)
+            }
+            watchMaster(loginSettings)
             refresh(reason: .login)
             return .succeeded(passwordVerified: result.passwordVerified)
-        } catch {
+        } catch let thrown {
             activeLoginTask = nil
             if loginCancelRequested || Task.isCancelled {
+                // A push may have been on its way when the user stopped it.
+                lastLoginDuo = duoPrompt.isSet ? .unproven : .none
                 return finishCancelledLogin()
             }
+            // The helpers' own account of Duo travels with the error; a
+            // backend that gives none (tests) is read from the error alone.
+            let failure = thrown as? LoginFailure
+            let error: Error = failure?.error ?? thrown
+            lastLoginDuo = failure?.duo
+                ?? (error as? MonitorError).map { DuoPush.inferred(from: $0, sawDuoPrompt: duoPrompt.isSet) }
+                ?? .unproven
             set(\.isLoggedIn, false)
             set(\.signInFailed, true)
             isLoggingIn = false
@@ -961,6 +1015,9 @@ final class ClusterSession: ObservableObject, Identifiable {
                 // Left running on purpose (it may still carry terminals);
                 // replacing it is the confirmed Reconnect's job.
                 set(\.statusMessage, "\(displayName)'s existing session did not answer — Reconnect… replaces it")
+            case MonitorError.existingSessionUnchecked:
+                // An automatic sign-in: left running, looked at again later.
+                set(\.statusMessage, "\(displayName)'s old session could not be checked — left running")
             default:
                 set(\.statusMessage, "Sign-in to \(displayName) failed")
             }
@@ -1088,6 +1145,7 @@ final class ClusterSession: ObservableObject, Identifiable {
             return
         }
         let previous = activeConnection ?? lastActiveConnection
+        stopWatchingMaster()
         set(\.isLoggedIn, false)
         set(\.droppedAt, nil)
         set(\.signInFailed, false)
@@ -1150,6 +1208,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         supersedeRefresh()
         adoptionTask?.cancel()
         adoptionTask = nil
+        stopWatchingMaster()
         set(\.isLoggedIn, false)
         set(\.droppedAt, nil)
         set(\.signInFailed, false)
@@ -1228,10 +1287,135 @@ final class ClusterSession: ObservableObject, Identifiable {
         return status
     }
 
-    /// `ssh -O check` on the live identity's socket.
-    func isMasterAlive() async -> Bool {
-        await backend.isMasterAlive(settings: settings)
+    /// The identity the session was last live under (the one that dropped),
+    /// if any.
+    var droppedIdentity: ConnectionSettings? {
+        activeConnection ?? lastActiveConnection
     }
+
+    /// The masters of the identity that was live (the one that dropped)
+    /// and of the configured one, when they differ (a host or account edit
+    /// not signed in yet), as one answer: `answers` if any answers, else
+    /// `unknown` if any cannot be told, else `gone` (every one proven
+    /// gone). Local only.
+    func ownMasterState() async -> MasterState {
+        var targets = [settings]
+        if let dropped = activeConnection ?? lastActiveConnection, dropped.controlPath != settings.controlPath {
+            targets.insert(dropped, at: 0)
+        }
+        var unknown: String?
+        for target in targets {
+            switch await backend.masterState(settings: target) {
+            case .answers:
+                return .answers
+            case .unknown(let reason):
+                unknown = unknown ?? reason
+            case .gone:
+                break
+            }
+        }
+        return unknown.map { .unknown($0) } ?? .gone
+    }
+
+    /// A confirmed "Renew all" stopped before this cluster's turn, after the
+    /// shared rash master it rode on was replaced: its master went with it.
+    /// That is the user's own action, not a drop, so the session reads as
+    /// signed out without one. A probe follows, and finds the master if it
+    /// survived after all. Returns whether it did anything (a cluster
+    /// queued again meanwhile belongs to a newer sign-in and is left alone).
+    @discardableResult
+    func endedByInterruptedRenewal() -> Bool {
+        guard isLoggedIn, !isLoggingIn, !isLoginQueued else {
+            return false
+        }
+        stopWatchingMaster()
+        set(\.isLoggedIn, false)
+        set(\.droppedAt, nil)
+        set(\.statusMessage, "Renewal stopped before \(displayName) — Connect signs in again")
+        refresh(reason: .automatic)
+        return true
+    }
+
+    // MARK: - Hearing the master exit
+
+    /// Watches the master of `target`, a live identity, so its exit is
+    /// noticed at once rather than at the next refresh (which App Nap can
+    /// hold back). Everything here is local: `ssh -O check` reports the pid
+    /// over the socket, and the exit is a kernel event.
+    private func watchMaster(_ target: ConnectionSettings) {
+        stopWatchingMaster()
+        watchedControlPath = target.controlPath
+        let backend = self.backend
+        masterWatchTask = Task { [weak self] in
+            guard let pid = await backend.masterPID(settings: target) else {
+                // Nothing to watch (the check timed out, say): the next
+                // time the session is found live tries again.
+                if let self, !Task.isCancelled, self.watchedControlPath == target.controlPath {
+                    self.watchedControlPath = nil
+                }
+                return
+            }
+            guard let self, !Task.isCancelled, self.watchedControlPath == target.controlPath else {
+                return
+            }
+            self.masterWatcher.watch(pid: pid) { [weak self] in
+                self?.masterProcessExited(target)
+            }
+            // Armed after the pid was read: had the master exited in
+            // between, the pid could already name another process, so a
+            // look at the socket follows. Only a master proven gone is a
+            // drop here; a check that timed out or failed another way
+            // proves nothing, and the armed watch still hears the exit.
+            if case .gone = await backend.masterState(settings: target), !Task.isCancelled {
+                self.masterGone(target)
+            }
+        }
+    }
+
+    private func stopWatchingMaster() {
+        masterWatchTask?.cancel()
+        masterWatchTask = nil
+        masterWatcher.cancel()
+        watchedControlPath = nil
+    }
+
+    /// The live master's process exited: the kernel's word, which is proof
+    /// by itself. Only a new master answering on the socket meanwhile
+    /// keeps the session; otherwise (gone, or a check that cannot tell)
+    /// it drops now, exactly like a refresh that found the master gone.
+    private func masterProcessExited(_ target: ConnectionSettings) {
+        let backend = self.backend
+        Task { [weak self] in
+            if case .answers = await backend.masterState(settings: target) {
+                // Another master answers there now: watch that one next time
+                // the session is found live.
+                if let self, self.watchedControlPath == target.controlPath {
+                    self.watchedControlPath = nil
+                }
+                return
+            }
+            self?.masterGone(target)
+        }
+    }
+
+    /// `target`'s master is gone (its process exited, or a check proved
+    /// it): the session drops, unless it is no longer the live identity's.
+    private func masterGone(_ target: ConnectionSettings) {
+        guard isLoggedIn, !isLoggingIn, !isLoginQueued, isEnabled, !isPaused,
+              (activeConnection ?? lastActiveConnection)?.controlPath == target.controlPath else {
+            // Not acted on (signing in, paused, another identity): the
+            // watcher is spent, so the next go-live arms a new one.
+            if watchedControlPath == target.controlPath {
+                watchedControlPath = nil
+            }
+            return
+        }
+        Log.sharing.info("\(self.id.rawValue, privacy: .public): the session's master is gone")
+        handleTransportFailure(message: Self.masterExitedMessage, showsErrors: false)
+    }
+
+    /// Read as "master gone" by `isMissingMasterMessage`.
+    static let masterExitedMessage = "connection lost: SSH control master is not running (its process exited)"
 
     /// Closes `target`'s master and logs what happened. Callers decide
     /// whether a failure is worth showing (only an explicit Disconnect is).
@@ -1512,6 +1696,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         )
         startBackgroundRefresh()
         writeAppState()
+        host?.sessionCompletedRefresh(self)
         consumePendingRefresh()
     }
 
@@ -1752,11 +1937,16 @@ final class ClusterSession: ObservableObject, Identifiable {
         // expect timeout); keep the session shown as connected-but-stale
         // until failures persist — unless the master is known to be gone.
         if masterMissing || transportFailuresTowardLogout >= Self.consecutiveFailuresBeforeLogout {
-            if isLoggedIn {
+            let wasLoggedIn = isLoggedIn
+            // Signed out first: `droppedAt` observers (the automatic sign-in)
+            // run inside its assignment, and must not find the session still
+            // reading as live — they would take it for one that came back.
+            set(\.isLoggedIn, false)
+            stopWatchingMaster()
+            if wasLoggedIn {
                 set(\.droppedAt, now())
                 Log.sharing.info("\(self.id.rawValue, privacy: .public): session dropped (\(masterMissing ? "master gone" : "not answering", privacy: .public))")
             }
-            set(\.isLoggedIn, false)
         }
         if showsErrors {
             set(\.errorMessage, sessionRefused
@@ -1809,6 +1999,9 @@ final class ClusterSession: ObservableObject, Identifiable {
         set(\.isLoggedIn, true)
         set(\.droppedAt, nil)
         set(\.signInFailed, false)
+        if watchedControlPath != requestSettings.controlPath {
+            watchMaster(requestSettings)
+        }
         if activeConnection == nil {
             // Live without a sign-in in this run: a master from before (the
             // previous run, the command line, an older release).
@@ -2107,10 +2300,12 @@ final class ClusterSession: ObservableObject, Identifiable {
     }
 
     /// Matches the collector's local ControlMaster probe failure
-    /// ("connection lost: SSH control master is not running …") and
+    /// ("connection lost: SSH control master is not running …", which it
+    /// says only on ssh's own "nothing listens on the socket" error) and
     /// MonitorService's pre-flight ("… SSH session expired …"). A probe that
-    /// merely timed out is deliberately not included: a wedged master may
-    /// still recover, so it gets the ordinary retry/backoff treatment.
+    /// merely timed out or could not check is deliberately not included: a
+    /// wedged master may still recover, so it gets the ordinary
+    /// retry/backoff treatment.
     nonisolated static func isMissingMasterMessage(_ message: String) -> Bool {
         let lowered = message.lowercased()
         return lowered.contains("control master is not running")

@@ -74,6 +74,29 @@ Other per-host knobs (one word or number in <HPC_FAKE_HOME>/<knob>/<host>):
                (pam_unix: "(current) UNIX password: ")
   password_delay  seconds before the server asks for the password (a slow
                or silent server)
+  lock_events  `before_password` or `before_duo`: right before that prompt
+               the askpass events file (HPC_ASKPASS_EVENTS) stops being
+               writable (made read-only), as on a disk that just filled up.
+               Every answer the server receives is logged as a kind, never
+               the text, in logs/received/<host>.log.
+
+Global knobs (a file in <HPC_FAKE_HOME>, its content ignored):
+
+  broken_config  every NEW ssh invocation fails the way OpenSSH does on a
+                 bad ~/.ssh/config, before it reads any socket: two lines
+                 "<home>/.ssh/config: line 3: Bad configuration option: ..."
+                 and exit 255. Running masters (and their proxies) carry on.
+  check_hang     `-O check` never answers (until killed), like a mux socket
+                 whose master is too busy to reply.
+  log_quiet      ~/.ssh/config says "LogLevel QUIET": a failed `-O check`
+                 prints nothing unless its own command line sets LogLevel
+                 (the first value ssh obtains wins, and the command line
+                 comes first). "Master running (pid=N)" is printed either
+                 way, as ssh prints it directly, not through its log.
+
+A master whose state has "survive_socket_loss": true keeps running after its
+control socket file is deleted, as a real OpenSSH master does when someone
+removes its socket.
 
 pam_duo is free to treat an EMPTY answer to its menu as "use the default
 factor"; the fake assumes the worst and sends another push for it, so a
@@ -183,6 +206,11 @@ def pid_alive(pid):
         return False
 
 
+def global_knob(name):
+    """A global test knob: the file <HPC_FAKE_HOME>/<name> exists."""
+    return bool(HOME) and os.path.exists(os.path.join(HOME, name))
+
+
 def master_alive(control_path):
     """A master is alive only when both its control socket file and its state
     exist and its recorded pid is still running — the same two facts OpenSSH's
@@ -251,6 +279,16 @@ def record_line(kind, host, line):
             fh.write(line + "\n")
     except OSError:
         pass
+
+
+def lock_events_file():
+    """The askpass events file stops being writable (see `lock_events`)."""
+    path = os.environ.get("HPC_ASKPASS_EVENTS")
+    if path and os.path.exists(path):
+        try:
+            os.chmod(path, 0o400)
+        except OSError:
+            pass
 
 
 def duo_delay(host):
@@ -477,7 +515,10 @@ def authenticate(host, user):
     delay = password_delay(host)
     if delay > 0:
         time.sleep(delay)
+    if knob("lock_events", host) == "before_password":
+        lock_events_file()
     answer = ask(pw_prompt, via_askpass)
+    record_line("received", host, "password" if answer else "empty-password")
 
     if answer != expected_password():
         # NumberOfPasswordPrompts=1 on the askpass leg: fail immediately.
@@ -515,7 +556,10 @@ def authenticate(host, user):
         prompts = 3
     reason = ""
     for _attempt in range(prompts):
-        ask(reason + duo_menu(user, host), via_askpass)
+        if knob("lock_events", host) == "before_duo":
+            lock_events_file()
+        menu_answer = ask(reason + duo_menu(user, host), via_askpass)
+        record_line("received", host, "duo-option" if menu_answer else "empty-duo")
         record_duo(host)
         delay = duo_delay(host)
         if mode == "deny":
@@ -554,10 +598,15 @@ def do_control_command(a):
     cp = a.control_path
     cmd = a.control_cmd
     if cmd == "check":
+        if global_knob("check_hang"):
+            while True:
+                time.sleep(1)
         if master_alive(cp):
             st = read_state(cp)
             sys.stderr.write("Master running (pid=%d)\r\n" % int(st["pid"]))
             return 0
+        if global_knob("log_quiet") and a.options.get("LogLevel", "QUIET").upper() in ("QUIET", "FATAL"):
+            return 255
         if cp and os.path.exists(cp):
             # Socket file left behind by a master that died without cleanup.
             sys.stderr.write("Control socket connect(%s): Connection refused\r\n" % cp)
@@ -883,9 +932,9 @@ def run_master_loop(argv):
 
     try:
         while running["go"]:
-            if not cp or not os.path.exists(cp):
+            st = read_state(cp) if cp else None
+            if not cp or (not os.path.exists(cp) and not (st and st.get("survive_socket_loss"))):
                 break
-            st = read_state(cp)
             if not st or int(st.get("pid", -1)) != os.getpid():
                 break
             if jump_pid is not None and not pid_alive(jump_pid):
@@ -909,6 +958,12 @@ REEXEC_MARK = "--__as_ssh__"
 def main(argv):
     if argv and argv[0] == REEXEC_MARK:
         argv = argv[1:]
+    elif "--__master__" not in argv and global_knob("broken_config"):
+        log_invocation(argv)
+        config = os.path.join(HOME, ".ssh", "config")
+        sys.stderr.write("%s: line 3: Bad configuration option: controlpersistt\r\n" % config)
+        sys.stderr.write("%s: terminating, 1 bad configuration options\r\n" % config)
+        return 255
     else:
         a = parse_args(argv)
         if a.control_master == "yes" and not a.master_mode and not a.control_cmd:

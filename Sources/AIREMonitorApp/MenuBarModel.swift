@@ -140,8 +140,9 @@ struct MenuBarClusterDigest: Identifiable, Equatable {
     /// When the live SSH session was signed in (its master's start), for
     /// the "session up 10 h 12 min" line; nil when not live or unknown.
     let sessionSince: Date?
-    /// The session dropped on its own and has not come back (nil after a
-    /// Disconnect, a route change or once live again).
+    /// The session dropped on its own, or was found gone at launch, and has
+    /// not come back (nil after a Disconnect, a route change or once live
+    /// again).
     let drop: MenuBarDrop?
     /// The latest resource-use sample of each running job, by `Job.jobId`.
     let jobUsage: [String: JobUsageSummary]
@@ -198,7 +199,9 @@ struct MenuBarClusterDigest: Identifiable, Equatable {
             snapshot: session.snapshot,
             gpuFleet: session.gpuFleet,
             sessionSince: session.isLoggedIn ? sessionSince : nil,
-            drop: session.droppedAt != nil && !session.isLoggedIn ? drop : nil,
+            // The coordinator's record decides (it also holds a drop found
+            // at launch, which the session itself never saw).
+            drop: session.isLoggedIn ? nil : drop,
             jobUsage: session.jobUsage,
             lastSignInFailed: session.signInFailed
         )
@@ -599,6 +602,92 @@ enum MenuBarHealth: Equatable {
 
 // MARK: - Drops and attention
 
+/// "Signing in again while away" at a glance, for the menu and the status
+/// item's tooltip: that it is armed, and what it will do next. Absolute
+/// clock times only, never a relative age, so it does not change by itself
+/// every minute.
+struct MenuBarAwaySignIn: Equatable {
+    let text: String
+    let tone: MenuNote.Tone
+
+    /// nil while the mode is off.
+    @MainActor
+    init?(model: AppModel) {
+        guard model.isAwayModeOn else {
+            return nil
+        }
+        let names = Dictionary(uniqueKeysWithValues: model.sessions.map { ($0.id, $0.displayName) })
+        let waiting = model.autoReconnect.plans.keys.sorted { $0.rawValue < $1.rawValue }.map { id in
+            (name: names[id] ?? id.rawValue, next: model.reconnectNext(for: id))
+        }
+        self.init(
+            budget: model.autoReconnect.budget,
+            quietHours: model.quietHours,
+            savedPassword: model.reconnectContext(now: model.currentTime).savedPassword,
+            keychainNeedsUser: model.keychainNeedsUser,
+            waiting: waiting,
+            now: model.currentTime,
+            calendar: model.wallCalendar
+        )
+    }
+
+    /// `waiting`: each dropped cluster and what happens to it next.
+    /// `savedPassword` and `keychainNeedsUser`: what the gate knows about
+    /// the password it would send.
+    init(
+        budget: PushBudget,
+        quietHours: QuietHours,
+        savedPassword: AutoReconnectPolicy.Context.SavedPassword = .usable,
+        keychainNeedsUser: Bool = false,
+        waiting: [(name: String, next: ReconnectNext)],
+        now: Date,
+        calendar: Calendar = .current
+    ) {
+        switch savedPassword {
+        case .missing:
+            text = "Away sign-in waits for you: no password saved in Keychain"
+            tone = .warning
+            return
+        case .rejected:
+            text = "Away sign-in waits for you: \(ReconnectNext.WaitReason.passwordRejected.phrase)"
+            tone = .warning
+            return
+        case .usable:
+            break
+        }
+        if let stop = budget.stop {
+            text = "Away sign-in waits for you: \(AutoReconnectPolicy.reason(for: stop, budget: budget).phrase)"
+            tone = .warning
+            return
+        }
+        if let first = waiting.first {
+            let more = waiting.count > 1 ? " (+\(waiting.count - 1) more)" : ""
+            text = "Away sign-in: \(first.name) \(first.next.text(now: now, calendar: calendar))\(more)"
+            if case .waiting = first.next {
+                tone = .warning
+            } else {
+                tone = .secondary
+            }
+            return
+        }
+        if keychainNeedsUser {
+            text = "Away sign-in waits for you: \(ReconnectNext.WaitReason.keychain.phrase)"
+            tone = .warning
+            return
+        }
+        let quiet: String
+        if quietHours.isEffective {
+            let start = QuietHours.localClock(quietHours.start, calendar: calendar)
+            let end = QuietHours.localClock(quietHours.end, calendar: calendar)
+            quiet = "quiet hours \(start)–\(end)"
+        } else {
+            quiet = "no quiet hours"
+        }
+        text = "Away sign-in on · \(quiet)"
+        tone = .secondary
+    }
+}
+
 /// A cluster whose session dropped on its own, as the menu words it.
 struct MenuBarDrop: Equatable {
     let at: Date
@@ -636,6 +725,9 @@ struct MenuBarDigest: Equatable {
     /// "Renew All Sessions…" would do something now (mirrors
     /// `AppModel.renewConfirmation() != nil`).
     let canRenew: Bool
+    /// While signing in again while away is on: that it is armed, and what
+    /// it will do next. nil while it is off.
+    let awaySignIn: MenuBarAwaySignIn?
 
     @MainActor
     init(model: AppModel) {
@@ -649,19 +741,15 @@ struct MenuBarDigest: Equatable {
                     drop: model.lastDrops[session.id].map { drop in
                         MenuBarDrop(
                             at: drop.at,
-                            note: SessionDropNote.make(
-                                drop: drop,
-                                state: model.autoReconnect.state(of: session.id),
-                                reconnectAutomatically: model.reconnectAutomatically,
-                                isSigningIn: session.isLoggingIn || session.isLoginQueued
-                            )
+                            note: SessionDropNote.make(drop: drop, next: model.reconnectNext(for: session.id), now: model.currentTime, calendar: model.wallCalendar)
                         )
                     }
                 )
             },
             appErrorMessage: model.errorMessage,
             jumpSince: jump,
-            canRenew: model.renewConfirmation() != nil
+            canRenew: model.renewConfirmation() != nil,
+            awaySignIn: MenuBarAwaySignIn(model: model)
         )
     }
 
@@ -674,12 +762,14 @@ struct MenuBarDigest: Equatable {
         clusters: [MenuBarClusterDigest],
         appErrorMessage: String? = nil,
         jumpSince: Date? = nil,
-        canRenew: Bool = false
+        canRenew: Bool = false,
+        awaySignIn: MenuBarAwaySignIn? = nil
     ) {
         self.clusters = clusters
         self.appErrorMessage = appErrorMessage?.menuTrimmed.menuNilIfEmpty
         self.jumpSince = clusters.contains(where: \.isLive) ? jumpSince : nil
         self.canRenew = canRenew
+        self.awaySignIn = awaySignIn
         sharedHome = Self.freshestSharedHome(in: clusters)
     }
 
@@ -701,7 +791,7 @@ struct MenuBarDigest: Equatable {
                 return MenuBarAttention(
                     cluster: cluster.id,
                     kind: .dropped,
-                    text: "\(cluster.displayName) session dropped at \(drop.note.when)"
+                    text: "\(cluster.displayName) session dropped \(drop.note.atText)"
                 )
             }
             if cluster.signInFailed {

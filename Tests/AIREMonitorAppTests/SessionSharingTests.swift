@@ -288,18 +288,20 @@ struct SessionContinuityTests {
 
     @Test("A declined or unanswered push is never followed by another automatic one")
     func pushProblemsSuspend() {
+        let later = AutoReconnectPolicy.Context(now: t0.addingTimeInterval(86_400), mode: .whilePresent, isUserPresent: true)
         for outcome in [LoginOutcome.duoNotApproved, .timedOut, .passwordRejected, .passwordExpired, .jumpHostFailed, .cancelled] {
             var policy = AutoReconnectPolicy()
             policy.sessionDropped(.calder, at: t0)
             policy.attemptStarted(.calder, at: t0)
             policy.record(outcome, for: .calder, automatic: true, at: t0)
-            #expect(policy.state(of: .calder) == .suspended, "\(outcome)")
-            #expect(policy.due(at: t0.addingTimeInterval(86_400)).isEmpty)
+            #expect(policy.mayStartAutomaticPush(for: .calder, in: later) != .allowed, "\(outcome)")
+            #expect(policy.decide(later).start.isEmpty)
             // A later drop does not wake it up; a successful manual sign-in does.
             policy.sessionDropped(.calder, at: t0.addingTimeInterval(10))
-            #expect(policy.state(of: .calder) == .suspended)
+            #expect(policy.mayStartAutomaticPush(for: .calder, in: later) != .allowed, "\(outcome)")
             policy.record(.succeeded(passwordVerified: true), for: .calder, automatic: false, at: t0)
             #expect(policy.state(of: .calder) == nil)
+            #expect(policy.budget == PushBudget())
         }
     }
 
@@ -345,11 +347,11 @@ struct SessionContinuityTests {
 
     @Test("The drop notification says how long the session lasted and what happens next")
     func dropNotification() {
-        let automatic = JobNotificationService.sessionDroppedNotification(cluster: .calder, lasted: 3 * 3600 + 600, signingInAgain: true, timestamp: "t")
+        let automatic = JobNotificationService.sessionDroppedNotification(cluster: .calder, lasted: 3 * 3600 + 600, next: .signingInAgain, timestamp: "t")
         #expect(automatic.title == "Calder session dropped")
         #expect(automatic.subtitle == "The SSH session ended after 3 h 10 min")
         #expect(automatic.body.contains("Duo"))
-        let manual = JobNotificationService.sessionDroppedNotification(cluster: .aire, lasted: nil, signingInAgain: false, timestamp: "t")
+        let manual = JobNotificationService.sessionDroppedNotification(cluster: .aire, lasted: nil, next: .signInToContinue, timestamp: "t")
         #expect(manual.subtitle == "The SSH session ended")
         #expect(manual.body.contains("Connect"))
     }
