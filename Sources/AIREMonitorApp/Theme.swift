@@ -2,36 +2,10 @@ import HPCCore
 import AppKit
 import SwiftUI
 
-/// Shared design tokens for the Leeds HPC Monitor surfaces.
-/// Internal so the menu bar and future surfaces can reuse the same language.
+/// The app's animations. Colours, sizes and type live in DesignTokens.swift.
 enum AppTheme {
-    static let panelBackground = Color(nsColor: .controlBackgroundColor)
-    static let border = Color.primary.opacity(0.08)
-    static let mutedFill = Color.primary.opacity(0.035)
-    /// Identity colours for the two resource kinds. They mark what a figure
-    /// is about (GPU or CPU, and the "in use" share of a meter) and never
-    /// encode health; health uses `StatusTone.color`.
-    static let gpu = Color.cyan
-    static let cpu = Color.teal
-
-    /// Capacity meter segments, shared by every GPU/CPU meter so "idle",
-    /// "stranded" and "unavailable" look the same on each screen.
-    /// Idle is the free share a new job could use.
-    static let idle = Color.green
-    /// Idle GPUs on nodes whose CPUs are all taken: idle-looking but
-    /// unusable, so a muted grey rather than green.
-    static let stranded = Color.gray.opacity(0.55)
-    /// Resources on nodes that accept no work. Grey (`StatusTone.unavailable`),
-    /// never red: red would read as "busy" next to a pressure-tinted meter.
-    static let unavailable = StatusTone.unavailable.color
-
     static let softSpring = Animation.spring(response: 0.32, dampingFraction: 0.86)
     static let smoothEase = Animation.easeInOut(duration: 0.22)
-
-    /// Hairline used around chips and small controls.
-    static func chipStroke(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.09)
-    }
 }
 
 /// The plain window background behind every page and sheet.
@@ -103,6 +77,83 @@ extension View {
     }
 }
 
+// MARK: - Chips and states
+
+/// A chip: secondary text on the group fill, radius 6, no outline. A
+/// selected chip takes the neutral selection fill; hover adds primary at
+/// 5 %. Only a value that is a status is coloured, by the chip's content.
+struct ChipSurface: ViewModifier {
+    var horizontalPadding: CGFloat
+    var verticalPadding: CGFloat
+    var isSelected = false
+    var isHovered = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        content
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background {
+                shape.fill(isSelected ? AppColor.selectionFill : AppColor.groupFill(in: colorScheme))
+                if isHovered {
+                    shape.fill(AppColor.hoverFill)
+                }
+            }
+            .contentShape(shape)
+    }
+}
+
+extension View {
+    /// A neutral chip (`ChipSurface`).
+    func chipSurface(
+        horizontal: CGFloat = Spacing.item,
+        vertical: CGFloat = Spacing.tight,
+        isSelected: Bool = false,
+        isHovered: Bool = false
+    ) -> some View {
+        modifier(ChipSurface(horizontalPadding: horizontal, verticalPadding: vertical, isSelected: isSelected, isHovered: isHovered))
+    }
+}
+
+/// A state as a 6 pt dot and its name in the status colour: the one shape
+/// of every state pill (job and node states, a partition's health, a
+/// cluster's connection). No capsule, fill or outline.
+struct StatusDotLabel: View {
+    let text: String
+    let color: Color
+    /// A glyph after the dot (a node flag), in the same colour.
+    var glyph: String?
+    /// A spinner in place of the dot while the state is in progress.
+    var showsProgress = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: Spacing.tight) {
+            if showsProgress {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Circle()
+                    .fill(color)
+                    .frame(width: 6, height: 6)
+            }
+            if let glyph {
+                Image(systemName: glyph)
+                    .foregroundStyle(color)
+                    .accessibilityHidden(true)
+            }
+            Text(text)
+                .foregroundStyle(color.legibleText(in: colorScheme))
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
 struct AppLogoMark: View {
     var cornerRadius: CGFloat = 8
 
@@ -137,48 +188,18 @@ struct AppLogoMark: View {
             } else {
                 Image(systemName: "server.rack")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(AppTheme.gpu)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(AppColor.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AppTheme.gpu.opacity(0.12))
+                    .background(AppColor.groupFill(in: colorScheme))
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(AppTheme.chipStroke(for: colorScheme), lineWidth: 1)
+                .stroke(AppColor.hairline, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
         .accessibilityLabel("Leeds HPC Monitor logo")
-    }
-}
-
-// MARK: - Legible tinted text
-
-extension Color {
-    /// The colour to use for TEXT drawn in this tint. System tints (green,
-    /// orange, cyan…) are bright enough on dark backgrounds, but on light
-    /// ones they measure about 2:1, far below the 4.5:1 WCAG minimum — so in
-    /// light mode the tint is darkened until text in it reads at roughly
-    /// 6:1 even on a tint-washed chip, keeping its hue. Fills, strokes, meters and icons keep the plain
-    /// tint; only text needs this.
-    func legibleText(in scheme: ColorScheme) -> Color {
-        guard scheme == .light else {
-            return self
-        }
-        if self == .secondary {
-            return Color.primary.opacity(0.72)
-        }
-        if self == .primary {
-            return self
-        }
-        var resolved = NSColor(self)
-        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
-            resolved = NSColor(self).usingColorSpace(.sRGB) ?? NSColor(self)
-        }
-        guard let darker = resolved.blended(withFraction: 0.55, of: .black) else {
-            return self
-        }
-        return Color(nsColor: darker)
     }
 }
 

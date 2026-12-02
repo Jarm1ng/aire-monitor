@@ -76,7 +76,7 @@ struct FilePreviewSheet: View {
                     ClusterBadge(profile: profile, size: 15)
                     Text(entry.path)
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -104,11 +104,11 @@ struct FilePreviewSheet: View {
         HStack(spacing: 10) {
             Image(systemName: preview.truncated ? "scissors" : "doc.plaintext")
                 .font(.caption)
-                .foregroundStyle(preview.truncated ? Color.orange : Color.secondary)
+                .foregroundStyle(preview.truncated ? Color.orange : AppColor.textSecondary)
                 .accessibilityHidden(true)
             Text(Self.coverageText(preview))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(preview.truncated ? Color.primary : Color.secondary)
+                .foregroundStyle(preview.truncated ? Color.primary : AppColor.textSecondary)
             Spacer()
             if state?.isReloading == true {
                 ProgressView()
@@ -152,7 +152,7 @@ struct FilePreviewSheet: View {
                 ProgressView()
                 Text("Loading preview…")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -161,7 +161,7 @@ struct FilePreviewSheet: View {
                 if preview.text.isEmpty {
                     Text("(empty file)")
                         .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     PlainTextPreview(text: preview.text, scrollToEnd: preview.fromEnd)
@@ -190,12 +190,12 @@ struct FilePreviewSheet: View {
         VStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             Text(title)
                 .font(.headline)
             Text(subtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
                 .textSelection(.enabled)

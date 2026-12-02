@@ -10,7 +10,7 @@ struct ClusterBadge: View {
 
     var body: some View {
         Text(profile.monogram)
-            .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+            .font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(profile.accent.color.gradient, in: Circle())
@@ -21,7 +21,7 @@ struct ClusterBadge: View {
     }
 }
 
-/// Compact "● Live" style pill for a cluster's connection state.
+/// Compact "● Live" label for a cluster's connection state.
 ///
 /// Prefer `init(presentation:)`: it shows the shared `ClusterPresentation`
 /// wording ("Checking", "Loading"), so the pill agrees with the hero, the
@@ -31,46 +31,23 @@ struct ConnectionStatePill: View {
     private let label: String
     private let tint: Color
     private let isBusy: Bool
-    private let isLive: Bool
 
     init(state: ClusterConnectionState) {
         label = state.label
         tint = state.color
         isBusy = state.isBusy
-        isLive = state == .live
     }
 
     init(presentation: ClusterPresentation) {
         label = presentation.title
         tint = presentation.tint
         isBusy = presentation.showsProgress
-        isLive = presentation.phase == .live
     }
 
     var body: some View {
-        HStack(spacing: 5) {
-            if isBusy {
-                ProgressView()
-                    .controlSize(.mini)
-            } else {
-                Circle()
-                    .fill(tint)
-                    .frame(width: 7, height: 7)
-            }
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                // Full primary for Live; slightly softer otherwise, but well
-                // above the 4.5:1 that plain `.secondary` misses on a tint.
-                .foregroundStyle(isLive ? Color.primary : Color.primary.opacity(0.78))
-        }
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(tint.opacity(0.12), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(0.25), lineWidth: 1))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Connection: \(label)")
+        StatusDotLabel(text: label, color: tint, showsProgress: isBusy)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Connection: \(label)")
     }
 }
 

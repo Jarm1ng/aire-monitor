@@ -12,7 +12,7 @@ struct SidebarHeader: View {
                     .font(.headline.weight(.semibold))
                 Text(ClusterCatalog.all.map(\.displayName).joined(separator: " · ") + " Slurm dashboard")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -52,7 +52,7 @@ struct ConnectionSidebar: View {
         .background(.thinMaterial)
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(AppTheme.border)
+                .fill(AppColor.hairline)
                 .frame(width: 1)
         }
         .animation(AppTheme.smoothEase, value: model.isAnyLoginActive)
@@ -85,15 +85,16 @@ struct ConnectionSidebar: View {
                 HStack(spacing: 10) {
                     Image(systemName: "square.grid.2x2.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(AppColor.textSecondary)
                         .frame(width: 26, height: 26)
-                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(AppColor.selectionFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Overview")
                             .font(.callout.weight(.semibold))
                         Text("All clusters side by side")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -173,7 +174,7 @@ struct ConnectionSidebar: View {
                     .truncationMode(.middle)
                 Text(model.connectionRoute.title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
@@ -219,7 +220,7 @@ struct ConnectionSidebar: View {
 
                 Text(model.connectionRoute.detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -286,13 +287,13 @@ struct ConnectionSidebar: View {
 
             Label(duoRouteHint, systemImage: "person.badge.key")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let pending = pendingSignInChangesText {
                 Label(pending, systemImage: "arrow.uturn.forward.circle")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -325,7 +326,7 @@ struct ConnectionSidebar: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Choose which clusters to monitor. Host names rarely need changing.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             ForEach(model.sessions) { session in
@@ -492,13 +493,13 @@ struct ConnectionSidebar: View {
                 .toggleStyle(.checkbox)
             Text("Alerts once when a cluster goes from zero idle GPUs to at least one.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
                 Label("Permission", systemImage: "bell.badge")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 Spacer()
                 Text(model.notificationAuthorizationSummary)
                     .font(.caption.weight(.medium))
@@ -563,7 +564,7 @@ struct ConnectionSidebar: View {
                 systemImage: "key.fill"
             )
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -610,16 +611,10 @@ private struct SidebarSelectableRow<Content: View>: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isSelected ? Color.accentColor.opacity(0.16) : (isHovered ? Color.primary.opacity(0.05) : .clear))
-                        .overlay {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
-                            }
-                        }
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSelected ? AppColor.selectionFill : (isHovered ? AppColor.hoverFill : .clear))
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -656,7 +651,7 @@ private struct ClusterSidebarRow: View {
                     ForEach(Array(summary.lines.enumerated()), id: \.offset) { _, line in
                         Text(line)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -814,7 +809,7 @@ private struct LoginProgressBanner: View {
                 }
                 Text(hint)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
@@ -868,7 +863,7 @@ private struct ClusterSessionPanel: View {
                 Text(session.isPaused ? session.pausedStatusText : session.statusMessage)
                     .lineLimit(3)
                     .font(.callout)
-                    .foregroundStyle(session.isLoggedIn || session.hasCachedSnapshot ? .primary : .secondary)
+                    .foregroundStyle(session.isLoggedIn || session.hasCachedSnapshot ? .primary : AppColor.textSecondary)
                     .textSelection(.enabled)
             }
 
@@ -951,7 +946,7 @@ private struct ErrorBox: View {
             if let onDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .padding(6)

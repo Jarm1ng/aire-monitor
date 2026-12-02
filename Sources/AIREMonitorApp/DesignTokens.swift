@@ -135,8 +135,15 @@ enum AppColor {
     // Text
     /// Primary text.
     static let textPrimary = Color.primary
-    /// Secondary text: supporting lines and captions.
-    static let textSecondary = Color.secondary
+    /// Secondary text: supporting lines and captions. The system's
+    /// secondary label colour in dark mode (5.4:1 on the group fill); in
+    /// light mode that colour measures 3.9:1 on the group fill, under the
+    /// 4.5:1 minimum, so light mode uses the label colour at 60 % (5.6:1).
+    static let textSecondary = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor.secondaryLabelColor
+            : NSColor.labelColor.withAlphaComponent(TextContrast.lightSecondaryAlpha)
+    })
     /// Tertiary text: separators between crumbs, hints.
     static let textTertiary = Color(nsColor: .tertiaryLabelColor)
 
@@ -179,6 +186,115 @@ enum AppColor {
     static func groupFill(in scheme: ColorScheme) -> Color {
         Color.primary.opacity(scheme == .dark ? Opacity.groupFillStrong : Opacity.groupFill)
     }
+}
+
+// MARK: - Text contrast
+
+/// Text reads at 4.5:1 or better (WCAG AA) against the strongest fill it
+/// sits on, the selection fill over the window background, in both colour
+/// schemes.
+enum TextContrast {
+    /// The minimum contrast ratio for text.
+    static let minimum = 4.5
+    /// Opacity of the label colour used for secondary text in light mode.
+    static let lightSecondaryAlpha: CGFloat = 0.6
+
+    /// The WCAG contrast ratio of two opaque sRGB colours.
+    static func ratio(_ a: NSColor, _ b: NSColor) -> Double {
+        let (la, lb) = (luminance(a), luminance(b))
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    static func luminance(_ color: NSColor) -> Double {
+        guard let c = color.usingColorSpace(.sRGB) else {
+            return 0
+        }
+        func channel(_ value: CGFloat) -> Double {
+            let v = Double(value)
+            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(c.redComponent) + 0.7152 * channel(c.greenComponent) + 0.0722 * channel(c.blueComponent)
+    }
+
+    /// `color` drawn over `background`, both resolved in sRGB.
+    static func composite(_ color: NSColor, over background: NSColor) -> NSColor {
+        guard let fg = color.usingColorSpace(.sRGB), let bg = background.usingColorSpace(.sRGB) else {
+            return background
+        }
+        let a = fg.alphaComponent
+        return NSColor(
+            srgbRed: fg.redComponent * a + bg.redComponent * (1 - a),
+            green: fg.greenComponent * a + bg.greenComponent * (1 - a),
+            blue: fg.blueComponent * a + bg.blueComponent * (1 - a),
+            alpha: 1
+        )
+    }
+
+    /// The fill text is checked against: the selection fill over the
+    /// window background, in the given scheme.
+    static func background(isDark: Bool) -> NSColor {
+        var result = NSColor.white
+        NSAppearance(named: isDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            let window = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .white
+            let label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
+            let selection = label.withAlphaComponent(label.alphaComponent * Opacity.selection)
+            result = composite(selection, over: window)
+        }
+        return result
+    }
+
+    /// `color` as drawn in the given scheme, in sRGB.
+    static func resolved(_ color: Color, isDark: Bool) -> NSColor {
+        var result = NSColor(color)
+        NSAppearance(named: isDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            result = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+        }
+        return result
+    }
+}
+
+extension Color {
+    /// The colour to use for TEXT drawn in this tint: the tint itself where
+    /// it reads at 4.5:1 or better on the selection fill (the strongest fill
+    /// text sits on), otherwise the tint darkened (light mode) or lightened
+    /// (dark mode) in small steps until it does, keeping its hue. Text is
+    /// never translucent, so a paler tint (`AppColor.partlyInUse`) reads at
+    /// full strength. Secondary text becomes `AppColor.textSecondary` in
+    /// light mode. Fills, strokes, meters and icons keep the plain tint;
+    /// only text needs this.
+    func legibleText(in scheme: ColorScheme) -> Color {
+        if self == .primary {
+            return self
+        }
+        let isDark = scheme == .dark
+        if self == .secondary {
+            return isDark ? self : AppColor.textSecondary
+        }
+        let resolved = TextContrast.resolved(self, isDark: isDark)
+        let background = TextContrast.background(isDark: isDark)
+        let opaque = resolved.withAlphaComponent(1)
+        var candidate = TextContrast.composite(opaque, over: background)
+        var fraction: CGFloat = 0
+        while TextContrast.ratio(candidate, background) < TextContrast.minimum, fraction < 1 {
+            fraction += 0.05
+            candidate = opaque.blended(withFraction: fraction, of: isDark ? .white : .black) ?? candidate
+        }
+        if fraction == 0, resolved.alphaComponent >= 1 {
+            return self
+        }
+        return Color(nsColor: candidate)
+    }
+}
+
+/// The lines of the job usage chart, which plots four metrics at once and
+/// so needs four hues; the only place these hues appear. GPU is the in-use
+/// colour; the others are told apart by hue and named in the legend.
+enum ChartSeries {
+    static let gpu = AppColor.inUse
+    static let gpuMemory = Color.indigo
+    /// Not teal: next to the cyan GPU line it would be indistinguishable.
+    static let cpu = Color.green
+    static let memory = Color.purple
 }
 
 // MARK: - Meters

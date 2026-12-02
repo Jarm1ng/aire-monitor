@@ -174,7 +174,6 @@ struct ClusterDashboardView: View {
 
                 DashboardTabBar(
                     selection: $dashboard.selectedTab,
-                    accent: session.profile.accent.color,
                     badges: tabBadges
                 )
 
@@ -422,7 +421,7 @@ struct ClusterDashboardView: View {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         Text(headerSubtitle(for: snapshot, now: context.date))
                             .font(.caption)
-                            .foregroundStyle(session.isLoggedIn ? Color.secondary : Color.orange)
+                            .foregroundStyle(session.isLoggedIn ? AppColor.textSecondary : Color.orange)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -431,7 +430,7 @@ struct ClusterDashboardView: View {
                 } else {
                     Text("\(session.settings.hostname) · \(session.profile.tagline)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -522,7 +521,7 @@ private struct HeaderGPUChips: View {
             if hidden > 0 {
                 Text("+\(hidden)")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(fleet.pools.dropFirst(shown.count).map(\.idleFigureSummary).joined(separator: "\n"))
                     .accessibilityLabel("\(hidden) more GPU model\(hidden == 1 ? "" : "s")")
             }
@@ -545,19 +544,16 @@ private struct HeaderGPUChip: View {
         HStack(spacing: 5) {
             Image(systemName: "memorychip")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(AppColor.textSecondary)
             Text(pool.idleFigure)
                 .font(.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(tint.legibleText(in: colorScheme))
             Text(isCompact ? "\(pool.label) idle" : "of \(pool.total) \(pool.label) idle")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(Color.primary.opacity(0.78))
+                .foregroundStyle(AppColor.textSecondary)
         }
         .lineLimit(1)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(tint.opacity(0.10), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(0.28), lineWidth: 1))
+        .chipSurface()
         .help(pool.breakdownHelp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(pool.label) GPUs")
@@ -584,7 +580,7 @@ private struct FirstSnapshotPlaceholder: View {
             } else {
                 Image(systemName: tab.systemImage)
                     .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             VStack(spacing: 5) {
                 Text(presentation.phase == .loadingFirstSnapshot
@@ -594,7 +590,7 @@ private struct FirstSnapshotPlaceholder: View {
                 Text("\(tab.title) appear\(tab == .storage || tab == .trends ? "s" : "") as soon as it lands. "
                     + "Terminal and Files already work over the live SSH session.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -603,7 +599,6 @@ private struct FirstSnapshotPlaceholder: View {
                     Label("Open a shell", systemImage: "terminal")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
                 Button(action: onOpenFiles) {
                     Label("Browse files", systemImage: "folder")
                 }
@@ -620,16 +615,17 @@ private struct FirstSnapshotPlaceholder: View {
 
 // MARK: - Tab bar
 
-/// Custom pill switcher in the glass language, replacing the stock TabView.
+/// The tab switcher: segments on the group fill, the selected one on the
+/// neutral selection fill (never the cluster's colour), replacing the stock TabView.
 /// When the window is too narrow for every title it drops titles (keeping
 /// the selected one as long as possible) instead of breaking labels
 /// mid-word ("Parti-tions"); icon-only pills keep their title as tooltip and
 /// accessibility label.
 struct DashboardTabBar: View {
     @Binding var selection: DashboardTab
-    var accent: Color = AppTheme.gpu
     var badges: [DashboardTab: DashboardTabBadge] = [:]
     @Namespace private var pillNamespace
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -666,7 +662,6 @@ struct DashboardTabBar: View {
                     isSelected: selection == tab,
                     showsTitle: titles == .all || (titles == .selectedOnly && selection == tab),
                     badge: badges[tab],
-                    accent: accent,
                     namespace: pillNamespace
                 ) {
                     withAnimation(AppTheme.softSpring) {
@@ -676,14 +671,7 @@ struct DashboardTabBar: View {
             }
         }
         .padding(4)
-        .background {
-            Capsule()
-                .fill(.regularMaterial)
-                .overlay {
-                    Capsule()
-                        .stroke(AppTheme.border, lineWidth: 1)
-                }
-        }
+        .background(AppColor.groupFill(in: colorScheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .fixedSize()
     }
 
@@ -695,14 +683,12 @@ struct DashboardTabBar: View {
     }
 }
 
-/// One pill of the tab switcher; hover shows a quiet fill on non-selected
-/// pills so the switcher matches the session-pill and quick-chip family.
+/// One segment of the tab switcher; hover shows the 5 % fill on the others.
 private struct DashboardTabPill: View {
     let tab: DashboardTab
     let isSelected: Bool
     let showsTitle: Bool
     let badge: DashboardTabBadge?
-    let accent: Color
     let namespace: Namespace.ID
     let action: () -> Void
 
@@ -722,26 +708,22 @@ private struct DashboardTabPill: View {
                 }
             }
             .font(.callout.weight(isSelected ? .semibold : .regular))
-            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.72))
+            .foregroundStyle(isSelected ? Color.primary : AppColor.textSecondary)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, showsTitle ? 14 : 11)
             .padding(.vertical, 7)
             .background {
                 if isSelected {
-                    Capsule()
-                        .fill(accent.opacity(0.16))
-                        .overlay {
-                            Capsule()
-                                .stroke(accent.opacity(0.35), lineWidth: 1)
-                        }
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(AppColor.selectionFill)
                         .matchedGeometryEffect(id: "dashboard-tab-pill", in: namespace)
                 } else if isHovered {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.06))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(AppColor.hoverFill)
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -757,9 +739,10 @@ private struct DashboardTabPill: View {
         return text
     }
 
+    /// The tab's count, plain: secondary, or its status colour when the
+    /// figure signals health.
     private func badgeView(_ badge: DashboardTabBadge) -> some View {
-        let tint = badge.tone?.color ?? Color.primary
-        return HStack(spacing: 2) {
+        HStack(spacing: 2) {
             if let systemImage = badge.systemImage {
                 Image(systemName: systemImage)
                     .font(.caption2.weight(.bold))
@@ -767,10 +750,9 @@ private struct DashboardTabPill: View {
             Text(badge.text)
                 .font(.caption2.weight(.semibold).monospacedDigit())
         }
-        .foregroundStyle(badge.tone == nil ? Color.primary.opacity(0.75) : tint.legibleText(in: colorScheme))
+        .foregroundStyle(badge.tone.map { $0.color.legibleText(in: colorScheme) } ?? AppColor.textSecondary)
         .padding(.horizontal, 6)
         .padding(.vertical, 1.5)
-        .background((badge.tone == nil ? Color.primary.opacity(0.08) : tint.opacity(0.16)), in: Capsule())
     }
 }
 
@@ -803,7 +785,7 @@ struct ConnectHeroView: View {
                         .multilineTextAlignment(.center)
                     Text("\(session.settings.hostname) · \(session.profile.tagline)")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .multilineTextAlignment(.center)
                 }
 
@@ -844,10 +826,10 @@ struct ConnectHeroView: View {
         switch presentation.phase {
         case .signingIn, .queued:
             VStack(spacing: 12) {
-                progressCapsule(presentation.detail, tint: .orange)
+                progressCapsule(presentation.detail)
                 Text(signInHint(presentation))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(role: .cancel) {
@@ -865,14 +847,14 @@ struct ConnectHeroView: View {
             // A probe is about to confirm (or rule out) a live master.
             // Offering Connect here would force a sign-in that tears that
             // master down and costs a Duo push.
-            progressCapsule(presentation.detail, tint: .green)
+            progressCapsule(presentation.detail)
         case .loadingFirstSnapshot:
-            progressCapsule(presentation.detail, tint: .green)
+            progressCapsule(presentation.detail)
         case .off(let hasCache):
             VStack(spacing: 12) {
                 Text(offDetail(hasCache: hasCache))
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 440)
@@ -883,14 +865,13 @@ struct ConnectHeroView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(session.profile.accent.color)
                 .disabled(model.isAnyLoginActive)
             }
         case .paused:
             VStack(spacing: 12) {
                 Text(presentation.detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 Button {
                     session.togglePause()
                 } label: {
@@ -898,7 +879,6 @@ struct ConnectHeroView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(session.profile.accent.color)
             }
         case .notConnected, .stale, .live:
             let guide = ConnectHeroSteps.make(
@@ -934,7 +914,6 @@ struct ConnectHeroView: View {
             Label("Connect to \(session.displayName)", systemImage: "person.crop.circle.badge.checkmark")
         }
         .controlSize(.large)
-        .tint(session.profile.accent.color)
         if isPrimary {
             button.buttonStyle(.borderedProminent)
         } else {
@@ -942,7 +921,7 @@ struct ConnectHeroView: View {
         }
     }
 
-    private func progressCapsule(_ text: String, tint: Color) -> some View {
+    private func progressCapsule(_ text: String) -> some View {
         HStack(spacing: 10) {
             ProgressView()
                 .controlSize(.small)
@@ -950,10 +929,7 @@ struct ConnectHeroView: View {
                 .font(.callout.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(tint.opacity(0.12), in: Capsule())
-        .overlay(Capsule().stroke(tint.opacity(0.25), lineWidth: 1))
+        .chipSurface(horizontal: 16, vertical: 10)
         .transition(.opacity.combined(with: .scale(scale: 0.97)))
     }
 
@@ -1112,17 +1088,16 @@ private struct HeroStep: View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(number)")
                 .font(.callout.monospacedDigit().weight(.bold))
-                .foregroundStyle(AppTheme.gpu)
+                .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 26, height: 26)
-                .background(AppTheme.gpu.opacity(0.14), in: Circle())
-                .overlay(Circle().stroke(AppTheme.gpu.opacity(0.28), lineWidth: 1))
+                .background(AppColor.selectionFill, in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.callout.weight(.semibold))
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

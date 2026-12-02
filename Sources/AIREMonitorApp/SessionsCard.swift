@@ -41,7 +41,7 @@ struct SessionsCard: View {
             if model.isAwayModeOn {
                 Text(Self.sharingLockedNote)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.shareSessions {
@@ -83,14 +83,14 @@ struct SessionsCard: View {
                     if let hint = model.keychainAllowHint {
                         Text(hint)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             Text(reconnectFootnote)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let budgetNote {
                 Text(budgetNote)
@@ -228,7 +228,7 @@ struct SessionsCard: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppColor.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -369,7 +369,7 @@ struct QuietHoursControls: View {
                     .fixedSize()
                     .disabled(!quietHours.isEnabled)
                 Text("to")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 DatePicker("Quiet hours end", selection: time(\.end), displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .datePickerStyle(.field)
@@ -378,7 +378,7 @@ struct QuietHoursControls: View {
             }
             Text(Self.caption(quietHours))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -422,7 +422,7 @@ private struct SessionAgeRow: View {
             Text(row.detail)
                 .font(.caption.monospacedDigit())
                 // Tinted text in light mode is darkened to stay readable.
-                .foregroundStyle(row.tone == .aging || row.tone == .dropped ? color.legibleText(in: colorScheme) : .secondary)
+                .foregroundStyle(row.tone == .aging || row.tone == .dropped ? color.legibleText(in: colorScheme) : AppColor.textSecondary)
                 // A drop says when, how long it lasted and what happens
                 // next ("waiting for you: 3 Duo pushes went unanswered").
                 .lineLimit(3)

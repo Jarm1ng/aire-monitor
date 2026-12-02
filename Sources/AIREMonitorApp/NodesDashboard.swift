@@ -39,8 +39,7 @@ struct NodesDashboard: View {
             PageHeader(
                 title: "\(profile.displayName) nodes",
                 subtitle: headerSubtitle(grouping),
-                systemImage: "server.rack",
-                accent: AppTheme.gpu
+                systemImage: "server.rack"
             ) {
                 DetailsToggleButton(showDetails: $showDetails)
             }
@@ -536,12 +535,12 @@ struct NodesTable: View {
 /// of an alert, and never the colour of allocated GPUs. `colorName`s feed
 /// accessibility labels and must describe the colours above them.
 enum GPUSlotPalette {
-    static let idle = Color.green.opacity(0.78)
-    static let partlyUsed = AppTheme.gpu.opacity(0.42)
-    static let allocated = AppTheme.gpu.opacity(0.85)
-    static let stranded = Color.gray.opacity(0.55)
-    static let unavailable = Color.gray.opacity(0.32)
-    static let unknown = Color.primary.opacity(0.06)
+    static let idle = AppColor.idle.opacity(Opacity.solid)
+    static let partlyUsed = AppColor.partlyInUse
+    static let allocated = AppColor.inUse.opacity(Opacity.solid)
+    static let stranded = AppColor.stranded
+    static let unavailable = AppColor.unavailable.opacity(Opacity.partial)
+    static let unknown = AppColor.track
 
     static let idleName = "green"
     static let partlyUsedName = "light cyan"
@@ -671,7 +670,7 @@ struct GPUFleetPanel: View {
             if let primary = fleet.primary {
                 RingMeter(
                     value: Self.utilization(primary),
-                    color: ringColor(primary),
+                    color: Self.ringColor,
                     label: "\(primary.label) in use"
                 )
                 .frame(width: 118, height: 118)
@@ -689,7 +688,7 @@ struct GPUFleetPanel: View {
                         systemImage: "questionmark.circle"
                     )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -741,22 +740,10 @@ struct GPUFleetPanel: View {
         return Double(pool.allocated) / Double(pool.total)
     }
 
-    /// Allocation pressure, on the shared 75/90 thresholds; the GPU
-    /// identity colour while there is headroom (or nothing is drawn).
-    private func ringColor(_ pool: GPUPool) -> Color {
-        let tone = Self.ringTone(pool)
-        return tone == .normal ? AppTheme.gpu : tone.color
-    }
-
-    /// A busy pool is a warning at most, never red: red is kept for faults
-    /// and critical storage, and a full GPU pool is the shared orange
-    /// "full" (the capacity signal, the header chip) everywhere.
-    nonisolated static func ringTone(_ pool: GPUPool) -> StatusTone {
-        guard let utilization = utilization(pool) else {
-            return .normal
-        }
-        return min(StatusTone(usedPercent: utilization * 100), .warning)
-    }
+    /// The ring is the share in use: the same in-use colour as the bar
+    /// beside it, at any load. Only a quota's ring (Storage) takes a status
+    /// tone; a busy GPU pool is not a fault.
+    nonisolated static let ringColor = GPUSlotPalette.allocated
 
     private func ringHelp(_ pool: GPUPool) -> String {
         var text = "\(pool.allocated) of \(pool.total) \(pool.label) allocated"
@@ -784,14 +771,14 @@ struct GPUPoolRow: View {
                         .font(.callout.weight(.semibold))
                     Text(pool.partitions.joined(separator: ", "))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     // The partition names give way first.
                     Text(Self.allocationText(pool))
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .layoutPriority(1)
                 }
@@ -852,7 +839,7 @@ struct GPUFleetBar: View {
                     }
                 }
                 .frame(width: width, alignment: .leading)
-                .background(AppTheme.mutedFill)
+                .background(AppColor.track)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
             }
             .frame(height: 10)
@@ -913,7 +900,7 @@ struct GPUFleetBar: View {
             Text(text)
                 .fixedSize()
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppColor.textSecondary)
         .help(help)
     }
 
@@ -1019,7 +1006,7 @@ struct HeatmapLegend: View {
             }
         }
         .font(.caption2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppColor.textSecondary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Heatmap legend, in nodes")
         .accessibilityValue(
@@ -1075,12 +1062,12 @@ struct NodeSection: View {
                         .font(.headline)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 Spacer()
                 Text("\(nodes.count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
@@ -1152,7 +1139,7 @@ struct GPUNodeCard: View {
                         .font(.headline.monospacedDigit())
                     Text(node.partitions.joined(separator: ", "))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -1203,7 +1190,7 @@ struct GPUNodeCard: View {
                 .font(.caption)
 
                 ProgressView(value: cpuRatio)
-                    .tint(AppTheme.cpu)
+                    .tint(AppColor.inUse)
                     .accessibilityLabel("CPU usage")
                     .accessibilityValue("\(Int((cpuRatio * 100).rounded())) percent")
 
@@ -1217,17 +1204,17 @@ struct GPUNodeCard: View {
                 }
                 if hasUserJob {
                     Label("your job", systemImage: "person.crop.circle")
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(AppColor.yours)
                 }
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
 
             if stranded > 0 {
                 Label("\(stranded) idle GPU\(stranded == 1 ? "" : "s") stranded — CPUs full", systemImage: "exclamationmark.circle")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .help("Every CPU on this node is allocated, so no job can start on its idle GPUs")
             }
@@ -1296,7 +1283,7 @@ struct GeneralNodeCard: View {
                         .font(.headline.monospacedDigit())
                     Text(node.partitions.joined(separator: ", "))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -1304,7 +1291,7 @@ struct GeneralNodeCard: View {
                     .help(nodeStateHelp(node, gpuNode: false))
             }
 
-            RingMeter(value: cpuRatio, color: accentColor, label: "CPU")
+            RingMeter(value: cpuRatio, color: AppColor.inUse, label: "CPU")
                 .frame(height: 78)
 
             VStack(alignment: .leading, spacing: 6) {
@@ -1315,7 +1302,7 @@ struct GeneralNodeCard: View {
                         .monospacedDigit()
                 }
                 ProgressView(value: cpuRatio)
-                    .tint(accentColor)
+                    .tint(AppColor.inUse)
 
                 memoryRows
             }
@@ -1327,11 +1314,11 @@ struct GeneralNodeCard: View {
                 }
                 if hasUserJob {
                     Label("your job", systemImage: "person.crop.circle")
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(AppColor.yours)
                 }
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
         }
         .padding(12)
@@ -1357,7 +1344,7 @@ struct GeneralNodeCard: View {
                     .monospacedDigit()
             }
             ProgressView(value: min(Double(allocated) / Double(total), 1))
-                .tint(.purple)
+                .tint(AppColor.inUse)
                 .accessibilityLabel("Memory allocated")
         } else if let free = node.memoryFreeMB, let total = node.memoryMB, total > 0 {
             let used = max(total - free, 0)
@@ -1369,21 +1356,16 @@ struct GeneralNodeCard: View {
             }
             .help("This cluster does not track allocated memory. This is the operating system's view (total minus FreeMem), which includes file cache.")
             ProgressView(value: min(Double(used) / Double(total), 1))
-                .tint(.purple.opacity(0.55))
+                .tint(AppColor.partlyInUse)
                 .accessibilityLabel("Memory in use as reported by the operating system")
         } else {
             HStack {
                 Text("Memory")
                 Spacer()
                 Text("not tracked")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
-    }
-
-    /// Same role colours as the Partitions tab.
-    private var accentColor: Color {
-        partitionRoleAccent(style)
     }
 }
 

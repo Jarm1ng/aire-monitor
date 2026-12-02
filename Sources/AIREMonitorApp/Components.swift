@@ -13,7 +13,7 @@ struct SectionTitle: View {
                 .font(.headline.weight(.semibold))
             Text(subtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -30,14 +30,15 @@ struct SectionHeader: View {
             Spacer()
             Text(subtitle)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
 /// The card at the top of every tab: icon, title, subtitle and the tab's
-/// own controls.
+/// own controls. The icon is the symbol alone, hierarchical, in the
+/// secondary colour: a page is never tinted by its topic.
 ///
 /// Sized for the narrowest detail column (`ContentView.minimumDetailSize`):
 /// the trailing controls keep their ideal width, so an action label never
@@ -48,34 +49,28 @@ struct PageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
     let systemImage: String
-    let accent: Color
     let trailing: Trailing
 
     init(
         title: String,
         subtitle: String,
         systemImage: String,
-        accent: Color,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
-        self.accent = accent
         self.trailing = trailing()
     }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(accent.opacity(0.14))
-                Image(systemName: systemImage)
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(accent)
-            }
-            .frame(width: 44, height: 44)
-            .accessibilityHidden(true)
+            Image(systemName: systemImage)
+                .font(.system(size: 21, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(AppColor.textSecondary)
+                .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -83,7 +78,7 @@ struct PageHeader<Trailing: View>: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(2)
                     .truncationMode(.tail)
             }
@@ -101,38 +96,31 @@ struct PageHeader<Trailing: View>: View {
 
 // MARK: - Chips and badges
 
-/// Label-and-value capsule. Only the icon and the value carry the tint; the
-/// label is neutral. A tinted label on a tint-washed capsule measured about
-/// 1.4:1 contrast in light mode — readable only by its colour.
+/// Label-and-value chip, neutral: the label in the secondary colour, the
+/// value in the primary one, on the chip fill. Only a value that is a
+/// status takes its status colour (with its icon).
 struct InfoChip: View {
     let label: String
     let value: String
     let systemImage: String
-    var color: Color = .secondary
+    /// The value's status, when the value is one; nil for a plain figure.
+    var tone: StatusTone?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(color)
+                .foregroundStyle(tone?.color ?? AppColor.textSecondary)
             Text(label)
-                .foregroundStyle(Color.primary.opacity(0.72))
+                .foregroundStyle(AppColor.textSecondary)
             Text(value)
-                .fontWeight(.semibold)
                 .monospacedDigit()
-                .foregroundStyle(color.legibleText(in: colorScheme))
+                .foregroundStyle(tone.map { $0.color.legibleText(in: colorScheme) } ?? Color.primary)
         }
         .font(.caption)
         .lineLimit(1)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(color.opacity(colorScheme == .dark ? 0.12 : 0.10), in: Capsule())
-        .overlay(
-            Capsule()
-                .stroke(color.opacity(colorScheme == .dark ? 0.28 : 0.30), lineWidth: 1)
-        )
+        .chipSurface(horizontal: 9, vertical: 6)
         .animation(AppTheme.smoothEase, value: value)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -140,8 +128,9 @@ struct InfoChip: View {
     }
 }
 
-/// Compact relative-age badge for a snapshot timestamp: green while fresh
-/// (under a minute), orange while minutes old, red once it is an hour stale.
+/// Compact relative-age chip for a snapshot timestamp: neutral, with the
+/// age in its status colour: green while fresh (under a minute), orange
+/// while minutes old, red once it is an hour stale.
 /// Re-renders on a 30s cadence so the age keeps ticking without external
 /// state; generic over any `collectedAt`-style string so headers can adopt it.
 struct StalenessBadge: View {
@@ -161,28 +150,13 @@ struct StalenessBadge: View {
         let color = ageColor(reference: reference)
         return HStack(spacing: 5) {
             Image(systemName: "clock")
-                .font(.caption2.weight(.semibold))
+                .foregroundStyle(color)
             Text(text)
-                .font(.caption2.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(color.legibleText(in: colorScheme))
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background {
-            Capsule()
-                .fill(.thinMaterial)
-                .overlay {
-                    Capsule()
-                        .fill(color.opacity(0.12))
-                }
-        }
-        .overlay(
-            Capsule()
-                .stroke(color.opacity(0.20), lineWidth: 1)
-        )
-        .clipShape(Capsule())
-        .foregroundStyle(color)
+        .font(.caption)
+        .chipSurface(vertical: 4)
         .lineLimit(1)
         .fixedSize()
         .animation(AppTheme.smoothEase, value: text)
@@ -208,7 +182,7 @@ struct StalenessBadge: View {
     }
 }
 
-/// A Slurm state as a plain-language pill: "Running", "Mixed",
+/// A Slurm state as a plain-language label beside a status dot: "Running", "Mixed",
 /// "Drained" — never the raw code ("MIX-", "DRAIN*", "down$"), whose
 /// suffixes mean something but explain nothing. Node flags show as a small
 /// glyph, and the tooltip carries the raw code and what each flag means.
@@ -228,8 +202,6 @@ struct StatePill: View {
     /// Set by `init(job:)`: the whole job, so a held one can read "Held".
     private var job: Job?
 
-    @Environment(\.colorScheme) private var colorScheme
-
     init(state: String, kind: Kind = .automatic) {
         self.state = state
         self.kind = kind
@@ -244,39 +216,12 @@ struct StatePill: View {
 
     var body: some View {
         let presentation = job.map(StatePillPresentation.init(job:)) ?? StatePillPresentation(raw: state, kind: kind)
-        HStack(spacing: 4) {
-            if let glyph = presentation.flagGlyph {
-                Image(systemName: glyph)
-                    .font(.caption2.weight(.bold))
-                    .accessibilityHidden(true)
-            }
-            Text(presentation.label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(presentation.color.legibleText(in: colorScheme))
-        }
-        .foregroundStyle(presentation.color)
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background {
-            Capsule()
-                .fill(.thinMaterial)
-                .overlay {
-                    Capsule()
-                        .fill(presentation.color.opacity(0.14))
-                }
-        }
-        .overlay(
-            Capsule()
-                .stroke(presentation.color.opacity(0.24), lineWidth: 1)
-        )
-        .clipShape(Capsule())
-        .animation(AppTheme.smoothEase, value: state)
-        .help(presentation.help)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("State")
-        .accessibilityValue(presentation.accessibilityValue)
+        StatusDotLabel(text: presentation.label, color: presentation.color, glyph: presentation.flagGlyph)
+            .animation(AppTheme.smoothEase, value: state)
+            .help(presentation.help)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("State")
+            .accessibilityValue(presentation.accessibilityValue)
     }
 }
 
@@ -412,7 +357,9 @@ struct MetricView: View {
     let value: String
     var subtitle: String?
     var systemImage: String?
-    var accent: Color = .accentColor
+    /// The figure's status colour, when the figure counts a status (running
+    /// or pending jobs); nil for a plain figure, drawn in the primary colour.
+    var tone: Color?
     /// Tooltip for the tile; the subtitle when nil, so a caption cut short
     /// in the narrowest column can still be read in full on hover.
     var help: String? = nil
@@ -424,27 +371,26 @@ struct MetricView: View {
             HStack(spacing: 6) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(tone ?? AppColor.textSecondary)
                 }
                 Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     // One line, so a long title ("Idle H200 GPUs") never
                     // makes one tile taller than its neighbours.
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
+            .font(.caption)
             Text(value)
                 .font(.title3.monospacedDigit().weight(.semibold))
-                .foregroundStyle(accent.legibleText(in: colorScheme))
+                .foregroundStyle(tone.map { $0.legibleText(in: colorScheme) } ?? Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             if let subtitle {
                 Text(subtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
         }
@@ -462,7 +408,9 @@ struct InsightCard: View {
     let title: String
     let value: String
     let subtitle: String
-    let color: Color
+    /// The status colour of the icon, when the card states a status; nil
+    /// for the secondary colour.
+    var tone: Color?
     let systemImage: String
     var helpText: String?
 
@@ -470,10 +418,10 @@ struct InsightCard: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: systemImage)
-                    .foregroundStyle(color)
+                    .foregroundStyle(tone ?? AppColor.textSecondary)
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 Spacer(minLength: 0)
             }
             Text(value)
@@ -482,7 +430,7 @@ struct InsightCard: View {
                 .minimumScaleFactor(0.72)
             Text(subtitle)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -519,7 +467,7 @@ struct SegmentedMeter: View {
             let visible = visibleSegments
             if total == 0 || visible.isEmpty {
                 RoundedRectangle(cornerRadius: height / 2)
-                    .fill(AppTheme.mutedFill)
+                    .fill(AppColor.track)
             } else {
                 let widths = segmentWidths(for: visible, in: proxy.size.width)
                 HStack(spacing: SegmentedMeter.segmentSpacing) {
@@ -577,7 +525,7 @@ struct RingMeter: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(Color.primary.opacity(0.10), lineWidth: 9)
+                .stroke(AppColor.track, lineWidth: 9)
             if let value {
                 Circle()
                     .trim(from: 0, to: min(max(value, 0), 1))
@@ -590,7 +538,7 @@ struct RingMeter: View {
                     .font(.headline.monospacedDigit())
                 Text(label)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -610,12 +558,12 @@ struct EmptyVisual: View {
         VStack(spacing: 8) {
             Image(systemName: systemImage)
                 .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             Text(title)
                 .font(.headline)
             Text(subtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, minHeight: 150)

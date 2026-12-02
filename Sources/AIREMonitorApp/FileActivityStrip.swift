@@ -55,7 +55,7 @@ private struct TransferChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: item.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
-                .foregroundStyle(item.direction == .upload ? Color.orange : AppTheme.gpu)
+                .foregroundStyle(AppColor.textSecondary)
                 .accessibilityHidden(true)
             Text(item.filename)
                 .lineLimit(1)
@@ -64,10 +64,7 @@ private struct TransferChip: View {
             statusView
         }
         .font(.caption)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .chipSurface(horizontal: 10, vertical: 6)
         .help(accessibilitySummary)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilitySummary)
@@ -78,7 +75,7 @@ private struct TransferChip: View {
         switch item.phase {
         case .waiting:
             Text("Waiting…")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             cancelButton
 
         case .running:
@@ -86,7 +83,7 @@ private struct TransferChip: View {
                 ProgressView()
                     .controlSize(.mini)
                 Text("Cancelling…")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             } else {
                 if let fraction = item.fractionCompleted {
                     ProgressView(value: fraction)
@@ -98,7 +95,7 @@ private struct TransferChip: View {
                 }
                 Text(progressText)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 cancelButton
             }
 
@@ -112,14 +109,14 @@ private struct TransferChip: View {
                         .font(.system(size: 9, weight: .bold))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .help("Show in Finder")
                 .accessibilityLabel("Show \(item.filename) in Finder")
             }
 
         case .cancelled:
             Text("Cancelled")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
 
         case .failed(let message):
             Image(systemName: "xmark.circle.fill")
@@ -149,7 +146,7 @@ private struct TransferChip: View {
                     .font(.system(size: 8, weight: .bold))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss failed transfer")
         }
     }
@@ -160,7 +157,7 @@ private struct TransferChip: View {
                 .font(.system(size: 11))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppColor.textSecondary)
         .help(item.phase == .waiting ? "Remove from the queue" : "Cancel this transfer")
         .accessibilityLabel("Cancel \(item.direction == .upload ? "upload" : "download") of \(item.filename)")
     }
@@ -221,7 +218,7 @@ private struct OperationChip: View {
                     .frame(width: 54)
                 Text("\(operation.done) of \(operation.total)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             } else {
                 ProgressView()
                     .controlSize(.mini)
@@ -232,23 +229,20 @@ private struct OperationChip: View {
             }
             if operation.cancelRequested {
                 Text("Cancelling…")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             } else {
                 Button(action: onCancel) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .help(cancelHelp)
                 .accessibilityLabel("Cancel: \(operation.title)")
             }
         }
         .font(.caption)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .chipSurface(horizontal: 10, vertical: 6)
         .help(helpText)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(operation.title) on \(operation.clusterName), \(operation.done) of \(operation.total) done")

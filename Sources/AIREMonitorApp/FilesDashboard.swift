@@ -43,8 +43,7 @@ struct FilesDashboard: View {
             PageHeader(
                 title: "Files",
                 subtitle: "Browse and manage your \(clusterName) files over its live SSH session",
-                systemImage: "folder",
-                accent: .orange
+                systemImage: "folder"
             ) {
                 headerActions
             }
@@ -305,7 +304,7 @@ struct FilesDashboard: View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             TextField("Filter", text: $files.filterText)
                 .textFieldStyle(.plain)
                 .font(.callout)
@@ -323,14 +322,11 @@ struct FilesDashboard: View {
                         .font(.caption)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .accessibilityLabel("Clear filter")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .chipSurface(horizontal: 8, vertical: 5)
         .help(
             files.listing?.truncated == true
                 ? "Filter searches the whole folder on \(clusterName), not just the entries shown"
@@ -444,14 +440,14 @@ struct FilesDashboard: View {
             TableColumn("Size", value: \.sortSize) { entry in
                 Text(FileDisplay.sizeText(entry))
                     .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .width(min: 60, ideal: 84)
 
             TableColumn("Modified", value: \.sortModified) { entry in
                 Text(FileDisplay.modifiedText(entry.modifiedAt))
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(FileDisplay.modifiedTooltip(entry.modifiedAt))
             }
             .width(min: 90, ideal: 130)
@@ -459,14 +455,14 @@ struct FilesDashboard: View {
             TableColumn("Owner", value: \.sortOwner) { entry in
                 Text(entry.owner ?? missingValuePlaceholder)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .width(min: 60, ideal: 90)
 
             TableColumn("Mode", value: \.sortMode) { entry in
                 Text(entry.permissions ?? missingValuePlaceholder)
                     .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .width(min: 80, ideal: 96)
         }
@@ -483,14 +479,13 @@ struct FilesDashboard: View {
                 .controlSize(.small)
             Text("Listing \(files.currentPath) on \(clusterName)")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .transition(.opacity)
         .accessibilityLabel("Loading \(clusterName) directory listing")
     }
@@ -499,12 +494,12 @@ struct FilesDashboard: View {
         VStack(spacing: 8) {
             Image(systemName: files.filterText.isEmpty ? "folder" : "magnifyingglass")
                 .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             Text(emptyTitle)
                 .font(.headline)
             Text(emptySubtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
         }
@@ -537,12 +532,13 @@ struct FilesDashboard: View {
         return "Try a different filter, or clear it to see everything."
     }
 
+    /// The drop target, in the system accent colour as macOS marks one.
     private var dropOverlay: some View {
         RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.orange.opacity(0.10))
+            .fill(Color.accentColor.opacity(0.10))
             .overlay {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                    .strokeBorder(Color.accentColor.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
             }
             .overlay {
                 VStack(spacing: 6) {
@@ -553,7 +549,7 @@ struct FilesDashboard: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .foregroundStyle(Color.orange.legibleText(in: colorScheme))
+                .foregroundStyle(Color.accentColor.legibleText(in: colorScheme))
                 .padding(16)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
@@ -584,7 +580,7 @@ struct FilesDashboard: View {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     Text("listed \(FileDisplay.relativeText(listedAt, now: context.date))")
                         .font(.caption)
-                        .foregroundStyle(Color.secondary.legibleText(in: colorScheme))
+                        .foregroundStyle(AppColor.textSecondary.legibleText(in: colorScheme))
                 }
                 .help("When this listing was fetched from \(clusterName). Refresh to update it.")
             }
@@ -594,7 +590,7 @@ struct FilesDashboard: View {
                listing.resolvedPath != listing.requestedPath {
                 Text("resolves to \(listing.resolvedPath)")
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -667,11 +663,8 @@ struct FilesDashboard: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss folder size")
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .foregroundStyle(AppColor.textSecondary)
+        .chipSurface(horizontal: 10, vertical: 5)
         .help(usage.path)
         .transition(.opacity)
     }
@@ -1055,7 +1048,7 @@ private struct FileNameCell: View {
             if entry.kind == .symlink, let target = entry.linkTarget, !target.isEmpty {
                 Text("→ \(target)")
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -1069,15 +1062,10 @@ private struct FileNameCell: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Neutral for every kind: the symbol tells a folder from a file or a
+    /// link.
     private var iconColor: Color {
-        switch entry.kind {
-        case .directory:
-            return .orange
-        case .symlink:
-            return AppTheme.gpu
-        default:
-            return .secondary
-        }
+        AppColor.textSecondary
     }
 }
 
@@ -1122,7 +1110,7 @@ private struct BreadcrumbView: View {
                 if displayCrumbs.isEmpty {
                     Text("No folder open")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 } else {
                     ForEach(displayCrumbs) { crumb in
                         crumbView(crumb)
@@ -1138,8 +1126,7 @@ private struct BreadcrumbView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .chipSurface(horizontal: 0, vertical: 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current path")
         .accessibilityValue(path.isEmpty ? "No folder open" : path)
@@ -1150,14 +1137,14 @@ private struct BreadcrumbView: View {
         if crumb.path.isEmpty {
             Text(crumb.label)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
         } else {
             Button {
                 onNavigate(crumb.path)
             } label: {
                 Text(crumb.label)
                     .font(.callout.monospaced())
-                    .foregroundStyle(crumb.path == path ? Color.primary : Color.secondary)
+                    .foregroundStyle(crumb.path == path ? Color.primary : AppColor.textSecondary)
                     .lineLimit(1)
             }
             .buttonStyle(.plain)
@@ -1182,22 +1169,7 @@ private struct ShortcutChip: View {
         Button(action: action) {
             Label(label, systemImage: systemImage)
                 .font(.caption.weight(isCurrent ? .semibold : .medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    Color.orange.opacity(isCurrent ? 0.18 : (isHovered ? 0.14 : 0.08)),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            isCurrent || isHovered
-                                ? Color.orange.opacity(0.35)
-                                : AppTheme.chipStroke(for: colorScheme),
-                            lineWidth: 1
-                        )
-                )
-                .contentShape(Capsule())
+                .chipSurface(horizontal: 10, vertical: 6, isSelected: isCurrent, isHovered: isHovered && !isCurrent)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -1241,7 +1213,7 @@ private struct FilesBanner: View {
                     .font(.system(size: 9, weight: .bold))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss message")
         }
         .padding(.horizontal, 12)
@@ -1298,7 +1270,7 @@ private struct NameEntrySheet: View {
                 .font(.title3.weight(.semibold))
             Text(prompt)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.middle)
 
@@ -1386,13 +1358,13 @@ private struct FilesHero: View {
                             + "here with upload, download, and a server-side trash."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 400)
 
                 Text(sharingNote)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 400)
 
@@ -1404,7 +1376,6 @@ private struct FilesHero: View {
                     Label("Open Home", systemImage: "house")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.orange)
                 .help("Open your home directory on \(profile.displayName)")
             }
             .padding(28)

@@ -40,8 +40,7 @@ struct TrendsDashboard: View {
             PageHeader(
                 title: "Trends",
                 subtitle: "Workload, GPU pressure, node health and storage drift on \(profile.displayName)",
-                systemImage: "chart.xyaxis.line",
-                accent: .indigo
+                systemImage: "chart.xyaxis.line"
             ) {
                 TrendWindowPicker(window: $window)
             }
@@ -87,7 +86,7 @@ struct TrendsDashboard: View {
             subtitle: "Share of \(profile.displayName)'s \(gpuNoun) allocated",
             value: TrendGPUText.allocationValue(latest),
             systemImage: "speedometer",
-            color: AppTheme.gpu,
+            color: AppColor.inUse,
             series: slice.series(gpuPercent),
             isPercentage: true,
             help: TrendGPUText.allocationHelp(latest, noun: gpuNoun)
@@ -97,7 +96,7 @@ struct TrendsDashboard: View {
             subtitle: TrendQueueText.subtitle(clusterName: profile.displayName),
             value: TrendQueueText.value(latest, counts: queueCounts),
             systemImage: "list.bullet.rectangle",
-            color: .blue,
+            color: AppColor.yours,
             series: slice.series { Double($0.runningJobs + $0.pendingJobs) },
             help: TrendQueueText.help(hasCounts: queueCounts != nil)
         )
@@ -178,7 +177,7 @@ struct TrendsDashboard: View {
                 title: "Capacity signal",
                 value: signal.title,
                 subtitle: signal.subtitle(clusterName: profile.displayName),
-                color: signal.tone.color,
+                tone: signal.tone.color,
                 systemImage: "chart.line.uptrend.xyaxis",
                 helpText: signal.explanation
             )
@@ -189,7 +188,7 @@ struct TrendsDashboard: View {
                     title: "Last point",
                     value: timeline.points.last.map { SlurmTimestamp.relativeText($0.collectedAt, reference: context.date) } ?? missingValuePlaceholder,
                     subtitle: isPaused ? "Local cache timestamp · paused" : "Local cache timestamp",
-                    color: isPaused ? .orange : .secondary,
+                    tone: isPaused ? StatusTone.warning.color : nil,
                     systemImage: isPaused ? "pause.circle" : "clock",
                     helpText: timeline.points.last.map { SlurmTimestamp.absoluteText($0.collectedAt) }
                 )
@@ -198,7 +197,6 @@ struct TrendsDashboard: View {
                 title: "Covered",
                 value: slice.isEmpty ? "no data" : spanText(slice.coveredSpan),
                 subtitle: coverageSubtitle(slice),
-                color: .indigo,
                 systemImage: "point.3.connected.trianglepath.dotted",
                 helpText: "\(pluralized(slice.count, "point")) in \(window.phrase); the cache keeps \(pluralized(timeline.points.count, "point")) in all."
             )

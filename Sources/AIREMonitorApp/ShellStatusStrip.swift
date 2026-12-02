@@ -352,7 +352,6 @@ struct ClusterStatusStrip: View {
             StatusStripView(
                 content: content,
                 clusterName: session.displayName,
-                accent: session.profile.accent.color,
                 onAction: perform
             )
             .transition(.opacity.combined(with: .move(edge: .top)))
@@ -377,7 +376,6 @@ struct ClusterStatusStrip: View {
 struct StatusStripView: View {
     let content: ClusterStatusContent
     let clusterName: String
-    var accent: Color = .accentColor
     var onAction: (ClusterStatusContent.Action) -> Void = { _ in }
 
     @State private var showsDetails: Bool
@@ -386,13 +384,11 @@ struct StatusStripView: View {
     init(
         content: ClusterStatusContent,
         clusterName: String,
-        accent: Color = .accentColor,
         initiallyExpanded: Bool = false,
         onAction: @escaping (ClusterStatusContent.Action) -> Void = { _ in }
     ) {
         self.content = content
         self.clusterName = clusterName
-        self.accent = accent
         self.onAction = onAction
         _showsDetails = State(initialValue: initiallyExpanded)
     }
@@ -479,7 +475,6 @@ struct StatusStripView: View {
         case .connect:
             Button("Connect") { onAction(.connect) }
                 .buttonStyle(.borderedProminent)
-                .tint(accent)
                 .controlSize(.small)
                 .fixedSize()
                 .help("Sign in to \(clusterName) with the account in the sidebar; a session that is still open is reused")

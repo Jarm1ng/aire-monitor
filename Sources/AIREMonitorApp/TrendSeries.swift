@@ -412,7 +412,7 @@ struct TimeTrendChart: View, Equatable {
             if series.isEmpty {
                 Text("No data in this window")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
         .accessibilityHidden(true)
@@ -572,7 +572,7 @@ struct TimeTrendCard: View {
 
             Text(subtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(2)
         }
         .groupSurface()

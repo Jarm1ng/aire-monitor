@@ -73,7 +73,7 @@ struct TrashSheet: View {
                         + "they were and keep counting against that quota until emptied."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -107,7 +107,7 @@ struct TrashSheet: View {
                     .font(.system(size: 9, weight: .bold))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss message")
         }
         .groupSurface(padding: 10)
@@ -122,14 +122,14 @@ struct TrashSheet: View {
                 ProgressView()
                 Text("Looking for trashed items on \(profile.displayName)…")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if trash.runs.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "trash.slash")
                     .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 Text("The trash is empty")
                     .font(.headline)
                 Text(
@@ -137,7 +137,7 @@ struct TrashSheet: View {
                         + "show hidden files in the browser to find any \(RemoteFileService.trashDirectoryName) folders."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             }
@@ -186,7 +186,7 @@ struct TrashSheet: View {
         HStack(spacing: 10) {
             Text(summary)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             if trash.isLoading && trash.hasLoaded {
                 ProgressView()
                     .controlSize(.mini)
@@ -275,14 +275,14 @@ private struct TrashRunCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: run.location == .home ? "house" : "externaldrive")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.callout.weight(.semibold))
                     Text(location)
                         .font(run.location == .home ? .caption : .caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(run.directory)
@@ -342,12 +342,12 @@ private struct TrashRunCard: View {
                 if run.itemCount > run.items.count {
                     Text("and \(run.itemCount - run.items.count) more — use Show to see them all")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 if !run.hasManifest, run.itemCount > 0 {
                     Text("Trashed by an older version: the original locations were not recorded, so restore with mv in a shell.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
             }
             .padding(.leading, 24)
@@ -378,7 +378,7 @@ private struct TrashRunCard: View {
         HStack(spacing: 6) {
             Image(systemName: item.isDirectory ? "folder" : "doc")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 14)
                 .accessibilityHidden(true)
             Text(item.name)

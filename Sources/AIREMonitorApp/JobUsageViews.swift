@@ -36,7 +36,7 @@ struct JobUsagePanel: View {
             if running.isEmpty {
                 Text("No running jobs.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             } else if isSampling || !usage.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 460), spacing: 10, alignment: .top)], spacing: 10) {
                     ForEach(running) { row in
@@ -73,7 +73,7 @@ struct JobUsageCard: View {
                     .truncationMode(.middle)
                 Text(row.job.displayJobID)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 Spacer(minLength: 4)
                 if let summary {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
@@ -96,7 +96,7 @@ struct JobUsageCard: View {
                         fraction: summary.meanGPUUtilization.map { $0 / 100 },
                         value: summary.meanGPUUtilization.map { "\(Int($0.rounded()))%" },
                         detail: summary.gpus.isEmpty ? nil : "\(summary.gpus.count) × \(JobUsageSummary.shortGPUName(summary.gpus.first?.name ?? ""))",
-                        color: AppTheme.gpu,
+                        color: AppColor.inUse,
                         stacked: true
                     )
                     UsageMeterRow(
@@ -104,7 +104,7 @@ struct JobUsageCard: View {
                         fraction: summary.gpuMemoryFraction,
                         value: summary.gpuMemoryUsedMB.map(Self.gigabytes),
                         detail: summary.gpuMemoryTotalMB.map { "of \(Self.gigabytes($0))" },
-                        color: .indigo,
+                        color: AppColor.inUse,
                         stacked: true
                     )
                 }
@@ -113,7 +113,7 @@ struct JobUsageCard: View {
                     fraction: summary.cpuFraction.map { min($0, 1) },
                     value: summary.cpusBusy.map { String(format: "%.1f", $0) },
                     detail: summary.cpusAllocated.map { "of \($0) cores" },
-                    color: AppTheme.cpu,
+                    color: AppColor.inUse,
                     stacked: true
                 )
                 UsageMeterRow(
@@ -121,7 +121,7 @@ struct JobUsageCard: View {
                     fraction: summary.memoryFraction,
                     value: summary.memoryUsedMB.map(Self.gigabytes),
                     detail: summary.memoryLimitMB.map { "of \(Self.gigabytes($0))" },
-                    color: .purple,
+                    color: AppColor.inUse,
                     stacked: true
                 )
                 if series.count > 1 {
@@ -131,13 +131,13 @@ struct JobUsageCard: View {
                 ForEach(summary.notes, id: \.self) { note in
                     Text(note)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Text("Waiting for the first sample…")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
         .padding(12)
@@ -189,14 +189,14 @@ struct UsageMeterRow: View {
                     HStack(spacing: 6) {
                         Text(title)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                         Spacer(minLength: 4)
                         Text(value ?? "—")
                             .font(.caption.monospacedDigit().weight(.medium))
                         if let detail {
                             Text(detail)
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppColor.textSecondary)
                                 .lineLimit(1)
                         }
                     }
@@ -216,7 +216,7 @@ struct UsageMeterRow: View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 58, alignment: .leading)
             FractionBar(fraction: fraction, color: color)
                 .frame(height: 7)
@@ -226,7 +226,7 @@ struct UsageMeterRow: View {
             if let detail {
                 Text(detail)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(width: detailWidth, alignment: .leading)
@@ -242,7 +242,7 @@ struct FractionBar: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(AppTheme.mutedFill)
+                Capsule().fill(AppColor.track)
                 if let fraction {
                     Capsule()
                         .fill(color.gradient)
@@ -257,17 +257,14 @@ struct FractionBar: View {
 /// GPU utilisation (and GPU memory) over the recent samples.
 struct JobUsageSparkline: View {
     let series: [JobUsagePoint]
-    /// Not the app's teal CPU colour: next to the cyan GPU line it would be
-    /// indistinguishable.
-    static let cpuLine = Color.green
 
     /// GPU utilisation and GPU memory, or CPU for samples with no GPU
     /// figure, in percent; each line joins the samples that have it.
     var lines: [ChartLine] {
         [
-            ChartLine(id: "GPU", color: AppTheme.gpu, runs: [series.compactMap { point in point.gpuUtilization.map { (point.date, $0) } }]),
-            ChartLine(id: "GPU memory", color: Color.indigo.opacity(0.7), runs: [series.compactMap { point in point.gpuMemoryFraction.map { (point.date, $0 * 100) } }]),
-            ChartLine(id: "CPU", color: Self.cpuLine, runs: [series.compactMap { point in
+            ChartLine(id: "GPU", color: ChartSeries.gpu, runs: [series.compactMap { point in point.gpuUtilization.map { (point.date, $0) } }]),
+            ChartLine(id: "GPU memory", color: ChartSeries.gpuMemory.opacity(0.7), runs: [series.compactMap { point in point.gpuMemoryFraction.map { (point.date, $0 * 100) } }]),
+            ChartLine(id: "CPU", color: ChartSeries.cpu, runs: [series.compactMap { point in
                 point.gpuUtilization == nil ? point.cpuFraction.map { (point.date, $0 * 100) } : nil
             }])
         ]
@@ -310,7 +307,7 @@ struct JobUsageDetailSection: View {
                 if let sustained = sustainedText {
                     Text(sustained)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
                 if series.count > 1 {
                     trendChart
@@ -325,7 +322,7 @@ struct JobUsageDetailSection: View {
                      ? "Not sampled yet — the first sample arrives within about a minute of the job starting."
                      : "Sampling is off (Resource use on the Jobs page).")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
         }
     }
@@ -346,10 +343,10 @@ struct JobUsageDetailSection: View {
             ChartLine(id: name, color: color, monotone: false, runs: [series.compactMap { point in value(point).map { (point.date, $0) } }])
         }
         return [
-            line("GPU utilisation", AppTheme.gpu) { $0.gpuUtilization },
-            line("GPU memory", Color.indigo) { $0.gpuMemoryFraction.map { $0 * 100 } },
-            line("CPU", JobUsageSparkline.cpuLine) { $0.cpuFraction.map { $0 * 100 } },
-            line("Memory", Color.purple) { $0.memoryFraction.map { $0 * 100 } }
+            line("GPU utilisation", ChartSeries.gpu) { $0.gpuUtilization },
+            line("GPU memory", ChartSeries.gpuMemory) { $0.gpuMemoryFraction.map { $0 * 100 } },
+            line("CPU", ChartSeries.cpu) { $0.cpuFraction.map { $0 * 100 } },
+            line("Memory", ChartSeries.memory) { $0.memoryFraction.map { $0 * 100 } }
         ]
     }
 
@@ -399,7 +396,7 @@ struct JobUsageDetailSection: View {
                     fraction: gpu.utilizationPercent.map { $0 / 100 },
                     value: gpu.utilizationPercent.map { "\(Int($0.rounded()))%" },
                     detail: gpuDetail(gpu),
-                    color: AppTheme.gpu,
+                    color: AppColor.inUse,
                     detailWidth: 240
                 )
             }
@@ -408,7 +405,7 @@ struct JobUsageDetailSection: View {
                 fraction: node.cpusBusy.flatMap { busy in node.cpusAllocated.map { min(busy / Double(max($0, 1)), 1) } },
                 value: node.cpusBusy.map { String(format: "%.1f", $0) },
                 detail: node.cpusAllocated.map { "of \($0) cores" },
-                color: AppTheme.cpu,
+                color: AppColor.inUse,
                 detailWidth: 240
             )
             UsageMeterRow(
@@ -416,13 +413,13 @@ struct JobUsageDetailSection: View {
                 fraction: node.memoryUsedMB.flatMap { used in node.memoryLimitMB.map { min(used / max($0, 1), 1) } },
                 value: node.memoryUsedMB.map(JobUsageCard.gigabytes),
                 detail: memoryDetail(node),
-                color: .purple,
+                color: AppColor.inUse,
                 detailWidth: 240
             )
             if let note = node.note {
                 Text(note)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

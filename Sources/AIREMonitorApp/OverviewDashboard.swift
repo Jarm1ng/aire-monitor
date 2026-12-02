@@ -71,8 +71,7 @@ struct OverviewDashboard: View {
             PageHeader(
                 title: "Overview",
                 subtitle: digest.summary(now: context.date),
-                systemImage: "rectangle.3.group",
-                accent: AppTheme.gpu
+                systemImage: "rectangle.3.group"
             ) {
                 refreshAllButton
             }
@@ -180,14 +179,14 @@ private struct OverviewNotice: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: systemImage)
                 .font(.title3.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.callout.weight(.semibold))
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -244,18 +243,13 @@ private struct OverviewAttentionChip: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: item.systemImage)
-                    .font(.caption.weight(.semibold))
                     .foregroundStyle(item.tone.color)
                 Text(item.text)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(item.tone.color.legibleText(in: colorScheme))
+                    .foregroundStyle(.primary)
             }
+            .font(.caption)
             .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(item.tone.color.opacity(isHovered ? 0.18 : 0.11), in: Capsule())
-            .overlay(Capsule().stroke(item.tone.color.opacity(0.30), lineWidth: 1))
-            .contentShape(Capsule())
+            .chipSurface(horizontal: 9, vertical: 5, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -284,7 +278,6 @@ struct ClusterOverviewCard: View {
 
     var body: some View {
         let presentation = session.presentation
-        let accent = session.profile.accent.color
         let snapshot = session.isEnabled ? session.snapshot : nil
 
         VStack(alignment: .leading, spacing: 14) {
@@ -308,7 +301,7 @@ struct ClusterOverviewCard: View {
             // the footers line up and the placeholder keeps its own height.
             Spacer(minLength: 0)
 
-            footer(presentation, showsFigures: snapshot != nil, accent: accent)
+            footer(presentation, showsFigures: snapshot != nil)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .groupSurface(padding: 16)
@@ -336,13 +329,13 @@ struct ClusterOverviewCard: View {
                     .font(.title3.weight(.semibold))
                 Text(hostname)
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 Text(session.profile.tagline)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                     .help(session.profile.tagline)
             }
@@ -397,7 +390,6 @@ struct ClusterOverviewCard: View {
                     Label("Turn on", systemImage: "power")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
                 .disabled(model.isAnyLoginActive)
                 .help("Start monitoring \(name)")
             }
@@ -449,7 +441,6 @@ struct ClusterOverviewCard: View {
                     Label("Resume", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
             }
         case .notConnected, .stale, .live:
             OverviewCardPlaceholder(
@@ -462,7 +453,6 @@ struct ClusterOverviewCard: View {
                     Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(session.profile.accent.color)
                 .help("Sign in to \(name) with the account in the sidebar")
             }
         }
@@ -470,7 +460,7 @@ struct ClusterOverviewCard: View {
 
     // MARK: Footer
 
-    private func footer(_ presentation: ClusterPresentation, showsFigures: Bool, accent: Color) -> some View {
+    private func footer(_ presentation: ClusterPresentation, showsFigures: Bool) -> some View {
         VStack(spacing: 10) {
             Divider()
             HStack(spacing: 8) {
@@ -481,7 +471,7 @@ struct ClusterOverviewCard: View {
                 if showsFigures, presentation.phase != .live {
                     Text(session.isPaused ? session.pausedStatusText : session.statusMessage)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(session.statusMessage)
@@ -491,7 +481,7 @@ struct ClusterOverviewCard: View {
 
                 HStack(spacing: 8) {
                     if showsFigures, let action = presentation.primaryAction {
-                        primaryButton(action, accent: accent)
+                        primaryButton(action)
                     }
                     Button {
                         model.selection = .cluster(session.id)
@@ -507,14 +497,13 @@ struct ClusterOverviewCard: View {
     }
 
     @ViewBuilder
-    private func primaryButton(_ action: ClusterPresentation.Action, accent: Color) -> some View {
+    private func primaryButton(_ action: ClusterPresentation.Action) -> some View {
         switch action {
         case .connect:
             Button(action: onConnect) {
                 Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent)
             .help("Sign in to \(session.displayName) with the account in the sidebar")
         case .resume:
             Button {
@@ -523,7 +512,6 @@ struct ClusterOverviewCard: View {
                 Label("Resume", systemImage: "play.fill")
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent)
             .help("Resume background refreshes for \(session.displayName)")
         case .turnOn:
             Button {
@@ -532,7 +520,6 @@ struct ClusterOverviewCard: View {
                 Label("Turn on", systemImage: "power")
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent)
             .help("Start monitoring \(session.displayName)")
         }
     }
@@ -559,7 +546,7 @@ private struct OverviewCardPlaceholder<Action: View>: View {
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
             }
             .frame(width: 48, height: 48)
@@ -571,7 +558,7 @@ private struct OverviewCardPlaceholder<Action: View>: View {
                         .font(.headline)
                     Text(detail)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -615,23 +602,21 @@ private struct OverviewClusterFigures: View {
                     InfoChip(
                         label: "Max walltime",
                         value: walltime.display,
-                        systemImage: "hourglass",
-                        color: profile.accent.color
+                        systemImage: "hourglass"
                     )
                     .help(walltime.detail)
                 }
                 InfoChip(
                     label: "Partitions",
                     value: "\(stats.partitionCount)",
-                    systemImage: "square.grid.2x2",
-                    color: .purple
+                    systemImage: "square.grid.2x2"
                 )
                 if !snapshot.warnings.isEmpty {
                     InfoChip(
                         label: "Collector warnings",
                         value: "\(snapshot.warnings.count)",
                         systemImage: "exclamationmark.triangle",
-                        color: .orange
+                        tone: .warning
                     )
                     .help(snapshot.warnings.joined(separator: "\n"))
                 }
@@ -655,16 +640,15 @@ private struct OverviewClusterFigures: View {
         return OverviewStatTile(
             title: "My jobs",
             systemImage: "list.bullet.rectangle",
-            accent: .blue,
             value: "\(counts.running)",
-            valueColor: AppTheme.idle,
+            valueColor: AppColor.idle,
             unit: "running",
             caption: caption,
             help: "Array backlogs count every queued task."
         ) {
             SegmentedMeter(
                 segments: [
-                    MeterSegment(id: "Running", value: counts.running, color: AppTheme.idle),
+                    MeterSegment(id: "Running", value: counts.running, color: AppColor.idle),
                     MeterSegment(id: "Pending", value: counts.pending, color: .orange),
                     // Grey, as on the Jobs tab's queue mix: a held job will
                     // not start, and yellow is the Suspended colour.
@@ -682,7 +666,6 @@ private struct OverviewClusterFigures: View {
             OverviewStatTile(
                 title: "Idle CPU cores",
                 systemImage: "cpu",
-                accent: AppTheme.cpu,
                 value: missingValuePlaceholder,
                 unit: nil,
                 caption: stats.nodeCount == 0 ? "No node data in this snapshot" : "No available CPU nodes reported"
@@ -693,17 +676,16 @@ private struct OverviewClusterFigures: View {
             OverviewStatTile(
                 title: "Idle CPU cores",
                 systemImage: "cpu",
-                accent: AppTheme.cpu,
                 value: stats.cpuIdle.formatted(),
-                valueColor: stats.cpuIdle > 0 ? AppTheme.idle : .orange,
+                valueColor: stats.cpuIdle > 0 ? AppColor.idle : .orange,
                 unit: "of \(stats.cpuTotal.formatted())",
                 caption: "on \(stats.cpuNodesReporting) available CPU node\(stats.cpuNodesReporting == 1 ? "" : "s")",
                 help: "Cores on CPU nodes that accept work. GPU nodes' cores are left out: they exist to feed their GPUs."
             ) {
                 SegmentedMeter(
                     segments: [
-                        MeterSegment(id: "Idle", value: stats.cpuIdle, color: AppTheme.idle),
-                        MeterSegment(id: "Busy", value: max(stats.cpuTotal - stats.cpuIdle, 0), color: AppTheme.cpu)
+                        MeterSegment(id: "Idle", value: stats.cpuIdle, color: AppColor.idle),
+                        MeterSegment(id: "Busy", value: max(stats.cpuTotal - stats.cpuIdle, 0), color: AppColor.inUse)
                     ],
                     height: 5
                 )
@@ -716,7 +698,7 @@ private struct OverviewClusterFigures: View {
         return OverviewStatTile(
             title: "Unavailable nodes",
             systemImage: unavailable > 0 ? "exclamationmark.triangle" : "checkmark.seal",
-            accent: unavailable > 0 ? StatusTone.warning.color : StatusTone.normal.color,
+            tone: unavailable > 0 ? StatusTone.warning.color : StatusTone.normal.color,
             value: stats.nodeCount == 0 ? missingValuePlaceholder : "\(unavailable)",
             unit: stats.nodeCount == 0 ? nil : "of \(stats.nodeCount)",
             caption: stats.nodeCount == 0
@@ -727,7 +709,7 @@ private struct OverviewClusterFigures: View {
             SegmentedMeter(
                 segments: [
                     MeterSegment(id: "Available", value: stats.nodeCount - unavailable, color: StatusTone.normal.color),
-                    MeterSegment(id: "Unavailable", value: unavailable, color: AppTheme.unavailable)
+                    MeterSegment(id: "Unavailable", value: unavailable, color: AppColor.unavailable)
                 ],
                 height: 5
             )
@@ -745,13 +727,13 @@ private struct OverviewClusterFigures: View {
                 Spacer()
                 Text(storage.count == 1 ? "1 space" : "\(storage.count) spaces")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
 
             if storage.isEmpty {
                 Text("No storage figures in this snapshot yet.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             } else {
                 ForEach(storage) { item in
                     OverviewStorageRow(item: item)
@@ -776,7 +758,6 @@ private struct OverviewGPUTile: View {
             OverviewStatTile(
                 title: "Idle GPUs",
                 systemImage: "memorychip",
-                accent: AppTheme.gpu,
                 value: missingValuePlaceholder,
                 unit: nil,
                 caption: "No node data in this snapshot"
@@ -787,7 +768,6 @@ private struct OverviewGPUTile: View {
             OverviewStatTile(
                 title: "Idle GPUs",
                 systemImage: "memorychip",
-                accent: AppTheme.gpu,
                 value: "None",
                 unit: nil,
                 caption: "No GPU nodes reported"
@@ -798,7 +778,6 @@ private struct OverviewGPUTile: View {
             OverviewStatTile(
                 title: "Idle \(pool.label) GPUs",
                 systemImage: "memorychip",
-                accent: AppTheme.gpu,
                 value: pool.idleFigure,
                 valueColor: pool.idleTint,
                 unit: "of \(pool.total)",
@@ -834,10 +813,10 @@ private struct OverviewGPUPoolsTile: View {
             HStack(spacing: 5) {
                 Image(systemName: "memorychip")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.gpu)
+                    .foregroundStyle(AppColor.textSecondary)
                 Text("Idle GPUs by model")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
             ViewThatFits(in: .horizontal) {
@@ -847,7 +826,7 @@ private struct OverviewGPUPoolsTile: View {
             if hidden > 0 {
                 Text("+\(hidden) more model\(hidden == 1 ? "" : "s")")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .help(fleet.pools.dropFirst(shown.count).map(\.idleFigureSummary).joined(separator: "\n"))
             }
         }
@@ -877,7 +856,7 @@ private struct OverviewGPUPoolsTile: View {
                     .foregroundStyle(pool.idleTint.legibleText(in: colorScheme))
                 Text("of \(pool.total)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 if captionBeside {
                     Spacer(minLength: 8)
                     caption(pool)
@@ -899,7 +878,7 @@ private struct OverviewGPUPoolsTile: View {
     private func caption(_ pool: GPUPool) -> some View {
         Text(pool.capacityCaption)
             .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
     }
 }
 
@@ -914,11 +893,11 @@ struct GPUPoolMeter: View {
     var body: some View {
         SegmentedMeter(
             segments: [
-                MeterSegment(id: "Idle", value: pool.idle, color: AppTheme.idle),
-                MeterSegment(id: "In use", value: pool.allocated, color: AppTheme.gpu),
-                MeterSegment(id: "Stranded", value: pool.stranded, color: AppTheme.stranded),
-                MeterSegment(id: "Unavailable", value: pool.unavailable, color: AppTheme.unavailable),
-                MeterSegment(id: "Unknown", value: pool.unknown, color: Color.primary.opacity(0.12))
+                MeterSegment(id: "Idle", value: pool.idle, color: AppColor.idle),
+                MeterSegment(id: "In use", value: pool.allocated, color: AppColor.inUse),
+                MeterSegment(id: "Stranded", value: pool.stranded, color: AppColor.stranded),
+                MeterSegment(id: "Unavailable", value: pool.unavailable, color: AppColor.unavailable),
+                MeterSegment(id: "Unknown", value: pool.unknown, color: AppColor.unknown)
             ],
             height: height
         )
@@ -930,11 +909,13 @@ struct GPUPoolMeter: View {
 private struct OverviewStatTile<Accessory: View>: View {
     let title: String
     let systemImage: String
-    let accent: Color
+    /// The status colour of the icon (and the figure), when the tile states
+    /// a status; nil for a plain figure.
+    var tone: Color?
     let value: String
     /// Colour of the headline number: the colour of the meter segment it
     /// counts (green for idle), so number and bar never disagree. Defaults
-    /// to the tile accent.
+    /// to the tone, then to the primary colour.
     var valueColor: Color?
     let unit: String?
     let caption: String
@@ -946,7 +927,7 @@ private struct OverviewStatTile<Accessory: View>: View {
     init(
         title: String,
         systemImage: String,
-        accent: Color,
+        tone: Color? = nil,
         value: String,
         valueColor: Color? = nil,
         unit: String?,
@@ -956,7 +937,7 @@ private struct OverviewStatTile<Accessory: View>: View {
     ) {
         self.title = title
         self.systemImage = systemImage
-        self.accent = accent
+        self.tone = tone
         self.value = value
         self.valueColor = valueColor
         self.unit = unit
@@ -970,27 +951,27 @@ private struct OverviewStatTile<Accessory: View>: View {
             HStack(spacing: 5) {
                 Image(systemName: systemImage)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(tone ?? AppColor.textSecondary)
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
                     .font(.title3.monospacedDigit().weight(.semibold))
-                    .foregroundStyle((valueColor ?? accent).legibleText(in: colorScheme))
+                    .foregroundStyle((valueColor ?? tone ?? Color.primary).legibleText(in: colorScheme))
                 if let unit {
                     Text(unit)
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                 }
             }
             accessory
             Text(caption)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
         }
         .padding(10)
@@ -1027,7 +1008,7 @@ private struct OverviewStorageRow: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: kind.systemImage)
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(kind.color)
+                    .foregroundStyle(AppColor.textSecondary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
 
@@ -1036,12 +1017,7 @@ private struct OverviewStorageRow: View {
                         Text(item.label)
                             .font(.callout.weight(.semibold))
                         if item.overQuota == true {
-                            Text("Over quota")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.red.legibleText(in: colorScheme))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Color.red.opacity(0.12), in: Capsule())
+                            StatusDotLabel(text: "Over quota", color: StatusTone.critical.color)
                         }
                     }
                     HStack(spacing: 6) {
@@ -1053,7 +1029,7 @@ private struct OverviewStorageRow: View {
                         }
                     }
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                 }
 
@@ -1073,7 +1049,7 @@ private struct OverviewStorageRow: View {
                         Text(percentText(percent))
                             .font(.caption2.monospacedDigit().weight(.medium))
                             .foregroundStyle(tone == .normal || tone == .unavailable
-                                ? Color.secondary
+                                ? AppColor.textSecondary
                                 : tone.color.legibleText(in: colorScheme))
                     }
                 }
@@ -1125,7 +1101,7 @@ private struct OverviewUsageBar: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(AppTheme.mutedFill)
+                    .fill(AppColor.track)
                 if let fraction {
                     Capsule()
                         .fill(color.gradient)
@@ -1152,7 +1128,7 @@ private struct OverviewJobsHeader: View {
                 Spacer()
                 Text(digest.jobsSubtitle)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             // What the list covers, per cluster, so a missing cluster is
             // visibly missing rather than silently contributing zero jobs.
@@ -1206,8 +1182,7 @@ private struct OverviewClusterTag: View {
         .padding(.leading, 4)
         .padding(.trailing, 9)
         .padding(.vertical, 4)
-        .background((isMuted ? Color.secondary : profile.accent.color).opacity(0.10), in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+        .background(AppColor.groupFill(in: colorScheme), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .opacity(isMuted ? 0.8 : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(profile.displayName)
@@ -1220,8 +1195,9 @@ extension OverviewJobEntry {
         isGPU ? PartitionRole.gpu.systemImage : PartitionRole.cpu.systemImage
     }
 
+    /// Partition names are neutral; the GPU or CPU symbol tells them apart.
     var partitionColor: Color {
-        isGPU ? AppTheme.gpu : AppTheme.cpu
+        AppColor.textSecondary
     }
 }
 
@@ -1272,7 +1248,7 @@ private struct OverviewJobsWideTable: View {
                     )
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -1341,7 +1317,7 @@ private struct OverviewJobWideRow: View {
 
             Text(entry.placementText)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(
@@ -1388,7 +1364,7 @@ private struct OverviewJobCompactRow: View {
                     .font(.caption.weight(.semibold))
                 Text(entry.job.displayJobID)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
                 Text(entry.job.name)
                     .font(.callout.weight(.medium))
@@ -1402,11 +1378,11 @@ private struct OverviewJobCompactRow: View {
                 Label(entry.timeText, systemImage: "clock")
                     .monospacedDigit()
                 Text(entry.placementText)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .truncationMode(.tail)
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .lineLimit(1)
             .padding(.leading, 26)
         }

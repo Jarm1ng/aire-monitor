@@ -40,8 +40,7 @@ struct StorageDashboard: View {
             PageHeader(
                 title: "Storage",
                 subtitle: subtitle,
-                systemImage: "internaldrive",
-                accent: .teal
+                systemImage: "internaldrive"
             ) {
                 HStack(spacing: 8) {
                     if overQuotaCount > 0 {
@@ -49,7 +48,7 @@ struct StorageDashboard: View {
                             label: "Over quota",
                             value: "\(overQuotaCount)",
                             systemImage: "exclamationmark.triangle.fill",
-                            color: StatusTone.critical.color
+                            tone: .critical
                         )
                     }
                     TrendWindowPicker(window: $window)
@@ -129,14 +128,14 @@ struct StorageCard: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
-                        // Identity (icon in the kind colour) is kept apart
-                        // from status (ring, bars, values).
+                        // The kind's symbol is neutral; colour says how full
+                        // the space is (ring, bars, values).
                         Label {
                             Text(item.label)
                                 .foregroundStyle(.primary)
                         } icon: {
                             Image(systemName: item.kind.systemImage)
-                                .foregroundStyle(item.kind.color)
+                                .foregroundStyle(AppColor.textSecondary)
                         }
                         .font(.headline.weight(.semibold))
                         if isOverQuota {
@@ -145,7 +144,7 @@ struct StorageCard: View {
                     }
                     Text(item.path)
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -153,7 +152,7 @@ struct StorageCard: View {
                     if let caption = StorageCard.quotaCaption(for: item) {
                         Label(caption, systemImage: StorageCard.quotaIcon(for: item))
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .help(StorageCard.quotaHelp(for: item))
@@ -161,7 +160,7 @@ struct StorageCard: View {
                     if item.kind.isSharedAcrossClusters {
                         Label("Shared by all Leeds clusters", systemImage: "link")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .help("/users is one NFS export mounted on every Leeds cluster, so this quota is the same space and the same numbers on each of them.")
@@ -211,20 +210,14 @@ struct StorageCard: View {
                     .stroke(Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: 9, dash: [4, 4]))
                 Text(missingValuePlaceholder)
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             .accessibilityLabel("Usage not available")
         }
     }
 
     private var overQuotaBadge: some View {
-        Label("Over quota", systemImage: "exclamationmark.triangle.fill")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(StatusTone.critical.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(StatusTone.critical.color.opacity(0.12), in: Capsule())
-            .overlay(Capsule().stroke(StatusTone.critical.color.opacity(0.28), lineWidth: 1))
+        StatusDotLabel(text: "Over quota", color: StatusTone.critical.color)
             .help("Usage is above the soft quota. Writes start failing once the grace period expires or the hard limit is reached.")
     }
 
@@ -413,14 +406,16 @@ struct StorageStat: View {
     let value: String
     let color: Color
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             Text(value)
                 .font(.callout.monospacedDigit().weight(.semibold))
-                .foregroundStyle(color)
+                .foregroundStyle(color.legibleText(in: colorScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
         }
@@ -451,10 +446,10 @@ struct StorageFileBar: View {
                 Spacer()
                 Text("\(count.map(groupedNumber) ?? missingValuePlaceholder) of \(groupedNumber(limit))")
                     .monospacedDigit()
-                    .foregroundStyle(tone == .normal || tone == .unavailable ? Color.secondary : tone.color)
+                    .foregroundStyle(tone == .normal || tone == .unavailable ? AppColor.textSecondary : tone.color)
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             ProgressView(value: ratio)
                 .tint(tone.color)
                 .accessibilityLabel("File count usage")
@@ -479,7 +474,7 @@ struct StorageComparison: View {
                             Text(item.label)
                         } icon: {
                             Image(systemName: item.kind.systemImage)
-                                .foregroundStyle(item.kind.color)
+                                .foregroundStyle(AppColor.textSecondary)
                         }
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
@@ -496,7 +491,7 @@ struct StorageComparison: View {
                             .accessibilityHidden(true)
                         Text("\(formatGB(item.usedGB)) / \(formatGB(item.limitGB))")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColor.textSecondary)
                             .lineLimit(1)
                             .fixedSize()
                             .gridColumnAlignment(.trailing)
@@ -520,7 +515,7 @@ struct StorageComparison: View {
     private func usageBar(for item: StorageSummary) -> some View {
         let ratio = CGFloat(min(max((item.usedPercent ?? 0) / 100, 0), 1))
         return RoundedRectangle(cornerRadius: 5)
-            .fill(AppTheme.mutedFill)
+            .fill(AppColor.track)
             .frame(height: 12)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {

@@ -12,22 +12,20 @@ private typealias Color = SwiftUI.Color
 /// row. Sessions live in the cluster's own `TerminalManager`
 /// (`session.terminals`), so switching tabs or clusters never interrupts a
 /// running ssh, and everything here — new shells, chips, restarts — goes
-/// to this cluster only. The cluster's accent color tints the chrome so an
-/// AIRE terminal and a Calder terminal are never mistaken for each other.
+/// to this cluster only. The header names the cluster, so an AIRE terminal
+/// and a Calder terminal are never mistaken for each other.
 struct TerminalDashboard: View {
     @ObservedObject var session: ClusterSession
     @ObservedObject var manager: TerminalManager
 
     private var clusterName: String { session.displayName }
-    private var accent: Color { session.profile.accent.color }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeader(
                 title: "Terminal",
                 subtitle: "Interactive shells on \(clusterName) over the app's live SSH session",
-                systemImage: "terminal",
-                accent: accent
+                systemImage: "terminal"
             ) {
                 HStack(spacing: 10) {
                     fontSizeControls
@@ -62,7 +60,7 @@ struct TerminalDashboard: View {
             }
 
             if let terminal = manager.activeSession {
-                TerminalSessionPane(session: terminal, accent: accent) {
+                TerminalSessionPane(session: terminal) {
                     // Fresh settings, so a restart follows a route or host
                     // change made since the session was opened.
                     manager.restart(terminal, settings: session.settings)
@@ -70,7 +68,6 @@ struct TerminalDashboard: View {
             } else {
                 TerminalHero(
                     clusterName: clusterName,
-                    accent: accent,
                     presentation: session.presentation
                 ) {
                     manager.openShell(settings: session.settings)
@@ -98,7 +95,6 @@ struct TerminalDashboard: View {
                 ForEach(manager.sessions) { terminal in
                     SessionPill(
                         session: terminal,
-                        accent: accent,
                         isActive: manager.activeSession?.id == terminal.id,
                         onSelect: { manager.activeSessionID = terminal.id },
                         onClose: { requestClose(terminal) }
@@ -136,7 +132,7 @@ struct TerminalDashboard: View {
             Text("⌘ Return opens a shell on the \(clusterName) login node")
                 .font(.caption)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppColor.textSecondary)
         .padding(.vertical, 1)
         .frame(minHeight: 28, alignment: .leading)
         .transition(.opacity)
@@ -182,7 +178,6 @@ struct TerminalDashboard: View {
                     QuickCommandChip(
                         title: item.title,
                         systemImage: item.systemImage,
-                        accent: accent,
                         accessibilityHint: item.opensDedicatedSession
                             ? "Opens in its own \(clusterName) tab"
                             : "Types into the active \(clusterName) shell unless a full-screen program "
@@ -208,7 +203,6 @@ struct TerminalDashboard: View {
 
 private struct TerminalSessionPane: View {
     @ObservedObject var session: TerminalSession
-    let accent: Color
     let onRestart: () -> Void
 
     var body: some View {
@@ -282,7 +276,6 @@ private struct TerminalSessionPane: View {
             if content.showsAction, let actionTitle = presentation.actionTitle {
                 Button(actionTitle, action: onRestart)
                     .buttonStyle(.borderedProminent)
-                    .tint(accent)
                     .controlSize(.small)
                     .accessibilityLabel("\(actionTitle) \(session.title) on \(session.clusterName)")
             }
@@ -320,7 +313,6 @@ private struct TerminalHostView: NSViewRepresentable {
 
 private struct SessionPill: View {
     @ObservedObject var session: TerminalSession
-    let accent: Color
     let isActive: Bool
     let onSelect: () -> Void
     let onClose: () -> Void
@@ -345,7 +337,7 @@ private struct SessionPill: View {
             .accessibilityHidden(true)
             Text(session.title)
                 .font(.caption.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                .foregroundStyle(isActive ? Color.primary : AppColor.textSecondary)
                 .lineLimit(1)
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -355,7 +347,7 @@ private struct SessionPill: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .help(session.closingEndsWork ? "Close (asks first: the session is still running)" : "Close")
             .accessibilityLabel("Close \(session.title) on \(session.clusterName)")
         }
@@ -363,22 +355,14 @@ private struct SessionPill: View {
         .padding(.trailing, 5)
         .padding(.vertical, 4)
         .background {
-            Capsule()
-                .fill(.regularMaterial)
-                .overlay {
-                    Capsule()
-                        .fill(accent.opacity(isActive ? 0.18 : (isHovered ? 0.11 : 0.05)))
-                }
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? AppColor.selectionFill : AppColor.groupFill(in: colorScheme))
+            if isHovered, !isActive {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(AppColor.hoverFill)
+            }
         }
-        .overlay(
-            Capsule()
-                .stroke(
-                    isActive ? accent.opacity(0.45) : AppTheme.chipStroke(for: colorScheme),
-                    lineWidth: 1
-                )
-        )
-        .clipShape(Capsule())
-        .contentShape(Capsule())
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .help("\(session.title) on \(session.clusterName) — \(presentation.label). \(presentation.help)")
@@ -416,7 +400,7 @@ private struct SessionLimitBanner: View {
                         + "cluster connection's limited sessions, which the monitor and file transfers need too."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -432,7 +416,7 @@ private struct SessionLimitBanner: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
             .accessibilityLabel("Dismiss")
         }
         .groupSurface(padding: 10)
@@ -490,7 +474,6 @@ enum TerminalCloseConfirmation {
 private struct QuickCommandChip: View {
     let title: String
     let systemImage: String
-    let accent: Color
     let accessibilityHint: String
     let action: () -> Void
 
@@ -501,17 +484,7 @@ private struct QuickCommandChip: View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(accent.opacity(isHovered ? 0.16 : 0.10), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            isHovered ? accent.opacity(0.35) : AppTheme.chipStroke(for: colorScheme),
-                            lineWidth: 1
-                        )
-                )
-                .contentShape(Capsule())
+                .chipSurface(horizontal: 10, vertical: 6, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -525,7 +498,6 @@ private struct QuickCommandChip: View {
 
 private struct TerminalHero: View {
     let clusterName: String
-    let accent: Color
     let presentation: ClusterPresentation
     let onOpenShell: () -> Void
 
@@ -571,7 +543,7 @@ private struct TerminalHero: View {
             VStack(spacing: 14) {
                 Image(systemName: "terminal")
                     .font(.system(size: 34, weight: .medium))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(AppColor.textSecondary)
                     .accessibilityHidden(true)
 
                 TerminalPhasePill(presentation: presentation)
@@ -582,7 +554,7 @@ private struct TerminalHero: View {
 
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
 
@@ -592,7 +564,6 @@ private struct TerminalHero: View {
                     Label("New shell on \(clusterName)", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(accent)
             }
             .padding(28)
             .frame(maxWidth: 520)
@@ -610,32 +581,14 @@ private struct TerminalPhasePill: View {
     let presentation: ClusterPresentation
 
     var body: some View {
-        HStack(spacing: 5) {
-            if presentation.showsProgress {
-                ProgressView()
-                    .controlSize(.mini)
-            } else {
-                Circle()
-                    .fill(presentation.tint)
-                    .frame(width: 7, height: 7)
-            }
-            Text(presentation.title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(presentation.phase == .live ? Color.primary : Color.secondary)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(presentation.tint.opacity(0.12), in: Capsule())
-        .overlay(Capsule().stroke(presentation.tint.opacity(0.25), lineWidth: 1))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Connection: \(presentation.title)")
+        ConnectionStatePill(presentation: presentation)
     }
 }
 
 // MARK: - Styling
 
 extension TerminalStatusPresentation.Tone {
-    /// Status colours only; the cluster accent stays on the chrome.
+    /// Status colours only.
     var color: SwiftUI.Color {
         switch self {
         case .live: return StatusTone.normal.color

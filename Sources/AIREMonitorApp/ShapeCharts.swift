@@ -262,7 +262,7 @@ struct ChartAxes: View {
                     let x = labelsAfterDashedLines ? mapping.x(tick) + 3 + ChartLabelMetrics.width(of: text) / 2 : mapping.x(tick)
                     Text(text)
                         .font(.caption2)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize()
                         .position(x: x, y: plot.maxY + ChartLabelMetrics.spacing + ChartLabelMetrics.lineHeight / 2)
                 }
@@ -272,7 +272,7 @@ struct ChartAxes: View {
                     let text = valueText?(tick) ?? AxisTicks.label(tick, among: valueTicks)
                     Text(text)
                         .font(.caption2)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .fixedSize()
                         .position(
                             x: plot.maxX + ChartLabelMetrics.spacing + ChartLabelMetrics.width(of: text) / 2,
@@ -342,7 +342,7 @@ struct ChartLegend: View {
                         .frame(width: 7, height: 7)
                     Text(entry.name)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                 }
             }
         }

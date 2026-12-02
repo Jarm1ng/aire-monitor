@@ -41,17 +41,16 @@ struct JobsDashboard: View {
             PageHeader(
                 title: "Job Activity",
                 subtitle: "Your Slurm jobs on \(profile.displayName)",
-                systemImage: "waveform.path.ecg.rectangle",
-                accent: .blue
+                systemImage: "waveform.path.ecg.rectangle"
             ) {
                 DetailsToggleButton(showDetails: $showDetails)
             }
 
             HStack(alignment: .top, spacing: 12) {
-                MetricView(title: "Running", value: "\(summary.running)", subtitle: summary.runningSubtitle, systemImage: "play.fill", accent: .green)
-                MetricView(title: "Pending", value: "\(summary.pending)", subtitle: summary.pendingSubtitle, systemImage: "clock.fill", accent: .orange, help: summary.pendingHelp)
-                MetricView(title: "GPU jobs", value: "\(summary.gpuJobs)", subtitle: summary.gpuSubtitle, systemImage: "memorychip", accent: AppTheme.gpu)
-                MetricView(title: "Total", value: "\(summary.total)", subtitle: summary.totalSubtitle, systemImage: "sum", accent: .purple)
+                MetricView(title: "Running", value: "\(summary.running)", subtitle: summary.runningSubtitle, systemImage: "play.fill", tone: StatusTone.normal.color)
+                MetricView(title: "Pending", value: "\(summary.pending)", subtitle: summary.pendingSubtitle, systemImage: "clock.fill", tone: StatusTone.warning.color, help: summary.pendingHelp)
+                MetricView(title: "GPU jobs", value: "\(summary.gpuJobs)", subtitle: summary.gpuSubtitle, systemImage: "memorychip")
+                MetricView(title: "Total", value: "\(summary.total)", subtitle: summary.totalSubtitle, systemImage: "sum")
             }
 
             if rows.isEmpty {
@@ -283,25 +282,6 @@ struct JobRow: Identifiable, Equatable, Sendable {
         return job.state
     }
 
-    /// One state-derived accent shared by the icon, tint, border and rail.
-    var accentColor: Color {
-        if isHeld {
-            return .gray
-        }
-        switch SlurmState(job: state) {
-        case .running:
-            return isGPU ? AppTheme.gpu : .green
-        case .pending:
-            return .orange
-        case .failed:
-            return StatusTone.critical.color
-        case .suspended:
-            return .yellow
-        default:
-            return .secondary
-        }
-    }
-
     /// Node list for jobs on nodes; nil for queued jobs, whose `%R` column
     /// is a reason, not a node list.
     var nodeListText: String? {
@@ -461,7 +441,7 @@ struct JobsTable: View {
             TableColumn("GPUs") { row in
                 Text(row.gpuText ?? missingValuePlaceholder)
                     .monospacedDigit()
-                    .foregroundStyle(row.isGPU ? AppTheme.gpu : Color.secondary)
+                    .foregroundStyle(row.isGPU ? Color.primary : AppColor.textSecondary)
             }
             TableColumn("State") { row in
                 Text(row.statusText)
@@ -547,7 +527,7 @@ struct JobPulsePanel: View {
                     }
                 }
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .accessibilityHidden(true)
             }
 
@@ -560,7 +540,7 @@ struct JobPulsePanel: View {
                     ForEach(Array(partitions.prefix(5)), id: \.name) { item in
                         HStack(spacing: 8) {
                             Image(systemName: partitionIcon(name: item.name, isGPU: item.isGPU))
-                                .foregroundStyle(item.isGPU ? AppTheme.gpu : AppTheme.cpu)
+                                .foregroundStyle(AppColor.textSecondary)
                                 .accessibilityHidden(true)
                             Text(item.name)
                                 .lineLimit(1)
@@ -608,7 +588,6 @@ struct JobCard: View, Equatable {
     }
 
     var body: some View {
-        let accent = row.accentColor
         let job = row.job
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .firstTextBaseline) {
@@ -616,7 +595,7 @@ struct JobCard: View, Equatable {
                     HStack(spacing: 6) {
                         Image(systemName: row.isGPU ? "memorychip" : "terminal")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(AppColor.textSecondary)
                         // Middle truncation keeps the end of the name, which
                         // is what tells pipeline stages apart
                         // ("sweep-baseli…-fwd" / "…-score").
@@ -636,7 +615,7 @@ struct JobCard: View, Equatable {
                         }
                     }
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                 }
                 Spacer()
                 StatusCapsule(text: row.statusText, color: row.statusColor, help: row.statusHelp)
@@ -646,21 +625,13 @@ struct JobCard: View, Equatable {
                 Label(job.partition, systemImage: row.isGPU ? "memorychip" : "cpu")
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(accent.opacity(0.10), in: Capsule())
-                    .overlay(Capsule().stroke(accent.opacity(0.18), lineWidth: 1))
-                    .clipShape(Capsule())
+                    .chipSurface()
                 Label(nodesText, systemImage: "server.rack")
                     .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.thinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
-                    .clipShape(Capsule())
+                    .chipSurface()
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.textSecondary)
 
             VStack(alignment: .leading, spacing: 5) {
                 if row.state.occupiesNodes {
@@ -677,7 +648,6 @@ struct JobCard: View, Equatable {
                         Spacer()
                         Text(gpuText)
                             .monospacedDigit()
-                            .foregroundStyle(AppTheme.gpu)
                     }
                 }
             }
@@ -709,14 +679,14 @@ struct JobCard: View, Equatable {
         if let nodes = row.nodeListText {
             Label(nodes, systemImage: "server.rack")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help("Running on \(nodes)")
         } else if let reason = row.reason {
             Text("Reason: \(reason.explanation)")
                 .font(.caption)
-                .foregroundStyle(row.isHeld ? Color.primary : Color.secondary)
+                .foregroundStyle(row.isHeld ? Color.primary : AppColor.textSecondary)
                 .lineLimit(2)
                 .help("Slurm reason: \(reason.raw)")
         }
@@ -812,15 +782,15 @@ struct JobDetailView: View {
 
             HStack(spacing: 12) {
                 if state.occupiesNodes {
-                    DetailMetric(title: "Elapsed", value: elapsedText(job.elapsed), systemImage: "timer", accent: .blue)
+                    DetailMetric(title: "Elapsed", value: elapsedText(job.elapsed), systemImage: "timer")
                 } else if job.isArrayRemainder {
-                    DetailMetric(title: "Queued tasks", value: "\(job.taskMultiplicity)", systemImage: "square.stack.3d.down.right", accent: .orange)
+                    DetailMetric(title: "Queued tasks", value: "\(job.taskMultiplicity)", systemImage: "square.stack.3d.down.right")
                 }
-                DetailMetric(title: "Limit", value: formatSlurmTimeLimit(job.timeLimit), systemImage: "hourglass", accent: .purple)
-                DetailMetric(title: job.isArrayRemainder ? "Nodes per task" : "Nodes", value: job.nodes, systemImage: "server.rack", accent: .teal)
-                DetailMetric(title: job.isArrayRemainder ? "CPUs per task" : "CPUs", value: number(job.numCpus), systemImage: "cpu", accent: AppTheme.cpu)
+                DetailMetric(title: "Limit", value: formatSlurmTimeLimit(job.timeLimit), systemImage: "hourglass")
+                DetailMetric(title: job.isArrayRemainder ? "Nodes per task" : "Nodes", value: job.nodes, systemImage: "server.rack")
+                DetailMetric(title: job.isArrayRemainder ? "CPUs per task" : "CPUs", value: number(job.numCpus), systemImage: "cpu")
                 if let gpuRequest = row.gpu {
-                    DetailMetric(title: job.isArrayRemainder ? "GPUs per task" : "GPUs", value: gpuRequest.summary, systemImage: "memorychip", accent: AppTheme.gpu)
+                    DetailMetric(title: job.isArrayRemainder ? "GPUs per task" : "GPUs", value: gpuRequest.summary, systemImage: "memorychip")
                 }
             }
 
@@ -907,16 +877,12 @@ struct JobDetailView: View {
     }
 
     private func header(_ row: JobRow) -> some View {
-        let accent = isGone ? Color.gray : row.accentColor
         return HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(accent.opacity(0.14))
-                Image(systemName: row.isGPU ? "memorychip" : "terminal")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(accent)
-            }
-            .frame(width: 52, height: 52)
+            Image(systemName: row.isGPU ? "memorychip" : "terminal")
+                .font(.system(size: 24, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(AppColor.textSecondary)
+                .frame(width: 52, height: 52)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.name)
@@ -928,7 +894,7 @@ struct JobDetailView: View {
                     ClusterBadge(profile: profile, size: 16)
                     Text("\(profile.displayName) • \(job.displayJobID) • \(job.partition)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .textSelection(.enabled)
                 }
             }
@@ -954,13 +920,13 @@ struct JobDetailView: View {
     private var goneBanner: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "tray")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text("No longer in the queue")
                     .font(.callout.weight(.semibold))
                 Text(goneDetail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -1025,7 +991,7 @@ struct JobDetailView: View {
             if let cancelStatus {
                 Text(cancelStatus)
                     .font(.caption)
-                    .foregroundStyle(cancelFailed ? Color.red : Color.secondary)
+                    .foregroundStyle(cancelFailed ? Color.red : AppColor.textSecondary)
                     .lineLimit(2)
                     .textSelection(.enabled)
                     .transition(.opacity)
@@ -1186,15 +1152,14 @@ struct DetailMetric: View {
     let title: String
     let value: String
     let systemImage: String
-    let accent: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: systemImage)
-                    .foregroundStyle(accent)
+                    .foregroundStyle(AppColor.textSecondary)
                 Text(title)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.textSecondary)
                     .lineLimit(1)
             }
             .font(.caption)
@@ -1226,7 +1191,7 @@ struct DetailSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
-                    .foregroundStyle(AppTheme.gpu)
+                    .foregroundStyle(AppColor.textSecondary)
                 Text(title)
                     .font(.headline.weight(.semibold))
             }
@@ -1246,7 +1211,7 @@ struct DetailRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColor.textSecondary)
                 .frame(width: 108, alignment: .leading)
             Text(displayValue)
                 .font(monospaced ? .callout.monospaced() : .callout)
@@ -1280,13 +1245,13 @@ struct TimestampRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(label)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .frame(width: 108, alignment: .leading)
                     Text(SlurmTimestamp.distanceText(to: date, now: context.date))
                         .font(.callout)
                     Text(date.formatted(date: .abbreviated, time: .standard))
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.textSecondary)
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
