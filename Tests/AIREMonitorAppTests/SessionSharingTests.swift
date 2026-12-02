@@ -357,8 +357,18 @@ struct SessionSharingTests {
         let attributes = try FileManager.default.attributesOfItem(atPath: manifest)
         #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
 
+        // A pass that finds the same leaves the file alone; a change is written.
+        let written = try FileManager.default.attributesOfItem(atPath: manifest)[.systemFileNumber] as? Int
+        _ = await service.reconcile(masters: [master("aire", host: "aire.leeds.ac.uk", socket: socket)], share: true, now: Date().addingTimeInterval(30))
+        #expect(try FileManager.default.attributesOfItem(atPath: manifest)[.systemFileNumber] as? Int == written)
+        try FileManager.default.removeItem(atPath: manifest)
+        _ = await service.reconcile(masters: [master("aire", host: "aire.leeds.ac.uk", socket: socket)], share: true, now: Date().addingTimeInterval(60))
+        #expect(FileManager.default.fileExists(atPath: manifest), "a missing manifest is written again")
+        let rewritten = try FileManager.default.attributesOfItem(atPath: manifest)[.systemFileNumber] as? Int
+
         sandbox.stop("ctl/aire-abc.sock")
         let after = await service.reconcile(masters: [master("aire", host: "aire.leeds.ac.uk", socket: socket)], share: true)
+        #expect(try FileManager.default.attributesOfItem(atPath: manifest)[.systemFileNumber] as? Int != rewritten, "a change is written")
         #expect(after.sessions.isEmpty)
         #expect(SessionSharing.pathKind(sandbox.file("ctl/aire.sock")) == .missing)
     }

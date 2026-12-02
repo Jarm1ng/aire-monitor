@@ -506,6 +506,8 @@ actor SessionSharingService: SessionSharingReconciling {
     /// than the files).
     static let aliasRefreshInterval: TimeInterval = 600
     private var cachedAliases: [SSHAlias] = []
+    /// The manifest this service last wrote.
+    private var lastSavedManifest: Manifest?
     private var cachedSignature: [String: Date] = [:]
     private var cachedAt: Date?
 
@@ -607,8 +609,8 @@ actor SessionSharingService: SessionSharingReconciling {
 
     // MARK: Manifest
 
-    private struct Manifest: Codable {
-        struct Session: Codable {
+    private struct Manifest: Codable, Equatable {
+        struct Session: Codable, Equatable {
             let name: String
             let displayName: String
             let host: String
@@ -616,7 +618,7 @@ actor SessionSharingService: SessionSharingReconciling {
             let link: String?
             let since: Date?
         }
-        struct Alias: Codable {
+        struct Alias: Codable, Equatable {
             let alias: String
             let session: String
             let state: String
@@ -659,7 +661,17 @@ actor SessionSharingService: SessionSharingReconciling {
             }
             return Manifest.Alias(alias: status.alias, session: status.sessionName, state: state)
         }
-        let manifest = Manifest(updatedAt: now, sharing: report.isSharing, links: owned, sessions: sessions, aliases: aliases)
+        var manifest = Manifest(updatedAt: now, sharing: report.isSharing, links: owned, sessions: sessions, aliases: aliases)
+        // A pass every 30 s mostly finds what the last one did: the file is
+        // left alone then (nothing reads its time), since every rewrite
+        // costs a disk page in ~/.ssh/ctl.
+        if var last = lastSavedManifest, FileManager.default.fileExists(atPath: manifestPath) {
+            last.updatedAt = now
+            if last == manifest {
+                return
+            }
+        }
+        manifest.updatedAt = now
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -674,6 +686,7 @@ actor SessionSharingService: SessionSharingReconciling {
         do {
             try data.write(to: url, options: .atomic)
             try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestPath)
+            lastSavedManifest = manifest
         } catch {
             Log.sharing.error("Could not write the shared-session manifest: \(error.localizedDescription, privacy: .public)")
         }
