@@ -521,14 +521,45 @@ struct AutoReconnectTransitionTests {
             #expect(policy.mayStartAutomaticPush(for: .aire, in: away(now)) == .blocked(.retryLater(.noConnection), until: now.addingTimeInterval(wait)))
             now = now.addingTimeInterval(wait)
         }
-        // A wake: due at once.
+        // A wake: brought forward, but to no less than 2 minutes after the
+        // last attempt started.
         attempt(&policy, .aire, at: now, outcome: .failed, duo: .none)
         policy.connectivityChanged(at: now.addingTimeInterval(60), mode: .alsoWhileAway)
-        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(now.addingTimeInterval(60))) == .allowed)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(now.addingTimeInterval(60))) == .blocked(.retryLater(.noConnection), until: now.addingTimeInterval(120)))
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(now.addingTimeInterval(120))) == .allowed)
         // A day after the drop it waits for the user.
         policy.expire(at: t0.addingTimeInterval(24 * 3600), mode: .alsoWhileAway)
         #expect(policy.state(of: .aire) == .suspended)
         #expect(policy.nextStep(for: .aire, in: away(t0.addingTimeInterval(24 * 3600)), isSigningIn: false) == .waiting(.gaveUp))
+    }
+
+    @Test("A flapping network brings retries forward at most 3 times an hour, never within 2 minutes of the last")
+    func flappingNetwork() {
+        func run(flapping: Bool) -> [Date] {
+            var policy = AutoReconnectPolicy()
+            policy.sessionDropped(.aire, at: t0)
+            var starts: [Date] = []
+            var now = t0
+            while now < t0.addingTimeInterval(3600) {
+                if flapping {
+                    // A VPN reconnecting in a loop: a change every 10 s.
+                    policy.connectivityChanged(at: now, mode: .alsoWhileAway)
+                }
+                if policy.mayStartAutomaticPush(for: .aire, in: away(now)) == .allowed {
+                    starts.append(now)
+                    attempt(&policy, .aire, at: now, outcome: .failed, duo: .none)
+                }
+                now = now.addingTimeInterval(10)
+            }
+            return starts
+        }
+        let calm = run(flapping: false)
+        let flapping = run(flapping: true)
+        #expect(flapping.count <= calm.count + AutoReconnectPolicy.earlyRetriesPerHour, "\(flapping.count) attempts vs \(calm.count)")
+        for (first, second) in zip(flapping, flapping.dropFirst()) {
+            #expect(second.timeIntervalSince(first) >= AutoReconnectPolicy.earlyRetrySpacing)
+        }
+        #expect(flapping.count < 20, "not several a minute")
     }
 
     @Test("Clusters queued behind a push that went unanswered never push on their own later")

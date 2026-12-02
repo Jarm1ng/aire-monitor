@@ -435,6 +435,11 @@ struct AutoReconnectPolicy: Equatable {
         var pushFreeFailures = 0
         var stage: Stage
         var lastSetback: Setback?
+        /// When the last automatic attempt started.
+        var lastAttemptAt: Date?
+        /// When a wake or a network change last brought a retry forward
+        /// (the last hour's only).
+        var earlyRetries: [Date] = []
     }
 
     /// The older, coarser view of a plan (tests, wording).
@@ -523,6 +528,14 @@ struct AutoReconnectPolicy: Equatable {
     /// While away: waits after push-free failures in a row (then the last,
     /// again and again)…
     static let awayRetryDelays: [TimeInterval] = [150, 5 * 60, 10 * 60, 20 * 60, 30 * 60]
+    /// A wake or a network change may bring such a retry forward, but never
+    /// closer than this to the last attempt's start…
+    static let earlyRetrySpacing: TimeInterval = 120
+    /// …and at most this many times an hour per cluster. A flapping network
+    /// (a VPN reconnecting in a loop, Wi-Fi roaming) would otherwise run the
+    /// sign-in helper several times a minute, each run reading the Keychain
+    /// and, when the host answers, sending the saved password.
+    static let earlyRetriesPerHour = 3
     /// …for up to this long after the drop.
     static let awayGiveUpAfter: TimeInterval = 24 * 3600
     /// How soon to look again when the old master still answered.
@@ -605,6 +618,7 @@ struct AutoReconnectPolicy: Equatable {
         }
         plan.attempts += 1
         plan.stage = .attempting(since: date)
+        plan.lastAttemptAt = date
         plans[id] = plan
     }
 
@@ -887,16 +901,30 @@ struct AutoReconnectPolicy: Equatable {
     }
 
     /// Wake or a new network: while away, a retry waiting out a push-free
-    /// failure is due at once (the budget and quiet hours still apply).
+    /// failure is brought forward (the budget and quiet hours still apply),
+    /// but to no less than `earlyRetrySpacing` after the last attempt
+    /// started, and at most `earlyRetriesPerHour` times an hour; otherwise
+    /// the normal backoff stands.
     mutating func connectivityChanged(at date: Date, mode: Mode) {
         guard mode == .alsoWhileAway else {
             return
         }
         for (id, plan) in plans {
-            if case .pending(let notBefore) = plan.stage, notBefore > date,
-               let setback = plan.lastSetback, setback != .keychain, setback != .failedAfterApproval {
-                plans[id]?.stage = .pending(notBefore: date)
+            guard case .pending(let notBefore) = plan.stage, notBefore > date,
+                  let setback = plan.lastSetback, setback != .keychain, setback != .failedAfterApproval else {
+                continue
             }
+            let recent = plan.earlyRetries.filter { date.timeIntervalSince($0) < 3600 }
+            guard recent.count < Self.earlyRetriesPerHour else {
+                continue
+            }
+            let floor = plan.lastAttemptAt.map { $0.addingTimeInterval(Self.earlyRetrySpacing) } ?? date
+            let due = max(date, floor)
+            guard due < notBefore else {
+                continue
+            }
+            plans[id]?.earlyRetries = recent + [date]
+            plans[id]?.stage = .pending(notBefore: due)
         }
     }
 
