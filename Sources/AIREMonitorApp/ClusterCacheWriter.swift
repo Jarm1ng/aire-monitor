@@ -47,8 +47,8 @@ final class ClusterCacheWriter: @unchecked Sendable {
         perform(.snapshot) { try cache.saveLatestSnapshot(snapshot) }
     }
 
-    func appendHistory(_ point: TrendPoint, to cache: SnapshotCache) {
-        perform(.history) { try cache.appendHistory(point) }
+    func appendHistory(_ points: [TrendPoint], to cache: SnapshotCache) {
+        perform(.history) { try cache.appendHistory(points) }
     }
 
     func rewriteHistory(_ points: [TrendPoint], to cache: SnapshotCache) {

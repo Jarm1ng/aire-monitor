@@ -726,6 +726,20 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("Before the Mac sleeps, the trend points waiting in memory are written")
+    func historyWrittenBeforeSleep() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        let log = h.root.clusterDirectory(.aire).appendingPathComponent("snapshot_history.jsonl").path
+        h.session(.aire).flushCacheWrites()
+        #expect(!FileManager.default.fileExists(atPath: log), "the startup probe's point waits")
+        h.model.systemWillSleep()
+        h.session(.aire).flushCacheWrites()
+        #expect(FileManager.default.fileExists(atPath: log))
+        h.model.systemDidWake()
+    }
+
     @Test("Signing in while away keeps sharing on: on with the mode, and locked on meanwhile")
     func sharingLocked() throws {
         let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))

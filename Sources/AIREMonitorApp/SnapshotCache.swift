@@ -238,19 +238,27 @@ struct SnapshotCache: Sendable {
         loadHistoryLog().points
     }
 
-    /// Appends one point as one line: O(1) per refresh, where the old
-    /// format re-read, re-encoded and atomically rewrote ~600 KB every 10 s.
-    func appendHistory(_ point: TrendPoint) throws {
-        var line = try JSONEncoder.compact.encode(point)
-        line.append(UInt8(ascii: "\n"))
+    /// Appends points as lines, in one write: where the old format re-read,
+    /// re-encoded and atomically rewrote ~600 KB every 10 s. Every write
+    /// costs a disk page (16 KB) however short, so the session hands over a
+    /// minute of points at a time (`ClusterSession.flushHistory`).
+    func appendHistory(_ points: [TrendPoint]) throws {
+        guard !points.isEmpty else {
+            return
+        }
+        var lines = Data()
+        for point in points {
+            lines.append(try JSONEncoder.compact.encode(point))
+            lines.append(UInt8(ascii: "\n"))
+        }
         guard FileManager.default.fileExists(atPath: historyLogURL.path) else {
-            try JSONFile.writeData(line, to: historyLogURL)
+            try JSONFile.writeData(lines, to: historyLogURL)
             return
         }
         let handle = try FileHandle(forWritingTo: historyLogURL)
         defer { try? handle.close() }
         try handle.seekToEnd()
-        try handle.write(contentsOf: line)
+        try handle.write(contentsOf: lines)
     }
 
     /// Replaces the log with exactly `points` (atomically) and completes a

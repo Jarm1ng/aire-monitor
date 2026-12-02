@@ -33,9 +33,11 @@ struct SessionTests {
         #expect(try lease.widgetOwnership(at: harness.clock.now) == .live(refreshInterval: HPCDefaults.refreshInterval))
 
         // The snapshot is compact (rewritten every refresh) and the history
-        // is a one-line-per-point log.
+        // is a one-line-per-point log (written a minute at a time).
         let snapshotJSON = try harness.root.contents(of: ".runtime/clusters/aire/latest_snapshot.json")
         #expect(!snapshotJSON.contains("\n  "))
+        harness.session.flushHistory()
+        harness.session.flushCacheWrites()
         let historyLog = try harness.root.contents(of: ".runtime/clusters/aire/snapshot_history.jsonl")
         #expect(historyLog.split(separator: "\n").count == 1)
         #expect(!harness.root.exists(".runtime/clusters/aire/snapshot_history.json"))
@@ -81,6 +83,109 @@ struct SessionTests {
         harness.clock.advance(1)
         harness.session.writeAppState(heartbeat: true)
         #expect(try writtenAt() != beforeHeartbeat)
+    }
+
+    private static func stamp(_ date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
+    }
+
+    /// The points in the history log on disk.
+    private static func loggedPoints(_ harness: SessionHarness, root: TemporaryProjectRoot? = nil) -> [String] {
+        harness.session.flushCacheWrites()
+        let path = (root ?? harness.root).clusterDirectory(.aire).appendingPathComponent("snapshot_history.jsonl")
+        guard let text = try? String(contentsOf: path, encoding: .utf8) else {
+            return []
+        }
+        return text.split(separator: "\n").compactMap { line in
+            try? JSONDecoder().decode(TrendPoint.self, from: Data(line.utf8)).collectedAt
+        }
+    }
+
+    /// A successful refresh 10 s later on the test clock: one more point,
+    /// dated as far after the first probe's (2026-10-13T12:00:00Z).
+    private static func refreshLater(_ harness: SessionHarness) async throws {
+        harness.clock.advance(10)
+        let offset = harness.clock.now.timeIntervalSince(TestClock().now)
+        let first = try #require(ISO8601DateFormatter().date(from: "2026-10-13T12:00:00Z"))
+        harness.backend.setFallback(.success(makeSnapshot(collectedAt: stamp(first.addingTimeInterval(offset)))))
+        try await harness.tick()
+    }
+
+    @Test("Trend points wait in memory and reach the log a minute at a time, never later")
+    func historyWrittenAMinuteAtATime() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        #expect(harness.session.history.count == 1)
+        #expect(Self.loggedPoints(harness).isEmpty, "the first point waits too")
+        for _ in 1...5 {
+            try await Self.refreshLater(harness)
+        }
+        #expect(harness.session.history.count == 6)
+        #expect(Self.loggedPoints(harness).isEmpty, "the oldest has waited 50 s, and the next refresh is due at 60 s")
+        try await Self.refreshLater(harness)
+        #expect(Self.loggedPoints(harness).count == 7, "written once the oldest has waited a minute")
+        for _ in 1...6 {
+            try await Self.refreshLater(harness)
+        }
+        #expect(Self.loggedPoints(harness).count == 7)
+        try await Self.refreshLater(harness)
+        // Each point once, in order: the log is exactly what is in memory.
+        #expect(Self.loggedPoints(harness) == harness.session.history.map(\.collectedAt))
+        #expect(harness.session.history.count == 14)
+    }
+
+    @Test("Points waiting in memory are written as soon as refreshing stops succeeding: a failure, a drop, a pause, a switch-off")
+    func historyWrittenWhenRefreshingStops() async throws {
+        let stops: [(String, (SessionHarness) async throws -> Void)] = [
+            ("a failed refresh", { harness in
+                harness.backend.setFallback(.failure(MonitorError.processFailed("Command failed with exit 255: snapshot collection")))
+                harness.clock.advance(10)
+                try await harness.tick()
+            }),
+            ("a drop", { harness in
+                harness.backend.setFallback(.failure(MonitorError.processFailed("connection lost: SSH control master is not running (log in again from the app)")))
+                harness.clock.advance(10)
+                try await harness.tick()
+            }),
+            ("a pause", { harness in harness.session.pauseMonitoring() }),
+            ("a switch-off", { harness in harness.session.isEnabled = false })
+        ]
+        for (name, stop) in stops {
+            let harness = try SessionHarness()
+            try await harness.startAndSettle()
+            try await Self.refreshLater(harness)
+            #expect(Self.loggedPoints(harness).isEmpty, "\(name): waiting")
+            try await stop(harness)
+            #expect(Self.loggedPoints(harness) == harness.session.history.map(\.collectedAt), "\(name): written")
+            #expect(Self.loggedPoints(harness).count == 2, "\(name)")
+        }
+    }
+
+    @Test("Quit writes the points still waiting")
+    func historyWrittenAtQuit() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        try await Self.refreshLater(harness)
+        harness.session.prepareForTermination()
+        #expect(Self.loggedPoints(harness).count == 2)
+    }
+
+    @Test("Before another project root's log is read, the points waiting go to the old root's")
+    func historyWrittenBeforeRootChange() async throws {
+        let harness = try SessionHarness()
+        try await harness.startAndSettle()
+        try await Self.refreshLater(harness)
+        let newRoot = try TemporaryProjectRoot()
+        defer { newRoot.remove() }
+        let oldRoot = harness.root.path
+        harness.host.signInConfiguration.projectRoot = newRoot.path
+        harness.session.projectRootDidChange(from: oldRoot)
+        #expect(Self.loggedPoints(harness).count == 2, "the old root keeps what it collected")
+        #expect(Self.loggedPoints(harness, root: newRoot).count == 2, "the new root starts from the points in memory")
+        try await Self.refreshLater(harness)
+        harness.session.flushHistory()
+        #expect(Self.loggedPoints(harness).count == 2, "later points go to the new root only")
+        #expect(Self.loggedPoints(harness, root: newRoot).count == 3)
     }
 
     @Test("Three transport failures sign out, with the backoff doubling on the way")

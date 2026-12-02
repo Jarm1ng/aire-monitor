@@ -191,6 +191,7 @@ final class ClusterSession: ObservableObject, Identifiable {
                 // Not signed in: the next sign-in (or probe) uses whatever
                 // the form says now.
                 activeConnection = nil
+                flushHistory()
             }
             writeAppState()
         }
@@ -326,8 +327,22 @@ final class ClusterSession: ObservableObject, Identifiable {
     private var historyTimestamps = Set<String>()
     /// `history.count` after the last `HistoryRetention` pass.
     private var historyCountAfterRetention = 0
-    /// Lines in snapshot_history.jsonl; compaction rewrites it to `history`.
+    /// Lines in snapshot_history.jsonl, counting the points still to be
+    /// written; compaction rewrites it to `history`.
     private var historyLinesInLog = 0
+    /// Trend points in `history` not yet in the log, and when the oldest
+    /// was taken. A line is ~280 bytes, but every write costs a disk page
+    /// (16 KB), so points are written together (`flushHistory`): once the
+    /// oldest would otherwise wait more than `historyWriteDelay` by the next
+    /// refresh, when refreshing stops succeeding (a failed refresh, a drop,
+    /// a pause, a switch-off), before the Mac sleeps, at quit, and before
+    /// the log is read for another project root. Charts read `history` in
+    /// memory, so nothing on screen waits; a crash loses at most a minute of
+    /// trend points.
+    private var unwrittenHistory: [TrendPoint] = []
+    private var unwrittenHistorySince: Date?
+    /// The longest a trend point waits in memory.
+    static let historyWriteDelay: TimeInterval = 60
     /// The last identity this session was live under, kept after a drop:
     /// the identity an automatic sign-in may sign in again, the master the
     /// sharing pass keeps offering, and the one a later sign-in under
@@ -621,6 +636,9 @@ final class ClusterSession: ObservableObject, Identifiable {
         guard hasStarted else {
             return
         }
+        // The points still in memory belong to the old root's log, before
+        // the new one is read.
+        flushHistory(to: SnapshotCache(projectRoot: oldRoot, clusterID: profile.id))
         cacheWriter.removeAppStateNow(from: SnapshotCache(projectRoot: oldRoot, clusterID: profile.id))
         let cache = self.cache
         let log = cache.loadHistoryLog()
@@ -674,7 +692,11 @@ final class ClusterSession: ObservableObject, Identifiable {
         }
         let retained = HistoryRetention.retained(history)
         if historyLinesInLog > retained.count {
+            // Every point, the unwritten ones too.
+            forgetUnwrittenHistory()
             cacheWriter.rewriteHistory(retained, to: cache)
+        } else {
+            flushHistory(to: cache)
         }
         // Both synchronous: they wait for every write queued above.
         if isPaused || !isEnabled {
@@ -754,6 +776,7 @@ final class ClusterSession: ObservableObject, Identifiable {
     }
 
     private func suspendAfterDisable() {
+        flushHistory()
         stopBackgroundRefresh()
         stopWatchingMaster()
         refreshGeneration += 1
@@ -1735,6 +1758,10 @@ final class ClusterSession: ObservableObject, Identifiable {
         Log.refresh.info(
             "\(self.id.rawValue, privacy: .public): \(reason.rawValue, privacy: .public) refresh \(outcome, privacy: .public) in \(duration, format: .fixed(precision: 1), privacy: .public)s (storage \(requestedStorage ? "requested" : "skipped", privacy: .public)); failures \(self.consecutiveFailedRefreshes, privacy: .public), next in \(Int(self.currentRefreshInterval), privacy: .public)s"
         )
+        if outcome != "ok" {
+            // The next point may be a while: what is waiting goes now.
+            flushHistory()
+        }
         startBackgroundRefresh()
         writeAppState()
         host?.sessionCompletedRefresh(self)
@@ -2123,11 +2150,34 @@ final class ClusterSession: ObservableObject, Identifiable {
         history = updated
         historyLinesInLog += 1
         if historyLinesInLog > updated.count + SnapshotCache.historyCompactionSlack {
+            // The rewrite holds every point, the unwritten ones too.
+            forgetUnwrittenHistory()
             cacheWriter.rewriteHistory(updated, to: cache)
             historyLinesInLog = updated.count
         } else {
-            cacheWriter.appendHistory(point, to: cache)
+            unwrittenHistory.append(point)
+            let since = unwrittenHistorySince ?? now()
+            unwrittenHistorySince = since
+            if now().timeIntervalSince(since) + currentRefreshInterval > Self.historyWriteDelay {
+                flushHistory(to: cache)
+            }
         }
+    }
+
+    /// Writes the trend points still in memory to the log (of `cache`, or
+    /// this session's): called before sleep, and wherever refreshing stops
+    /// succeeding or the log is about to be read or left behind.
+    func flushHistory(to cache: SnapshotCache? = nil) {
+        guard !unwrittenHistory.isEmpty else {
+            return
+        }
+        cacheWriter.appendHistory(unwrittenHistory, to: cache ?? self.cache)
+        forgetUnwrittenHistory()
+    }
+
+    private func forgetUnwrittenHistory() {
+        unwrittenHistory = []
+        unwrittenHistorySince = nil
     }
 
     // MARK: - Job events
@@ -2219,6 +2269,7 @@ final class ClusterSession: ObservableObject, Identifiable {
             return
         }
         isPaused = true
+        flushHistory()
         stopBackgroundRefresh()
         refreshGeneration += 1
         refreshTask?.cancel()

@@ -2595,6 +2595,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// reached Duo by then counts as interrupted.
     func systemWillSleep() {
         isSystemAwake = false
+        // Trend points waiting in memory reach the disk before the Mac
+        // sleeps (it may not wake).
+        for session in sessions {
+            session.flushHistory()
+        }
         if automaticSignInSince != nil {
             sleptDuringAutomaticAttempt = true
         }

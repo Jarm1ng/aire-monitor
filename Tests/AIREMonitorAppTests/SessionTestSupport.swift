@@ -366,7 +366,7 @@ extension SnapshotCache {
         if log.needsCompaction || log.lineCount + 1 > history.count + Self.historyCompactionSlack {
             try rewriteHistory(history)
         } else {
-            try appendHistory(point)
+            try appendHistory([point])
         }
         return history
     }

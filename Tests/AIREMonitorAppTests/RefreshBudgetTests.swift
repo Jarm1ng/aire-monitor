@@ -90,10 +90,12 @@ struct RefreshBudgetTests {
         #expect(aire.session.snapshot?.collectedAt == "2026-10-13T12:00:20Z")
     }
 
-    @Test("History grows by one appended line per new point, never by rewriting")
+    @Test("History grows by appended lines, one per new point, never by rewriting")
     func historyAppends() async throws {
         let harness = try SessionHarness()
         try await harness.startAndSettle()
+        // Points reach the log a minute at a time; write the first now.
+        harness.session.flushHistory()
         harness.session.flushCacheWrites()
         let url = harness.cache.historyLogURL
         let inode = try #require(fileInode(url))
@@ -105,6 +107,7 @@ struct RefreshBudgetTests {
         }
         // The same collection time again adds nothing.
         try await harness.tick()
+        harness.session.flushHistory()
         harness.session.flushCacheWrites()
 
         #expect(fileInode(url) == inode, "appended in place, not atomically replaced")
@@ -155,6 +158,7 @@ struct RefreshBudgetTests {
         })
 
         try await harness.startAndSettle()
+        harness.session.flushHistory()
         harness.session.flushCacheWrites()
         // Thinned on load, and the log compacted to match before the
         // refresh's point was appended.
@@ -173,6 +177,7 @@ struct RefreshBudgetTests {
         #expect(timeline.slice(.day, now: now).gapCount == 0)
         #expect(timeline.slice(.sixHours, now: now).coveredSpan > 6 * 3600 - 60)
 
+        harness.session.flushHistory()
         harness.session.flushCacheWrites()
         #expect(harness.cache.loadHistoryLog().points == HistoryRetention.retained(history))
         // Quitting compacts the log to exactly the points retention keeps.
