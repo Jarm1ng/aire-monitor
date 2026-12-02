@@ -75,6 +75,24 @@ Other per-host knobs (one word or number in <HPC_FAKE_HOME>/<knob>/<host>):
   password_delay  seconds before the server asks for the password (a slow
                or silent server)
 
+Global knobs (a file in <HPC_FAKE_HOME>, its content ignored):
+
+  broken_config  every NEW ssh invocation fails the way OpenSSH does on a
+                 bad ~/.ssh/config, before it reads any socket: two lines
+                 "<home>/.ssh/config: line 3: Bad configuration option: ..."
+                 and exit 255. Running masters (and their proxies) carry on.
+  check_hang     `-O check` never answers (until killed), like a mux socket
+                 whose master is too busy to reply.
+  log_quiet      ~/.ssh/config says "LogLevel QUIET": a failed `-O check`
+                 prints nothing unless its own command line sets LogLevel
+                 (the first value ssh obtains wins, and the command line
+                 comes first). "Master running (pid=N)" is printed either
+                 way, as ssh prints it directly, not through its log.
+
+A master whose state has "survive_socket_loss": true keeps running after its
+control socket file is deleted, as a real OpenSSH master does when someone
+removes its socket.
+
 pam_duo is free to treat an EMPTY answer to its menu as "use the default
 factor"; the fake assumes the worst and sends another push for it, so a
 script that merely refuses a repeated Duo prompt (instead of ending ssh)
@@ -181,6 +199,11 @@ def pid_alive(pid):
         return True
     except (OSError, TypeError, ValueError):
         return False
+
+
+def global_knob(name):
+    """A global test knob: the file <HPC_FAKE_HOME>/<name> exists."""
+    return bool(HOME) and os.path.exists(os.path.join(HOME, name))
 
 
 def master_alive(control_path):
@@ -554,10 +577,15 @@ def do_control_command(a):
     cp = a.control_path
     cmd = a.control_cmd
     if cmd == "check":
+        if global_knob("check_hang"):
+            while True:
+                time.sleep(1)
         if master_alive(cp):
             st = read_state(cp)
             sys.stderr.write("Master running (pid=%d)\r\n" % int(st["pid"]))
             return 0
+        if global_knob("log_quiet") and a.options.get("LogLevel", "QUIET").upper() in ("QUIET", "FATAL"):
+            return 255
         if cp and os.path.exists(cp):
             # Socket file left behind by a master that died without cleanup.
             sys.stderr.write("Control socket connect(%s): Connection refused\r\n" % cp)
@@ -883,9 +911,9 @@ def run_master_loop(argv):
 
     try:
         while running["go"]:
-            if not cp or not os.path.exists(cp):
+            st = read_state(cp) if cp else None
+            if not cp or (not os.path.exists(cp) and not (st and st.get("survive_socket_loss"))):
                 break
-            st = read_state(cp)
             if not st or int(st.get("pid", -1)) != os.getpid():
                 break
             if jump_pid is not None and not pid_alive(jump_pid):
@@ -909,6 +937,12 @@ REEXEC_MARK = "--__as_ssh__"
 def main(argv):
     if argv and argv[0] == REEXEC_MARK:
         argv = argv[1:]
+    elif "--__master__" not in argv and global_knob("broken_config"):
+        log_invocation(argv)
+        config = os.path.join(HOME, ".ssh", "config")
+        sys.stderr.write("%s: line 3: Bad configuration option: controlpersistt\r\n" % config)
+        sys.stderr.write("%s: terminating, 1 bad configuration options\r\n" % config)
+        return 255
     else:
         a = parse_args(argv)
         if a.control_master == "yes" and not a.master_mode and not a.control_cmd:

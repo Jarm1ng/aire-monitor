@@ -92,6 +92,11 @@ enum MonitorError: LocalizedError {
     /// terminals — so only the confirmed Reconnect may replace it. No
     /// password was sent.
     case existingSessionUnresponsive(String)
+    /// The target starter exited 5 on an automatic sign-in
+    /// (HPC_KEEP_LIVE_MASTERS=1): the cluster's existing master could not
+    /// be checked (not proven gone), so it was left running. No password
+    /// was sent.
+    case existingSessionUnchecked(String)
     case invalidJSON(String)
 
     var errorDescription: String? {
@@ -101,7 +106,7 @@ enum MonitorError: LocalizedError {
         case .processFailed(let message), .passwordRejected(let message),
              .passwordExpired(let message), .jumpHostFailed(let message),
              .loginTimedOut(let message), .duoNotApproved(let message),
-             .existingSessionUnresponsive(let message):
+             .existingSessionUnresponsive(let message), .existingSessionUnchecked(let message):
             return message
         case .invalidJSON(let message):
             return "Could not parse snapshot JSON: \(message)"
@@ -425,7 +430,7 @@ struct MonitorService: Sendable {
         password: String,
         forceReplace: Bool = false,
         renewJumpHost: Bool = false,
-        keepLiveJumpMaster: Bool = false,
+        keepLiveMasters: Bool = false,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws -> LoginResult {
         try requireFile("\(settings.projectRoot)/\(Self.targetStarterScript)")
@@ -434,9 +439,10 @@ struct MonitorService: Sendable {
         var environment = helperEnvironment(settings: settings)
         environment["HPC_FORCE_RELOGIN"] = forceReplace ? "1" : "0"
         environment["HPC_RENEW_JUMP_HOST"] = renewJumpHost && settings.useJumpHost ? "1" : "0"
-        // An older login script ignores it (and may then replace a jump
-        // master that answers but carries no traffic, as before).
-        environment["HPC_KEEP_LIVE_JUMP"] = keepLiveJumpMaster && settings.useJumpHost ? "1" : "0"
+        // Automatic sign-ins: both legs replace a master only once it is
+        // proven gone, and leave anything else running (exit 5) before
+        // the password is handed over. Older scripts ignore it.
+        environment["HPC_KEEP_LIVE_MASTERS"] = keepLiveMasters ? "1" : "0"
         // Each leg ends with one "HPC-DUO:" line saying whether it asked
         // Duo for a push and how that ended (see `DuoPush`). Helpers from
         // before it existed ignore the variable.
@@ -589,8 +595,12 @@ struct MonitorService: Sendable {
     ) -> MonitorError {
         if exitCode == existingSessionUnresponsiveExitCode {
             if isJumpLeg {
-                // Only with HPC_KEEP_LIVE_JUMP=1 (automatic sign-ins).
+                // Only with HPC_KEEP_LIVE_MASTERS=1 (automatic sign-ins).
                 return .jumpHostFailed(sharedJumpSessionKeptExplanation(message, jumpHost: clusterName))
+            }
+            if message.contains(uncheckedSessionMarker) {
+                // Only with HPC_KEEP_LIVE_MASTERS=1 (automatic sign-ins).
+                return .existingSessionUnchecked(uncheckedSessionExplanation(message, clusterName: clusterName))
             }
             return .existingSessionUnresponsive(
                 existingSessionUnresponsiveExplanation(message, clusterName: clusterName)
@@ -629,14 +639,41 @@ struct MonitorService: Sendable {
         return raw.isEmpty ? prefix : "\(prefix)\n\nRaw SSH output:\n\(raw)"
     }
 
-    /// The jump leg's exit 5 (HPC_KEEP_LIVE_JUMP=1): the shared rash
-    /// session answers on its socket but carried no traffic, and was left
-    /// running because other clusters may ride on it.
+    /// The jump leg's exit 5 (HPC_KEEP_LIVE_MASTERS=1): the shared rash
+    /// session was not proven gone, and was left running because other
+    /// clusters may ride on it. Either it answers on its socket but carried
+    /// no traffic, or its socket could not be checked (the helper says
+    /// which).
     static func sharedJumpSessionKeptExplanation(_ rawMessage: String, jumpHost: String) -> String {
-        let prefix = """
-        The shared \(jumpHost) session still answers on this Mac but did not pass traffic, so it was left running: other clusters may be using it.
+        let prefix: String
+        if rawMessage.contains(uncheckedSessionMarker) {
+            prefix = """
+            The shared \(jumpHost) session could not be checked on this Mac, so it was left running: other clusters may be using it.
 
-        Nothing was closed and no password was sent. A dead connection closes by itself within about five minutes, and the next try then signs in normally.
+            The local check of its socket failed for a reason other than the session being gone (the raw output below says why). An automatic sign-in replaces a session only once it is proven gone, so nothing was closed and no password was sent. The next try looks again.
+            """
+        } else {
+            prefix = """
+            The shared \(jumpHost) session still answers on this Mac but did not pass traffic, so it was left running: other clusters may be using it.
+
+            Nothing was closed and no password was sent. A dead connection closes by itself within about five minutes, and the next try then signs in normally.
+            """
+        }
+        let raw = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? prefix : "\(prefix)\n\nRaw SSH output:\n\(raw)"
+    }
+
+    /// The words both helpers use, on an automatic sign-in's exit 5, for a
+    /// master whose socket could not be checked (not proven gone).
+    static let uncheckedSessionMarker = "could not be checked"
+
+    /// The target starter's exit 5 on an automatic sign-in when the
+    /// cluster's existing master could not be checked.
+    static func uncheckedSessionExplanation(_ rawMessage: String, clusterName: String) -> String {
+        let prefix = """
+        The existing \(clusterName) session could not be checked, so it was left running.
+
+        The local check of its socket failed for a reason other than the session being gone (the raw output below says why), or a process that is its master still runs. An automatic sign-in replaces a session only once it is proven gone, so nothing on it was closed and no password was sent. The next try looks again.
         """
         let raw = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         return raw.isEmpty ? prefix : "\(prefix)\n\nRaw SSH output:\n\(raw)"
@@ -850,13 +887,112 @@ struct MonitorService: Sendable {
         return pid
     }
 
-    /// True when `ssh -O check` finds a usable master for this identity.
-    func isMasterAlive(settings: ConnectionSettings) async -> Bool {
+    static let sshCommonScript = "scripts/hpc_ssh_common.zsh"
+
+    /// What this identity's master is (`MasterState`), from this Mac alone.
+    /// The check is the scripts' own local `ssh -O check`, which reads the
+    /// user's ssh configuration as they do, so both see the same thing
+    /// (`LogLevel=ERROR`, as theirs: ssh's socket error is printed even
+    /// under a configured `LogLevel QUIET`). It
+    /// answers: `answers`. It failed: `gone` only when it ran to its end
+    /// with ssh's own failure (255), the socket file is missing or ssh's
+    /// words say nothing listens on it, and no running process is that
+    /// socket's master (`hpc_master_process_state`, the scripts' rule).
+    /// Anything else, a timeout included, is `unknown`.
+    func masterState(settings: ConnectionSettings) async -> MasterState {
+        let check: ProcessResult
         do {
-            try await requireLiveMaster(settings: settings)
-            return true
+            check = try await runProcess(
+                executable: "/usr/bin/ssh",
+                arguments: ["-o", "LogLevel=ERROR", "-S", settings.controlPath, "-O", "check", settings.hostname],
+                currentDirectory: settings.projectRoot,
+                environment: Self.childEnvironment(),
+                stdin: nil,
+                timeout: 5
+            )
         } catch {
+            return .unknown("the check could not run (\(error.localizedDescription))")
+        }
+        if check.exitCode == 0 {
+            return .answers
+        }
+        if check.exitCode == Self.processTimedOutExitCode {
+            return .unknown("the check did not answer within 5 s")
+        }
+        let output = check.stderr + "\n" + check.stdout
+        guard Self.checkSaysNothingListens(
+            output: output,
+            exitCode: check.exitCode,
+            socketPresent: Self.pathPresent(settings.controlPath)
+        ) else {
+            return .unknown(Self.checkFailureSummary(output, exitCode: check.exitCode))
+        }
+        return await masterProcessState(
+            commonScript: "\(settings.projectRoot)/\(Self.sshCommonScript)",
+            controlPath: settings.controlPath,
+            currentDirectory: settings.projectRoot
+        )
+    }
+
+    /// Part (a) of "proven gone" for a check that ran to its end: ssh itself
+    /// failed (255, its status for every error of its own), and either the
+    /// socket file is not there at all, or ssh's words say nothing listens
+    /// on it. ssh prints those words only after it has read its
+    /// configuration and tried the socket.
+    static func checkSaysNothingListens(output: String, exitCode: Int32, socketPresent: Bool) -> Bool {
+        guard exitCode == 255 else {
             return false
+        }
+        if !socketPresent {
+            return true
+        }
+        return output.range(
+            of: #"Control socket connect\(.*\): (No such file or directory|Connection refused)"#,
+            options: .regularExpression
+        ) != nil
+    }
+
+    /// Whether anything (a socket, a file, a dangling link) is at `path`.
+    static func pathPresent(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0
+    }
+
+    /// The first line a failed check printed, for the log.
+    static func checkFailureSummary(_ output: String, exitCode: Int32) -> String {
+        let line = output
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        return line.map { String($0.prefix(200)) } ?? "the check failed with exit \(exitCode)"
+    }
+
+    /// Part (b) of "proven gone": one look at the processes, by the rule
+    /// the scripts use (`hpc_master_process_state` in `commonScript`), for
+    /// any that is `controlPath`'s master. Its exit status: 0 none, 1 one
+    /// is, 2 cannot tell; anything else (an older file without it) cannot
+    /// tell either.
+    func masterProcessState(commonScript: String, controlPath: String, currentDirectory: String) async -> MasterState {
+        guard FileManager.default.isReadableFile(atPath: commonScript) else {
+            return .unknown("\(Self.sshCommonScript) is missing, so the processes could not be checked")
+        }
+        guard let result = try? await runProcess(
+            executable: "/bin/zsh",
+            arguments: ["-f", "-c", #"source "$1" && hpc_master_process_state "$2""#, "hpc-master-state", commonScript, controlPath],
+            currentDirectory: currentDirectory,
+            environment: Self.childEnvironment(),
+            stdin: nil,
+            timeout: 10
+        ) else {
+            return .unknown("the processes could not be checked")
+        }
+        switch result.exitCode {
+        case 0:
+            return .gone
+        case 1:
+            return .unknown("its socket is gone, but a process that is its master still runs")
+        default:
+            return .unknown("the processes could not be checked (exit \(result.exitCode))")
         }
     }
 

@@ -213,7 +213,7 @@ struct AutoReconnectModelTests {
         let call = try #require(h.backend(.aire).loginCalls.first)
         #expect(call.password == ReconnectHarness.saved)
         #expect(!call.forceReplace, "an automatic sign-in only ever reuses or signs in; it never replaces a master")
-        #expect(h.backend(.aire).keepLiveJumpMasterCalls == [true], "nor closes a shared rash master that still answers")
+        #expect(h.backend(.aire).keepLiveMastersCalls == [true], "nor closes a master, its own or the shared rash one, that is not proven gone")
         #expect(h.model.password == "typed-but-never-sent")
         try await waitUntil("drop cleared") { h.model.lastDrops[.aire] == nil }
         #expect(h.backend(.aire).masterChecks >= 1, "the old master's socket was checked first")
@@ -248,6 +248,52 @@ struct AutoReconnectModelTests {
         h.clock.advance(31)
         h.model.considerAutomaticSignIn()
         try await waitUntil("signed in once it closed") { h.backend(.aire).loginCalls.count == 1 }
+    }
+
+    @Test("An old master that cannot be told gone is never signed in over: no password read, looked at again")
+    func oldMasterUnchecked() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        // Every check fails the way a broken ~/.ssh/config makes it fail.
+        h.backend(.aire).setMasterState(.unknown("config: line 3: Bad configuration option: controlpersistt"))
+        let reads = h.credentials.reads.count
+        try await h.drop(.aire)
+        await settle()
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        #expect(h.credentials.reads.count == reads, "the saved password is not read for a master that may be live")
+        #expect(h.model.reconnectNext(for: .aire) == .oldSessionUnchecked)
+        #expect(h.model.autoReconnect.plan(of: .aire)?.attempts == 0)
+        // Still unknown 30 s later: looked at again, still nothing.
+        let checks = h.backend(.aire).masterChecks
+        h.clock.advance(31)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("looked at again") { h.backend(.aire).masterChecks > checks }
+        await settle()
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        #expect(h.model.reconnectNext(for: .aire) == .oldSessionUnchecked)
+        // Proven gone: signed in, with every master that is not proven gone
+        // left alone by the helpers too.
+        h.backend(.aire).setMasterState(.gone)
+        h.clock.advance(31)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("signed in once proven gone") { h.backend(.aire).loginCalls.count == 1 }
+        #expect(h.backend(.aire).keepLiveMastersCalls == [true])
+    }
+
+    @Test("An old master that answers wins over one that cannot be told: either way nothing is signed in over")
+    func ownMasterStateCombines() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        for (state, expected) in [
+            (MasterState.answers, MasterState.answers),
+            (.unknown("timed out"), .unknown("timed out")),
+            (.gone, .gone),
+        ] {
+            h.backend(.aire).setMasterState(state)
+            #expect(await h.session(.aire).ownMasterState() == expected)
+        }
     }
 
     @Test("While away: a drop in quiet hours waits until they end, and the notification says when")

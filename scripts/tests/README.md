@@ -50,6 +50,15 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
     slow or silent server).
   - `kbdint_only` — a wrong password gets no second prompt, just
     "Permission denied" (what AIRE, Calder and rash really do).
+  Global knobs (a file `<work dir>/<knob>`, content ignored):
+  - `broken_config` — every new ssh fails the way OpenSSH does on a bad
+    `~/.ssh/config`, before it reads any socket (*"Bad configuration
+    option"*, exit 255); running masters carry on.
+  - `check_hang` — `-O check` never answers.
+  - `log_quiet` — `~/.ssh/config` says `LogLevel QUIET`: a failed `-O check`
+    prints nothing unless its own command line sets `LogLevel`.
+  A master whose state has `"survive_socket_loss": true` keeps running after
+  its socket file is deleted, as a real OpenSSH master does.
 - `test_snapshot.py` — the collector's unit tests: the parsers, the
   generated remote script run under `sh`, `dash`, `bash` and `zsh` against
   stub Slurm/df/quota/lfs commands, and whole collections through a stub
@@ -62,7 +71,7 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
   `MonitorService` does (expect jump leg with `HPC_SKIP_TARGET=1`, then
   `hpc_start_target_master.zsh`; `hpc_stop_master.zsh` to sign out; password
   on stdin; one control socket per cluster *and route*) and checks scenarios
-  S1–S16 and S18–S20. `python3 scripts/tests/test_login_flow.py S13 S19`
+  S1–S16 and S18–S21. `python3 scripts/tests/test_login_flow.py S13 S19`
   runs a subset (S10 needs the shared jump master S1 and S3 build, so run it
   as `S1 S3 S10`).
 
@@ -141,4 +150,5 @@ sent it, never after a sign-in that merely reused open sessions.
 | S16 | Every ssh the scripts ran: no master with a remote command, every ProxyCommand hardened (BatchMode, no key/GSSAPI/password/kbd-int, ConnectTimeout, `ControlMaster=no`), nothing with `ControlMaster=auto`; the collector still sets `ControlMaster=no` and `BatchMode=yes`. |
 | S18 | Renew all on the rash route: with `HPC_RENEW_JUMP_HOST=1` the first cluster's jump leg replaces a **healthy** jump master (it says so, the old jump pid dies, exactly one rash push), and the clusters then sign in again through the new one (one push each, no further rash push); without the flag a healthy jump master is reused. |
 | S19 | With `HPC_REPORT_DUO=1`, both legs end with exactly one `HPC-DUO:` line: `declined` for a denied push, `unanswered` for an expired push, a connection closed mid-wait and a push nobody answers before `HPC_TIMEOUT`, `unknown` when pam_duo asks once and only "Permission denied" comes back, `none` for a silent server, a wrong password and a reused master, `approved` for a fresh sign-in; on both legs, one push each time it says a push was requested and none otherwise. Without the variable there is no such line and the exit codes are the same. askpass records `unknown-prompt` when it refuses a prompt of unknown kind. |
-| S20 | With `HPC_KEEP_LIVE_JUMP=1` (the app's automatic sign-ins) a jump master that answers `-O check` is never closed: a wedged one (passes the check, carries nothing) is left running, the leg exits 5 with `HPC-DUO: none (jump host)` and no push, and `HPC_RENEW_JUMP_HOST=1` does not override it. A missing jump master is signed in as usual (one push), and without the variable the same wedged master is replaced (as in S5). |
+| S20 | With `HPC_KEEP_LIVE_MASTERS=1` (the app's automatic sign-ins) a jump master that answers `-O check` is never closed: a wedged one (passes the check, carries nothing) is left running, the leg exits 5 with `HPC-DUO: none (jump host)` and no push, and `HPC_RENEW_JUMP_HOST=1` does not override it. A missing jump master is signed in as usual (one push), and without the variable the same wedged master is replaced (as in S5). |
+| S21 | With `HPC_KEEP_LIVE_MASTERS=1`, on both legs and both routes, a master is replaced only once it is proven gone (its check failed with ssh's own socket error, or no socket file, and no process is that socket's master). Left running with exit 5, `HPC-DUO: none`, "left running" on stderr, every socket in place, no master-creating ssh (so no password handed to anything) and no push, even with `HPC_FORCE_RELOGIN=1`: an ssh failing every call the way a broken `~/.ssh/config` does; a live master whose socket file was deleted (a plain forced sign-in, as a control, still replaces it); a check that never answers (bounded at 10 s; the jump leg's health check waits 25 s first). A stale socket with no process behind it is replaced as before, one push per leg, also under a configured `LogLevel QUIET` (the checks set `LogLevel=ERROR`), but not while the check fails for another reason. |

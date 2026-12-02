@@ -27,6 +27,16 @@
 #   HPC_FORCE_RELOGIN      "1" replaces this cluster's master even if it still
 #                          works (default: reuse a healthy one, and leave one
 #                          that does not answer end to end running; exit 5)
+#   HPC_KEEP_LIVE_MASTERS  "1" (the app's unattended sign-ins) replaces, or
+#                          cleans up after, this cluster's master ONLY when
+#                          it is proven gone (hpc_master_proven_gone in
+#                          hpc_ssh_common.zsh: its socket absent or refusing
+#                          connections, and no process that is its master).
+#                          Any other failed check (a broken ~/.ssh/config, a
+#                          timeout, a process that may still be its master)
+#                          exits 5 and touches nothing, before any password
+#                          is handed over. It wins over HPC_FORCE_RELOGIN.
+#                          Without it, nothing changes
 #   HPC_REUSE_ONLY         "1" adopts a healthy existing master and otherwise
 #                          exits 4 without touching anything: no password
 #                          needed, no teardown, no Duo. Also retires what
@@ -88,7 +98,9 @@
 #   5    without HPC_FORCE_RELOGIN=1: a master answers on this cluster's
 #        socket, but the read-only check command did not come back through
 #        it within 15 s. It was left running (nothing on it closed, no
-#        password sent, no Duo); HPC_FORCE_RELOGIN=1 replaces it
+#        password sent, no Duo); HPC_FORCE_RELOGIN=1 replaces it.
+#        With HPC_KEEP_LIVE_MASTERS=1 also: the existing master could not be
+#        checked (not proven gone), and was left running the same way
 #   13   the remote host rejected the password (wrong password)
 #   14   the remote host demanded a password change (expired password)
 #   15   the password was accepted but Duo approval was not completed (push
@@ -111,6 +123,11 @@ JUMP_CONTROL_PATH="${HPC_JUMP_CONTROL_PATH:-}"
 DUO_OPTION="${HPC_DUO_OPTION:-1}"
 FORCE_RELOGIN="${HPC_FORCE_RELOGIN:-0}"
 REUSE_ONLY="${HPC_REUSE_ONLY:-0}"
+KEEP_LIVE="${HPC_KEEP_LIVE_MASTERS:-0}"
+if [[ "$KEEP_LIVE" == "1" ]]; then
+  # An unattended sign-in never replaces a master.
+  FORCE_RELOGIN=0
+fi
 AUTH_TIMEOUT="${HPC_TIMEOUT:-150}"
 VERIFY_TIMEOUT="${HPC_VERIFY_TIMEOUT:-90}"
 if [[ "$AUTH_TIMEOUT" != <-> ]] || (( AUTH_TIMEOUT < 1 )); then
@@ -228,8 +245,43 @@ hpc_stop_legacy_keepalives "$CONTROL_PATH" "$legacy_keepalive_pid_path"
 # link also closes itself within about five minutes (ServerAlive 30 s x 10),
 # after which a plain sign-in finds no master and logs in normally.
 # ---------------------------------------------------------------------------
+# With HPC_KEEP_LIVE_MASTERS=1 the check's exit status and own words are
+# kept: they tell "nothing listens there" from "could not check" (see
+# hpc_master_proven_gone), and the check is bounded at 10 s, so a mux socket
+# that never answers cannot hold the sign-in (a check cut off that way ends
+# with 142, never 255, so it never proves anything; one that cannot start
+# ends with 127). LogLevel=ERROR: ssh's socket error is printed even when
+# ~/.ssh/config says LogLevel QUIET.
+check_master() {
+  check_output=""
+  check_status=0
+  if [[ "$KEEP_LIVE" == "1" ]]; then
+    check_output="$(perl -e 'alarm shift; exec @ARGV or exit 127' 10 \
+      "${verify_base[@]}" -o LogLevel=ERROR -O check "$TARGET_HOSTNAME" 2>&1)" || check_status=$?
+  else
+    "${verify_base[@]}" -O check "$TARGET_HOSTNAME" >/dev/null 2>&1 || check_status=$?
+  fi
+}
+
+# HPC_KEEP_LIVE_MASTERS=1 and the last check did not prove the master gone:
+# leave everything as it is (no password has been handed over yet).
+leave_unchecked_master() {
+  local first_line="${${(f)${check_output//$'\r'/}}[1]:-}"
+  if (( check_status == 0 )); then
+    first_line="it answers again"
+  elif (( check_status == 142 )); then
+    first_line="no answer in time"
+  elif [[ -z "$first_line" ]]; then
+    first_line="ssh exited $check_status"
+  fi
+  print -u2 "The existing $TARGET_LABEL session could not be checked ($first_line), so it was left running: nothing on it was closed and no password was sent. An unattended sign-in replaces a session only once it is proven gone."
+  report_duo none
+  exit 5
+}
+
 if [[ "$FORCE_RELOGIN" != "1" || "$REUSE_ONLY" == "1" ]]; then
-  if "${verify_base[@]}" -O check "$TARGET_HOSTNAME" >/dev/null 2>&1; then
+  check_master
+  if (( check_status == 0 )); then
     reuse_output=""
     if reuse_output="$(perl -e 'alarm shift; exec @ARGV' 15 \
           "${verify_base[@]}" "$TARGET_HOSTNAME" "$target_command" 2>/dev/null)" \
@@ -249,6 +301,8 @@ if [[ "$FORCE_RELOGIN" != "1" || "$REUSE_ONLY" == "1" ]]; then
       report_duo none
       exit 5
     fi
+  elif [[ "$KEEP_LIVE" == "1" && "$REUSE_ONLY" != "1" ]] && ! hpc_master_proven_gone "$CONTROL_PATH" "$check_status" "$check_output"; then
+    leave_unchecked_master
   fi
 fi
 
@@ -376,11 +430,22 @@ trap 'stop_auth_ssh; cleanup_secret_handoff; exit 130' INT TERM HUP
 # them to go, so the dying master cannot unlink the replacement's socket.
 # The jump master and other clusters' masters have different control paths
 # and are never matched.
-"${verify_base[@]}" -O exit "$TARGET_HOSTNAME" >/dev/null 2>&1 || true
-rm -f -- "$CONTROL_PATH"
-hpc_stop_master_processes "$CONTROL_PATH" "$pid_path" || true
-if [[ -s "$legacy_pid_path" ]]; then
-  hpc_stop_master_processes "$CONTROL_PATH" "$legacy_pid_path" || true
+if [[ "$KEEP_LIVE" == "1" ]]; then
+  # Proven gone above, so there is nothing to stop: no exit request, no
+  # kill. Only a stale socket file is cleared, after looking once more that
+  # nothing has started listening (or running) there since.
+  check_master
+  if (( check_status == 0 )) || ! hpc_master_proven_gone "$CONTROL_PATH" "$check_status" "$check_output"; then
+    leave_unchecked_master
+  fi
+  rm -f -- "$CONTROL_PATH"
+else
+  "${verify_base[@]}" -O exit "$TARGET_HOSTNAME" >/dev/null 2>&1 || true
+  rm -f -- "$CONTROL_PATH"
+  hpc_stop_master_processes "$CONTROL_PATH" "$pid_path" || true
+  if [[ -s "$legacy_pid_path" ]]; then
+    hpc_stop_master_processes "$CONTROL_PATH" "$legacy_pid_path" || true
+  fi
 fi
 hpc_retire_shared_pid_file "$legacy_pid_path" "$CONTROL_PATH" master
 rm -f -- "$pid_path"

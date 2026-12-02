@@ -1888,9 +1888,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     /// Starts the automatic sign-in of `ids`, after making sure each old
-    /// master is gone: one that still answers on its socket (a dead link
-    /// it has not noticed yet, or a session someone else uses) is left
-    /// alone and looked at again shortly.
+    /// master is proven gone (`MasterState`): one that still answers on its
+    /// socket (a dead link it has not noticed yet, or a session someone
+    /// else uses), or that cannot be told gone (its check failed for
+    /// another reason), is left alone and looked at again shortly, before
+    /// the saved password is read.
     private func startAutomaticSignIn(_ ids: [ClusterID], at now: Date, mode: AutoReconnectPolicy.Mode) {
         for id in ids {
             autoReconnect.attemptStarted(id, at: now)
@@ -1912,12 +1914,16 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     continue
                 }
                 // The identity that dropped as well as the configured one:
-                // a master that still answers is never signed in over.
-                if await session.isAnyOwnMasterAlive() {
+                // only a master proven gone is signed in over.
+                switch await session.ownMasterState() {
+                case .gone:
+                    ready.append(session)
+                case .answers:
                     Log.sharing.info("\(id.rawValue, privacy: .public): the old session still answers; not signing in over it")
                     self.autoReconnect.oldSessionStillOpen(id, at: self.clock())
-                } else {
-                    ready.append(session)
+                case .unknown(let reason):
+                    Log.sharing.info("\(id.rawValue, privacy: .public): the old session could not be checked (\(reason, privacy: .private)); not signing in over it")
+                    self.autoReconnect.oldSessionUnchecked(id, at: self.clock())
                 }
             }
             self.automaticStartTask = nil

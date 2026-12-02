@@ -704,6 +704,28 @@ struct AutoReconnectTransitionTests {
         #expect(policy.nextStep(for: .aire, in: away(t0), isSigningIn: false) == .oldSessionClosing)
     }
 
+    @Test("An old session that cannot be told gone is looked at again, not counted, in both modes")
+    func oldSessionUnchecked() {
+        for mode in [AutoReconnectPolicy.Mode.whilePresent, .alsoWhileAway] {
+            var policy = AutoReconnectPolicy()
+            policy.sessionDropped(.aire, at: t0)
+            policy.attemptStarted(.aire, at: t0)
+            policy.oldSessionUnchecked(.aire, at: t0)
+            let context = mode == .alsoWhileAway ? away(t0) : present(t0)
+            #expect(policy.plan(of: .aire)?.attempts == 0)
+            #expect(policy.plan(of: .aire)?.lastSetback == .oldSessionUnchecked)
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: context) == .blocked(.retryLater(.oldSessionUnchecked), until: t0.addingTimeInterval(30)))
+            #expect(policy.nextStep(for: .aire, in: context, isSigningIn: false) == .oldSessionUnchecked)
+            #expect(policy.budget.unansweredInARow == 0)
+            // Nothing happens to a plan that is not attempting.
+            var idle = AutoReconnectPolicy()
+            idle.sessionDropped(.aire, at: t0)
+            let before = idle
+            idle.oldSessionUnchecked(.aire, at: t0)
+            #expect(idle == before)
+        }
+    }
+
     @Test("A Keychain read that needs the user sends nothing and waits for them")
     func keychain() {
         var policy = AutoReconnectPolicy()
@@ -783,6 +805,7 @@ struct AutoReconnectWordingTests {
             (.whenYouAreBack, "signs in again when you're back"),
             (.whenNetworkReturns, "signs in again when the network is back"),
             (.oldSessionClosing, "signs in again once the old session has closed"),
+            (.oldSessionUnchecked, "the old session could not be checked: looking again shortly"),
             (.quietHoursUntil(at(2026, 12, 2, 8, 0)), "signs in again at 08:00 (quiet hours)"),
             (.nextTry(at(2026, 12, 1, 14, 35), .pushUnanswered), "Duo push not answered, next try 14:35"),
             (.nextTry(at(2026, 12, 1, 14, 35), .noConnection), "could not connect, next try 14:35"),

@@ -2,7 +2,10 @@
 #   hpc_start_target_master.zsh  (starts one cluster's ControlMaster)
 #   hpc_stop_master.zsh          (stops one cluster's ControlMaster)
 #   hpc_ssh_login.expect         (only for the verified kill of a dead jump
-#                                 master, via `zsh -c 'source ...'`)
+#                                 master and hpc_master_process_state, via
+#                                 `zsh -c 'source ...'`)
+# The app sources it the same way for hpc_master_process_state only
+# (MonitorService.masterState).
 #
 # Why one file: the rules for "which process is ours to kill" and the ssh
 # option sets used to be hand-copied into every script, and the copies
@@ -163,12 +166,20 @@ hpc_ps_command() {
 # out of reach.
 # Usage: hpc_is_master_process <pid> <control-path>
 hpc_is_master_process() {
-  local pid="$1" control_path="$2" cmdline first_cp
+  local pid="$1" control_path="$2" cmdline
   [[ "$pid" == <-> ]] || return 1
   (( pid > 1 && pid != $$ )) || return 1
   [[ -n "$control_path" ]] || return 1
   cmdline="$(hpc_ps_command "$pid")"
   [[ -n "$cmdline" ]] || return 1
+  hpc_master_command_matches "$cmdline" "$control_path"
+}
+
+# The argv test of hpc_is_master_process, on a command line already read.
+# Usage: hpc_master_command_matches <command-line> <control-path>
+hpc_master_command_matches() {
+  local cmdline="$1" control_path="$2" first_cp
+  [[ -n "$cmdline" && -n "$control_path" ]] || return 1
   if [[ "$cmdline" == "ssh: $control_path [mux]" || "$cmdline" == "ssh: $control_path [mux] "* ]]; then
     return 0
   fi
@@ -179,6 +190,77 @@ hpc_is_master_process() {
   [[ "$first_cp" == "$control_path" ]] || return 1
   [[ " $cmdline " == *" ControlMaster=yes "* ]] || return 1
   return 0
+}
+
+# --------------------------------------------------------------------------
+# "Proven gone" (HPC_KEEP_LIVE_MASTERS=1: unattended sign-ins)
+# --------------------------------------------------------------------------
+#
+# A failed `ssh -O check` alone proves nothing: a broken ~/.ssh/config (or an
+# Include), bad permissions on it, fork or pty exhaustion, or a slow mux
+# socket make every check fail while the masters are fine. An unattended
+# sign-in may therefore replace (or clean up after) a master only when it
+# is PROVEN gone:
+#   (a) nothing listens: the check ran to its end and ssh itself failed
+#       (255), and the control socket is absent or ssh's words say nothing
+#       listens on it ("Control socket connect(<path>): No such file or
+#       directory" or "... Connection refused", printed only once ssh has
+#       read its configuration and tried the socket); and
+#   (b) no live process is that path's master (hpc_master_process_state).
+# Anything else, a check that timed out or could not start included, is
+# "cannot tell", and the caller leaves everything alone. The app applies
+# the same rule before an automatic sign-in (MonitorService.masterState).
+
+# Whether one `ps` listing of every process shows <control-path>'s master
+# (either shape hpc_master_command_matches accepts). Returns 0 when none is
+# running (proven: the listing worked and included this shell), 1 when one
+# is, and 2 when it cannot tell (ps failed or its listing is not credible).
+# Usage: hpc_master_process_state <control-path>
+hpc_master_process_state() {
+  setopt localoptions extendedglob
+  local control_path="$1" listing line pid cmdline self_seen=0
+  [[ -n "$control_path" ]] || return 2
+  listing="$(ps -axww -o pid= -o command= 2>/dev/null)" || return 2
+  for line in "${(@f)listing}"; do
+    line="${line##[[:space:]]##}"
+    pid="${line%%[[:space:]]*}"
+    [[ "$pid" == <-> ]] || continue
+    cmdline="${line#"$pid"}"
+    cmdline="${cmdline##[[:space:]]##}"
+    cmdline="${cmdline%"${cmdline##*[![:space:]]}"}"
+    if (( pid == $$ )); then
+      self_seen=1
+      continue
+    fi
+    if hpc_master_command_matches "$cmdline" "$control_path"; then
+      return 1
+    fi
+  done
+  (( self_seen )) || return 2
+  return 0
+}
+
+# Whether a failed check shows that nothing listens on <control-path> (the
+# second half of (a) above). <check-output> is everything the `-O check`
+# printed.
+# Usage: hpc_check_says_no_listener <control-path> <check-output>
+hpc_check_says_no_listener() {
+  local control_path="$1" output="$2"
+  if [[ ! -e "$control_path" && ! -L "$control_path" ]]; then
+    return 0
+  fi
+  [[ "$output" == *"Control socket connect("*"): No such file or directory"* ]] && return 0
+  [[ "$output" == *"Control socket connect("*"): Connection refused"* ]] && return 0
+  return 1
+}
+
+# Succeeds only when <control-path>'s master is proven gone (both (a) and
+# (b) above), given the exit status and output of a `-O check` that failed.
+# Usage: hpc_master_proven_gone <control-path> <check-status> <check-output>
+hpc_master_proven_gone() {
+  [[ "$2" == 255 ]] || return 1
+  hpc_check_says_no_listener "$1" "$3" || return 1
+  hpc_master_process_state "$1"
 }
 
 # Succeeds when <pid> is some ssh master or authenticating master, for ANY

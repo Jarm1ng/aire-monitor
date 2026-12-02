@@ -91,14 +91,14 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     private var holdLogins = false
     private var loginGates: [TestGate] = []
     private var _loginCalls: [(settings: ConnectionSettings, password: String, forceReplace: Bool, renewJumpHost: Bool)] = []
-    private var _keepLiveJumpMasterCalls: [Bool] = []
+    private var _keepLiveMastersCalls: [Bool] = []
     private var _stopMasterCalls: [(settings: ConnectionSettings, stopJumpIfUnused: Bool)] = []
     private var stopMasterResult: Result<StopMasterReport, Error> = .success(StopMasterReport(statusLines: ["stopped the session"]))
     private var _adoptCalls: [ConnectionSettings] = []
     private var adoption: MasterAdoption = .adopted
     private var remoteCommandResult = ProcessResult(stdout: "", stderr: "", exitCode: 0)
     private var _remoteCommands: [String] = []
-    private var masterAlive = false
+    private var _masterState: MasterState = .gone
     private var _masterPID: pid_t?
     private var _masterChecks = 0
 
@@ -122,18 +122,23 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     var jobUsageFlags: [Bool] { locked { _jobUsageFlags } }
     var completedCollections: Int { locked { _completedCollections } }
     var loginCalls: [(settings: ConnectionSettings, password: String, forceReplace: Bool, renewJumpHost: Bool)] { locked { _loginCalls } }
-    /// `keepLiveJumpMaster` of each login call, in the same order.
-    var keepLiveJumpMasterCalls: [Bool] { locked { _keepLiveJumpMasterCalls } }
+    /// `keepLiveMasters` of each login call, in the same order.
+    var keepLiveMastersCalls: [Bool] { locked { _keepLiveMastersCalls } }
     var stopMasterCalls: [ConnectionSettings] { locked { _stopMasterCalls.map(\.settings) } }
     var stopJumpFlags: [Bool] { locked { _stopMasterCalls.map(\.stopJumpIfUnused) } }
     var adoptCalls: [ConnectionSettings] { locked { _adoptCalls } }
     var remoteCommands: [String] { locked { _remoteCommands } }
-    /// `isMasterAlive` calls (the local `ssh -O check`), in all.
+    /// `masterState` calls (the local `ssh -O check`), in all.
     var masterChecks: Int { locked { _masterChecks } }
 
-    /// What `isMasterAlive` answers (default: no master on the socket).
+    /// What `masterState` answers: `answers` when alive, else `gone` (the
+    /// default: no master, proven).
     func setMasterAlive(_ alive: Bool) {
-        locked { masterAlive = alive }
+        locked { _masterState = alive ? .answers : .gone }
+    }
+
+    func setMasterState(_ state: MasterState) {
+        locked { _masterState = state }
     }
 
     /// What `masterPID` answers (default nil: nothing to watch).
@@ -228,12 +233,12 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
         password: String,
         forceReplace: Bool,
         renewJumpHost: Bool,
-        keepLiveJumpMaster: Bool,
+        keepLiveMasters: Bool,
         onStatus: (@Sendable (String) -> Void)?
     ) async throws -> LoginResult {
         let gate = locked { () -> TestGate? in
             _loginCalls.append((settings, password, forceReplace, renewJumpHost))
-            _keepLiveJumpMasterCalls.append(keepLiveJumpMaster)
+            _keepLiveMastersCalls.append(keepLiveMasters)
             guard holdLogins else {
                 return nil
             }
@@ -280,10 +285,10 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
         }
     }
 
-    func isMasterAlive(settings: ConnectionSettings) async -> Bool {
+    func masterState(settings: ConnectionSettings) async -> MasterState {
         locked {
             _masterChecks += 1
-            return masterAlive
+            return _masterState
         }
     }
 

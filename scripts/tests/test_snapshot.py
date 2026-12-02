@@ -1632,16 +1632,19 @@ class CollectorStubSSHTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.round_trip_marker = os.path.join(self.root, "round-trip-ran")
 
-    def make_stub(self, name, payload, fallback_payload=b"", probe_rc=0, stall=False):
+    def make_stub(self, name, payload, fallback_payload=b"", probe_rc=0, stall=False, probe_stderr=None):
         main = os.path.join(self.root, name + ".out")
         fallback = os.path.join(self.root, name + ".fallback.out")
         for path, data in ((main, payload), (fallback, fallback_payload)):
             with open(path, "wb") as handle:
                 handle.write(data)
+        if probe_stderr is None:
+            # ssh's own words for a socket nothing listens on.
+            probe_stderr = "Control socket connect(%s): No such file or directory" % os.path.join(self.root, "ctl.sock")
         return _write_stub(self.root, name, (
             'for hpc_arg in "$@"; do\n'
             '    if [ "$hpc_arg" = "-O" ]; then\n'
-            f'        [ {probe_rc} -eq 0 ] || echo "Control socket connect: No such file or directory" >&2\n'
+            f'        [ {probe_rc} -eq 0 ] || printf "%s\\n" {hs.shell_single_quote(probe_stderr)} >&2\n'
             f'        exit {probe_rc}\n'
             '    fi\n'
             'done\n'
@@ -1766,6 +1769,50 @@ class CollectorStubSSHTests(unittest.TestCase):
         self.assertIn("control master is not running", snapshot.errors[0])
         self.assertFalse(os.path.exists(self.round_trip_marker))
         self.assertIn("probe", snapshot.timings)
+
+    def test_refused_socket_reads_as_master_not_running(self):
+        refused = "Control socket connect(%s): Connection refused" % os.path.join(self.root, "ctl.sock")
+        stub = self.make_stub("ssh-refused", b"", probe_rc=255, probe_stderr=refused)
+        snapshot = hs.collect_snapshot(self.config(stub, 10), CALDER, calder_volumes())
+        self.assertEqual(len(snapshot.errors), 1)
+        self.assertIn("control master is not running", snapshot.errors[0])
+
+    def test_check_failing_for_another_reason_is_not_a_dead_master(self):
+        # A broken ~/.ssh/config fails every ssh before it reaches the socket:
+        # the master may be fine, so this is an ordinary failed refresh (the
+        # app's three-strike rule), never the definitive "not running".
+        for name, rc, stderr in (
+            ("ssh-badconfig", 255, "/home/u/.ssh/config: line 3: Bad configuration option: controlpersistt\n"
+                                   "/home/u/.ssh/config: terminating, 1 bad configuration options"),
+            ("ssh-denied", 255, "Control socket connect(/tmp/x.sock): Permission denied"),
+            ("ssh-silent", 1, ""),
+        ):
+            with self.subTest(case=name):
+                stub = self.make_stub(name, b"", probe_rc=rc, probe_stderr=stderr)
+                snapshot = hs.collect_snapshot(self.config(stub, 10), CALDER, calder_volumes())
+                self.assertEqual(len(snapshot.errors), 1)
+                self.assertNotIn("not running", snapshot.errors[0])
+                self.assertIn("could not be checked", snapshot.errors[0])
+                self.assertFalse(os.path.exists(self.round_trip_marker))
+        self.assertIn("(exit 1)", snapshot.errors[0])
+
+    def test_master_gone_pattern(self):
+        gone = (
+            "Control socket connect(/home/u/.ssh/ctl/a.sock): No such file or directory",
+            "Control socket connect(/tmp/b): Connection refused\r",
+            "mux_client_hello_exchange: x\nControl socket connect(/p): No such file or directory",
+        )
+        other = (
+            "/home/u/.ssh/config: line 3: Bad configuration option: foo",
+            "Control socket connect(/p): Permission denied",
+            "Connection refused",
+            "No such file or directory",
+            "",
+        )
+        for text in gone:
+            self.assertIsNotNone(hs.MASTER_GONE_PATTERN.search(text), text)
+        for text in other:
+            self.assertIsNone(hs.MASTER_GONE_PATTERN.search(text), text)
 
     def test_lenient_decoding(self):
         decoded = hs.run_captured(["/bin/sh", "-c", "printf 'caf\\351\\n'"], 10).stdout

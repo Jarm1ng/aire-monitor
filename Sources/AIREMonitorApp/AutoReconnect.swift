@@ -107,7 +107,7 @@ enum DuoPush: String, Codable, Equatable, Sendable, CaseIterable {
     /// tests, or an error from before any helper ran).
     static func inferred(from error: MonitorError, sawDuoPrompt: Bool) -> DuoPush {
         switch error {
-        case .passwordRejected, .existingSessionUnresponsive, .missingFile:
+        case .passwordRejected, .existingSessionUnresponsive, .existingSessionUnchecked, .missingFile:
             return .none
         case .duoNotApproved:
             return .unknown
@@ -366,6 +366,11 @@ struct AutoReconnectPolicy: Equatable {
         /// The old session's master still answers on its socket: it is
         /// never touched, so the attempt waits for it to close.
         case oldSessionOpen
+        /// Whether the old session's master is gone could not be told (its
+        /// check failed for another reason, or a process that is its master
+        /// still runs): it is never signed in over, so the attempt waits
+        /// until it is proven gone.
+        case oldSessionUnchecked
         /// The saved password could not be read without asking.
         case keychain
         /// It never ran: the sign-in queue stopped before its turn.
@@ -786,6 +791,20 @@ struct AutoReconnectPolicy: Equatable {
         plans[id] = plan
     }
 
+    /// Whether the old session's master is gone could not be told, so the
+    /// sign-in did not start (nothing is ever signed in over a master that
+    /// may be live). Looked at again shortly; no attempt counted, and the
+    /// saved password was not read.
+    mutating func oldSessionUnchecked(_ id: ClusterID, at date: Date) {
+        guard var plan = plans[id], case .attempting = plan.stage else {
+            return
+        }
+        plan.attempts = max(plan.attempts - 1, 0)
+        plan.lastSetback = .oldSessionUnchecked
+        plan.stage = .pending(notBefore: date.addingTimeInterval(Self.oldSessionRecheck))
+        plans[id] = plan
+    }
+
     /// The user stopped every sign-in ("Cancel sign-in"): nothing automatic
     /// until they sign in themselves, in either mode, whether or not a
     /// cluster had dropped yet.
@@ -1012,6 +1031,8 @@ struct AutoReconnectPolicy: Equatable {
                 switch plan.lastSetback {
                 case .oldSessionOpen?:
                     return .oldSessionClosing
+                case .oldSessionUnchecked?:
+                    return .oldSessionUnchecked
                 case .noConnection?:
                     return .nextTry(until, .noConnection)
                 case .failedAfterApproval?:
@@ -1133,6 +1154,8 @@ enum ReconnectNext: Equatable {
     case whenYouAreBack
     case whenNetworkReturns
     case oldSessionClosing
+    /// The old session could not be checked: looked at again shortly.
+    case oldSessionUnchecked
     case quietHoursUntil(Date)
     case nextTry(Date, RetryReason?)
     case waiting(WaitReason)
@@ -1164,6 +1187,8 @@ enum ReconnectNext: Equatable {
             return "signs in again when the network is back"
         case .oldSessionClosing:
             return "signs in again once the old session has closed"
+        case .oldSessionUnchecked:
+            return "the old session could not be checked: looking again shortly"
         case .quietHoursUntil(let date):
             return "signs in again at \(Self.clock(date, now: now, calendar: calendar)) (quiet hours)"
         case .nextTry(let date, let reason):

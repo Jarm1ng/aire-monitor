@@ -941,7 +941,7 @@ final class ClusterSession: ObservableObject, Identifiable {
                 password: password,
                 forceReplace: forceReplace,
                 renewJumpHost: renewJumpHost,
-                keepLiveJumpMaster: automatic,
+                keepLiveMasters: automatic,
                 onStatus: onStatus
             )
         }
@@ -1015,6 +1015,9 @@ final class ClusterSession: ObservableObject, Identifiable {
                 // Left running on purpose (it may still carry terminals);
                 // replacing it is the confirmed Reconnect's job.
                 set(\.statusMessage, "\(displayName)'s existing session did not answer — Reconnect… replaces it")
+            case MonitorError.existingSessionUnchecked:
+                // An automatic sign-in: left running, looked at again later.
+                set(\.statusMessage, "\(displayName)'s old session could not be checked — left running")
             default:
                 set(\.statusMessage, "Sign-in to \(displayName) failed")
             }
@@ -1284,26 +1287,28 @@ final class ClusterSession: ObservableObject, Identifiable {
         return status
     }
 
-    /// `ssh -O check` on the configured identity's socket: whether a master
-    /// answers there (local only).
-    func isMasterAlive() async -> Bool {
-        await backend.isMasterAlive(settings: settings)
-    }
-
-    /// Whether a master still answers for the identity that was live (the
-    /// one that dropped) or the configured one, when they differ (a host or
-    /// account edit not signed in yet). Local `ssh -O check` only.
-    func isAnyOwnMasterAlive() async -> Bool {
+    /// The masters of the identity that was live (the one that dropped)
+    /// and of the configured one, when they differ (a host or account edit
+    /// not signed in yet), as one answer: `answers` if any answers, else
+    /// `unknown` if any cannot be told, else `gone` (every one proven
+    /// gone). Local only.
+    func ownMasterState() async -> MasterState {
         var targets = [settings]
         if let dropped = activeConnection ?? lastActiveConnection, dropped.controlPath != settings.controlPath {
             targets.insert(dropped, at: 0)
         }
+        var unknown: String?
         for target in targets {
-            if await backend.isMasterAlive(settings: target) {
-                return true
+            switch await backend.masterState(settings: target) {
+            case .answers:
+                return .answers
+            case .unknown(let reason):
+                unknown = unknown ?? reason
+            case .gone:
+                break
             }
         }
-        return false
+        return unknown.map { .unknown($0) } ?? .gone
     }
 
     /// A confirmed "Renew all" stopped before this cluster's turn, after the
@@ -1351,10 +1356,12 @@ final class ClusterSession: ObservableObject, Identifiable {
                 self?.masterProcessExited(target)
             }
             // Armed after the pid was read: had the master exited in
-            // between, the pid could already name another process, so the
-            // socket gets the last word.
-            if !(await backend.isMasterAlive(settings: target)), !Task.isCancelled {
-                self.masterProcessExited(target)
+            // between, the pid could already name another process, so a
+            // look at the socket follows. Only a master proven gone is a
+            // drop here; a check that timed out or failed another way
+            // proves nothing, and the armed watch still hears the exit.
+            if case .gone = await backend.masterState(settings: target), !Task.isCancelled {
+                self.masterGone(target)
             }
         }
     }
@@ -1366,13 +1373,14 @@ final class ClusterSession: ObservableObject, Identifiable {
         watchedControlPath = nil
     }
 
-    /// The live master's process exited. Confirmed on the socket (a new
-    /// master may already answer there), then treated exactly like a
-    /// refresh that found the master gone: the session drops now.
+    /// The live master's process exited: the kernel's word, which is proof
+    /// by itself. Only a new master answering on the socket meanwhile
+    /// keeps the session; otherwise (gone, or a check that cannot tell)
+    /// it drops now, exactly like a refresh that found the master gone.
     private func masterProcessExited(_ target: ConnectionSettings) {
         let backend = self.backend
         Task { [weak self] in
-            if await backend.isMasterAlive(settings: target) {
+            if case .answers = await backend.masterState(settings: target) {
                 // Another master answers there now: watch that one next time
                 // the session is found live.
                 if let self, self.watchedControlPath == target.controlPath {
@@ -1380,18 +1388,24 @@ final class ClusterSession: ObservableObject, Identifiable {
                 }
                 return
             }
-            guard let self, self.isLoggedIn, !self.isLoggingIn, !self.isLoginQueued, self.isEnabled, !self.isPaused,
-                  (self.activeConnection ?? self.lastActiveConnection)?.controlPath == target.controlPath else {
-                // Not acted on (signing in, paused, another identity): the
-                // watcher is spent, so the next go-live arms a new one.
-                if let self, self.watchedControlPath == target.controlPath {
-                    self.watchedControlPath = nil
-                }
-                return
-            }
-            Log.sharing.info("\(self.id.rawValue, privacy: .public): the session's master exited")
-            self.handleTransportFailure(message: Self.masterExitedMessage, showsErrors: false)
+            self?.masterGone(target)
         }
+    }
+
+    /// `target`'s master is gone (its process exited, or a check proved
+    /// it): the session drops, unless it is no longer the live identity's.
+    private func masterGone(_ target: ConnectionSettings) {
+        guard isLoggedIn, !isLoggingIn, !isLoginQueued, isEnabled, !isPaused,
+              (activeConnection ?? lastActiveConnection)?.controlPath == target.controlPath else {
+            // Not acted on (signing in, paused, another identity): the
+            // watcher is spent, so the next go-live arms a new one.
+            if watchedControlPath == target.controlPath {
+                watchedControlPath = nil
+            }
+            return
+        }
+        Log.sharing.info("\(self.id.rawValue, privacy: .public): the session's master is gone")
+        handleTransportFailure(message: Self.masterExitedMessage, showsErrors: false)
     }
 
     /// Read as "master gone" by `isMissingMasterMessage`.
@@ -2280,10 +2294,12 @@ final class ClusterSession: ObservableObject, Identifiable {
     }
 
     /// Matches the collector's local ControlMaster probe failure
-    /// ("connection lost: SSH control master is not running …") and
+    /// ("connection lost: SSH control master is not running …", which it
+    /// says only on ssh's own "nothing listens on the socket" error) and
     /// MonitorService's pre-flight ("… SSH session expired …"). A probe that
-    /// merely timed out is deliberately not included: a wedged master may
-    /// still recover, so it gets the ordinary retry/backoff treatment.
+    /// merely timed out or could not check is deliberately not included: a
+    /// wedged master may still recover, so it gets the ordinary
+    /// retry/backoff treatment.
     nonisolated static func isMissingMasterMessage(_ message: String) -> Bool {
         let lowered = message.lowercased()
         return lowered.contains("control master is not running")

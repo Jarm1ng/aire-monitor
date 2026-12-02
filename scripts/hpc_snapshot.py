@@ -655,20 +655,38 @@ def run_ssh(
     return stdout, None, False
 
 
-def probe_master(config: SSHConfig, timeout: float = PROBE_TIMEOUT) -> str | None:
-    """Return a 'connection lost' error when the control master is definitely dead.
+# ssh's own words when nothing listens on the control socket: the socket
+# file is missing, or nothing accepts connections on it. ssh prints them
+# only once it has read its configuration and tried the socket, so a check
+# that fails for any other reason (a broken ~/.ssh/config, say) never reads
+# as a dead master.
+MASTER_GONE_PATTERN = re.compile(
+    r"Control socket connect\(.*\): (?:No such file or directory|Connection refused)"
+)
 
-    Returns None when the master is alive or its state cannot be determined
-    (e.g. alias mode without an explicit --control-path). `ssh -O check` only
-    asks the master whether it is running; it never stops or alters it.
+
+def probe_master(config: SSHConfig, timeout: float = PROBE_TIMEOUT) -> str | None:
+    """Return a 'connection lost' error when the control master is not usable.
+
+    Only ssh's own socket error (MASTER_GONE_PATTERN) says the master is not
+    running, the definitive "sign in again" the app acts on at once. A check
+    that timed out or failed for another reason says the master could not be
+    checked: an ordinary failed refresh. Returns None when the master is
+    alive or its state cannot be determined (e.g. alias mode without an
+    explicit --control-path). `ssh -O check` only asks the master whether it
+    is running; it never stops or alters it.
     """
     if not config.control_path:
         return None
     target = config.hostname if config.username else config.host
     if not target or invalid_ssh_word("target", target):
         return None
+    # LogLevel=ERROR: ssh's socket error is printed even when ~/.ssh/config
+    # says LogLevel QUIET.
     command = [
         config.ssh_executable,
+        "-o",
+        "LogLevel=ERROR",
         "-o",
         f"ControlPath={config.control_path}",
         "-O",
@@ -684,7 +702,10 @@ def probe_master(config: SSHConfig, timeout: float = PROBE_TIMEOUT) -> str | Non
     stderr = completed.stderr.strip()
     if "No ControlPath" in stderr:
         return None
-    return "connection lost: SSH control master is not running (log in again from the app)"
+    if MASTER_GONE_PATTERN.search(stderr):
+        return "connection lost: SSH control master is not running (log in again from the app)"
+    first_line = stderr.splitlines()[0].strip()[:200] if stderr else f"exit {completed.returncode}"
+    return f"connection lost: SSH control master could not be checked ({first_line})"
 
 
 # ---------------------------------------------------------------------------
