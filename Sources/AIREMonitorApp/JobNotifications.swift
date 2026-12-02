@@ -490,7 +490,7 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
         if needsKeychain {
             body = "Allow Now, then choose Always Allow when macOS asks, so the saved password can be read with nobody at the Mac."
         } else {
-            body = "Until then a dropped session waits for you. Fix it in the Sessions card of Leeds HPC Monitor."
+            body = "Until then a dropped session waits for you. Fix it in Settings > Sessions of Leeds HPC Monitor."
         }
         return LocalNotification(
             title: "Auto-connect is not ready",

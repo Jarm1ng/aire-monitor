@@ -12,7 +12,7 @@ LeedsHPCMonitor`, 0700, or $HPC_APP_STATE_DIR):
   auto-connect-status.json  written by the app on every change and at least
                             once a minute: its pid, the settings, whether
                             automatic sign-in is armed, and each cluster's
-                            next step in the Sessions card's words. No
+                            next step in the app's own words. No
                             username, host or path.
   request.json              one request at a time, written here (0600,
                             atomically). The app answers each id once.
@@ -25,7 +25,7 @@ build holds), looked at without taking it. With the app not running,
 (`$HPC_PROJECT_ROOT/.runtime/preferences.json`) atomically for its next
 launch instead; `reconnect` refuses (nothing could sign in). With the app
 running but no fresh status from it (an older build, or busy), both refuse
-and change nothing: quit it, or use its Sessions card.
+and change nothing: quit it, or use its Settings > Sessions.
 
 Exit status:
   0   done. For `reconnect` without --wait: the app took the request for
@@ -153,7 +153,7 @@ def app_lock_held():
 
 
 NOT_ANSWERING = ("Leeds HPC Monitor is running but does not answer here (an older build, or busy): "
-                 "quit it and run this again, or use its Sessions card.")
+                 "quit it and run this again, or use its Settings > Sessions.")
 
 
 CANNOT_TELL = ("cannot tell whether Leeds HPC Monitor is running (its lock, %s, cannot be looked at), "

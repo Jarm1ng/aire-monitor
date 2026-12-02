@@ -1018,7 +1018,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             abandonQueuedLogins(
                 ids,
                 error: origin.isRequested
-                    ? "The saved password could not be read without asking (hpc-session reconnect): click Allow now on the Sessions card, then Always Allow."
+                    ? "The saved password could not be read without asking (hpc-session reconnect): click Allow now in the session bar or Settings > Sessions, then Always Allow."
                     : "Keychain access was denied — type your password, or allow access when macOS asks."
             )
         case .failed(let reason):
@@ -2907,11 +2907,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// log: the Sessions card's controls, unless `answerSettings` is
     /// applying a request.
     enum SettingsSource: String {
-        case sessionsCard = "the Sessions card"
+        case settings = "Settings > Sessions"
         case hpcSession = "hpc-session auto-connect"
     }
 
-    private var settingsSource = SettingsSource.sessionsCard
+    private var settingsSource = SettingsSource.settings
 
     private func logSettingChange(_ name: String, from old: String, to new: String) {
         Log.sharing.notice("Setting \"\(name, privacy: .public)\": \(old, privacy: .public) -> \(new, privacy: .public), from \(self.settingsSource.rawValue, privacy: .public)")
@@ -3233,7 +3233,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         case .passwordRejected:
             return "The saved password was rejected: sign in with the new one in Leeds HPC Monitor."
         case .keychain:
-            return "Leeds HPC Monitor cannot read the saved password without asking: click Allow now on its Sessions card, then Always Allow."
+            return "Leeds HPC Monitor cannot read the saved password without asking: click Allow now in its session bar or Settings > Sessions, then Always Allow."
         case .signingIn:
             return "A sign-in is already running: approve its Duo push, or wait for it to end."
         case .tooSoon(let until):
@@ -3266,7 +3266,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return AppStateChannel.Response(id: request.id, result: .refused, message: problem)
         }
         settingsSource = .hpcSession
-        defer { settingsSource = .sessionsCard }
+        defer { settingsSource = .settings }
         if let value = change.reconnectAutomatically {
             reconnectAutomatically = value
         }

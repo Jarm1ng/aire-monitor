@@ -390,12 +390,9 @@ struct AIREMonitorApp: App {
 
     var body: some Scene {
         Settings {
-            EmptyView()
+            SettingsView(model: model)
         }
         .commands {
-            // Suppress the standard Settings menu item, which would otherwise
-            // open a blank window.
-            CommandGroup(replacing: .appSettings) {}
             CommandMenu("Go") {
                 GoMenuCommands(model: model, state: goMenu)
             }

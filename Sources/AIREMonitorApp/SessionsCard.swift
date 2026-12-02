@@ -37,9 +37,9 @@ struct SessionsCard: View {
             Toggle("Share with Terminal and Claude sessions", isOn: $model.shareSessions)
                 .toggleStyle(.checkbox)
                 .disabled(model.isAwayModeOn)
-                .help(model.isAwayModeOn ? Self.sharingLockedHelp : Self.sharingHelp)
+                .help(model.isAwayModeOn ? SessionsSettingsText.sharingLockedHelp : SessionsSettingsText.sharingHelp)
             if model.isAwayModeOn {
-                Text(Self.sharingLockedNote)
+                Text(SessionsSettingsText.sharingLockedNote)
                     .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -50,12 +50,12 @@ struct SessionsCard: View {
 
             Toggle("Sign in again after a drop", isOn: $model.reconnectAutomatically)
                 .toggleStyle(.checkbox)
-                .help(Self.reconnectHelp)
+                .help(SessionsSettingsText.reconnectHelp)
             VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                 Toggle("Also while I'm away", isOn: $model.reconnectWhileAway)
                     .toggleStyle(.checkbox)
                     .disabled(!model.reconnectAutomatically)
-                    .help(Self.awayHelp)
+                    .help(SessionsSettingsText.awayHelp)
                 if model.isAwayModeOn {
                     VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                         QuietHoursControls(quietHours: $model.quietHours)
@@ -77,7 +77,7 @@ struct SessionsCard: View {
                                 model.allowKeychainAccessNow()
                             }
                             .controlSize(.small)
-                            .help(Self.allowNowHelp)
+                            .help(SessionsSettingsText.allowNowHelp)
                         }
                     }
                     if let hint = model.keychainAllowHint {
@@ -105,27 +105,12 @@ struct SessionsCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    static let sharingHelp = "Link the live sessions into ~/.ssh so `ssh aire`, `ssh calder`, `ssh rash`, scp and rsync — in Terminal or a Claude session — ride the app's sign-in with no password or Duo."
-    static let sharingLockedHelp = "Always on while “Also while I'm away” is on: signing in again while you are away is there so Terminal and Claude sessions keep working. Switch that off to turn sharing off."
-    static let sharingLockedNote = "Always on while signing in again while you're away: Terminal and Claude sessions rely on it."
-    static let reconnectHelp = "When sleep, a network change or the VPN ends a session, sign in again with the saved password; you approve the Duo push on your phone. On its own: only while you are at the Mac, at most three tries, and never again after a Duo push is declined or missed."
-    static let awayHelp = "Also sign in again while nobody is at the Mac, so Terminal and Claude sessions on the shared sessions keep working; approve the push on your phone. Never in quiet hours. A declined push stops it; an unanswered one waits the retry wait (15 minutes unless you change it), a second three times as long, and a third stops it until you sign in yourself. Coming back to the Mac during a wait tries at once. The direct route cannot sign in again once the VPN has expired; the rash route can."
-    static let allowNowHelp = "Reads the saved password once, with macOS asking. Choose Always Allow so it can be read again while you're away."
-
     /// While away and not armed: what it waits for.
     private var readinessNote: String? {
         guard case .notReady(let missing) = model.autoConnectReadiness else {
             return nil
         }
-        return Self.readinessNote(missing)
-    }
-
-    static func readinessNote(_ missing: [AutoConnectReadiness.Missing]) -> String {
-        if missing == [.checkingKeychain] {
-            return "Checking that the saved password can be read while you're away…"
-        }
-        let what = missing.filter { $0 != .checkingKeychain }.map(\.text).joined(separator: "; ")
-        return "Not ready while you're away: \(what)."
+        return SessionsSettingsText.readinessNote(missing)
     }
 
     // MARK: Rows
@@ -241,28 +226,14 @@ struct SessionsCard: View {
                 }
             }
             ForEach(model.sharingReport.aliases) { alias in
-                Text("ssh \(alias.alias): \(Self.describe(alias.state))")
+                Text("ssh \(alias.alias): \(SessionsSettingsText.describe(alias.state))")
             }
             Text("Claude sessions: `scripts/hpc-session status`, `wait <name>`, `run <name> -- <command>` never prompt, and `run --wait S` waits for a down session to come back. `ssh -O exit <alias>` would close the app's session too.")
         }
     }
 
-    static func describe(_ state: SharedAliasStatus.State) -> String {
-        switch state {
-        case .linked:
-            return "rides the app's session"
-        case .heldByOtherSession(let since):
-            let age = since.map { ", up \(SessionAge.text(Date().timeIntervalSince($0)))" } ?? ""
-            return "your own session\(age); left alone"
-        case .noControlPath:
-            return "no ControlPath in ~/.ssh/config, so it cannot share"
-        case .failed(let reason):
-            return reason
-        }
-    }
-
     private var reconnectFootnote: String {
-        Self.reconnectFootnote(
+        SessionsSettingsText.reconnectFootnote(
             reconnectAutomatically: model.reconnectAutomatically,
             awayModeOn: model.isAwayModeOn,
             passwordUsable: model.rememberPassword && model.hasSavedPassword && !model.savedPasswordRejected,
@@ -270,62 +241,17 @@ struct SessionsCard: View {
         )
     }
 
-    static func reconnectFootnote(reconnectAutomatically: Bool, awayModeOn: Bool, passwordUsable: Bool, route: ConnectionRoute) -> String {
-        guard reconnectAutomatically else {
-            return "A dropped session waits for you to press Connect."
-        }
-        guard passwordUsable else {
-            return "Needs a password saved in Keychain; until then a dropped session waits for Connect."
-        }
-        guard awayModeOn else {
-            return "Uses the saved password while you're at the Mac; approve the Duo push on your phone."
-        }
-        let vpn = route == .directVPN
-            ? " On the direct route it cannot sign in again once the VPN has expired; the rash route can."
-            : ""
-        return "Uses the saved password even while you're away; approve the Duo push on your phone." + vpn
-    }
-
     /// While away: the push budget, once it holds anything back.
     private var budgetNote: String? {
         guard model.isAwayModeOn else {
             return nil
         }
-        return Self.budgetNote(
+        return SessionsSettingsText.budgetNote(
             model.autoReconnect.budget,
             retryWait: TimeInterval(model.retryWaitMinutes * 60),
             now: model.currentTime,
             calendar: model.wallCalendar
         )
-    }
-
-    static func budgetNote(_ budget: PushBudget, retryWait: TimeInterval = PushBudget.defaultRetryWait, now: Date, calendar: Calendar = .current) -> String? {
-        if let stop = budget.stop {
-            let why: String
-            switch stop {
-            case .declined:
-                why = "a Duo push was declined"
-            case .unanswered where budget.approvedButFailed > 0:
-                why = budget.unansweredInARow == 1
-                    ? "a Duo push did not end in a session"
-                    : "\(budget.unansweredInARow) Duo pushes in a row did not end in a session"
-            case .unanswered:
-                why = budget.unansweredInARow == 1
-                    ? "a Duo push went unanswered"
-                    : "\(budget.unansweredInARow) Duo pushes in a row went unanswered"
-            case .cancelled:
-                why = "a sign-in was cancelled"
-            case .stateUnreadable:
-                why = "the record of earlier Duo pushes could not be read"
-            }
-            return "Automatic sign-in waits for you: \(why). Signing in yourself starts it again."
-        }
-        guard budget.unansweredInARow > 0, let next = budget.nextPushNotBefore(retryWait: retryWait), next > now else {
-            return nil
-        }
-        let pushes = budget.unansweredInARow == 1 ? "1 Duo push" : "\(budget.unansweredInARow) Duo pushes in a row"
-        let what = budget.approvedButFailed > 0 ? "did not end in a session" : "went unanswered"
-        return "\(pushes) \(what): no automatic push before \(ReconnectNext.clock(next, now: now, calendar: calendar))."
     }
 }
 
