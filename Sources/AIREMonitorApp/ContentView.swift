@@ -204,16 +204,18 @@ struct ClusterDashboardView: View {
 
         VStack(alignment: .leading, spacing: Spacing.group) {
             if showsTabs {
+                DashboardTabBar(selection: $dashboard.selectedTab, badges: tabBadges) {
+                    pageActions
+                }
+
+                // One line under the tab row; the last snapshot stays on
+                // screen under it.
                 ClusterStatusStrip(
                     session: session,
                     presentation: presentation,
                     onConnect: { signInFlow?.connect([session.id]) },
                     onCancelSignIn: { session.cancelLogin() }
                 )
-
-                DashboardTabBar(selection: $dashboard.selectedTab, badges: tabBadges) {
-                    pageActions
-                }
 
                 tabArea(presentation)
             } else {
@@ -1169,7 +1171,7 @@ struct ConnectHeroView: View {
             userAsked: false,
             userMessage: nil
         )
-        content.actions = []
+        content.action = nil
         return content
     }
 }

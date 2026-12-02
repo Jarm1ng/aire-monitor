@@ -3,7 +3,7 @@
 # light mode, using real snapshot data: the overview, every cluster tab,
 # Nodes at the minimum window and at 1100/1220 x 760, the menu bar dropdown,
 # the job sheet (also for a pending array remainder), the sign-in states,
-# the status strip for each refresh failure kind (and with Details open),
+# the banner for each refresh failure kind (and with Details open),
 # a paused cluster's Trends, and the Files tab over a fake remote. Useful
 # for reviewing layout when a screen capture is not possible. No SSH,
 # Keychain or runtime writes: the Files render answers every remote command

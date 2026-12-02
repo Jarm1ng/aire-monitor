@@ -126,10 +126,10 @@ The **desktop widget** is a compact always-on-desktop panel with one row per clu
 | View | What it shows |
 |---|---|
 | **Overview** | What needs attention first: storage over quota or 90 % full, held jobs or jobs that can never start, a GPU model with no usable node, a cluster that is not refreshing. Then your jobs from every cluster in one list. Then one card per cluster: your jobs, idle GPUs per model, idle CPU cores, storage |
-| **Cluster header** | Idle GPUs per model (`6 of 84 L40S idle`), connection state, **Refresh**, and a **⋯** menu: Pause monitoring, Reconnect…, Disconnect…, Turn off. Counts sit on the tabs: jobs, unavailable nodes, storage at 75 % or more, open terminals |
-| **Status strip** | Why a cluster is not updating, worded by what fixes it: a setup problem on this Mac, Slurm trouble over a live session, or no connection. **Details** shows the raw output and how many refreshes in a row failed |
+| **Toolbar and tabs** | The cluster's name, its login node and how fresh the data is; idle GPUs per model (`6 of 84 L40S idle`), connection state, **Refresh**, and a **⋯** menu: Pause Monitoring, Reconnect…, Disconnect…, Turn Off. One row of tabs under it, with counts on them (jobs, unavailable nodes, storage at 75 % or more, open terminals) and the page's own buttons at its end |
+| **Banner** | One line under the tabs when a cluster is not updating, worded by what fixes it: a setup problem on this Mac, Slurm trouble over a live session, or no connection, with the one action that helps. **Details** says what it means and shows the raw output and how many refreshes in a row failed |
 | **Jobs** | Your queue with details per job, **Resource use** for running jobs, a live `tail -F`, the working directory, and a confirmed **Cancel job** |
-| **Sessions** | Each session's age, **Renew all**, what happened when a session dropped, sharing and automatic sign-in |
+| **Session bar** | At the bottom of the sidebar: the account, each session's age, what happened when a session dropped, automatic sign-in, **Connect**; its menu has **Renew All Sessions…**. Sharing and automatic sign-in are set in Settings > Sessions |
 | **Partitions / Nodes** | Partition capacity and walltime limits, Slurm's default partition (a warning when none of its nodes accepts work, so a job without `--partition` would wait), the GPU fleet and heatmap, node health (down, drained, not responding) |
 | **Trends** | Idle GPUs, GPU allocation, queue pressure, unavailable GPU nodes and storage in a 1, 6 or 24-hour window (24 hours kept, one point a minute beyond the last hour) |
 | **Storage** | Home, scratch and flash against your quota, including file-count limits |

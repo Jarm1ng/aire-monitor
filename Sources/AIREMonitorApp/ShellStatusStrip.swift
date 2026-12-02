@@ -1,8 +1,8 @@
 import HPCCore
 import SwiftUI
 
-// The status strip under a cluster's header: what is wrong (or merely
-// different) about this cluster right now. Before it existed the cluster
+// The status banner under a cluster's tab row: what is wrong (or merely
+// different) about this cluster right now, in one line. Before it existed the cluster
 // tab showed none of this — errors lived only in a sidebar panel below the
 // fold, automatic refresh failures were invisible, and a failed ⌘R just
 // flipped the button for half a second.
@@ -13,8 +13,8 @@ import SwiftUI
 
 // MARK: - Content
 
-/// What the strip says and offers. nil from `make` means "nothing to say":
-/// a healthy live cluster shows no strip at all.
+/// What the banner says and offers. nil from `make` means "nothing to
+/// say": a healthy live cluster shows no banner at all.
 struct ClusterStatusContent: Equatable {
     enum Action: Hashable {
         case connect
@@ -26,13 +26,15 @@ struct ClusterStatusContent: Equatable {
     let tone: StatusTone
     let systemImage: String
     let showsProgress: Bool
-    /// The headline, e.g. the failure's one-line message.
+    /// The one sentence, e.g. the failure's one-line message.
     let text: String
-    /// One quieter line: what it means and what (not) to do about it.
+    /// What it means and what (not) to do about it: the tooltip, and the
+    /// first paragraph behind Details.
     var hint: String?
-    /// Full text behind the Details disclosure; nil hides the button.
+    /// The raw output behind the Details disclosure.
     var details: String?
-    var actions: [Action] = []
+    /// The one action that applies.
+    var action: Action?
     /// Tooltip of the Cancel sign-in action: what else the cancel stops
     /// (`cancelSignInHelp(clusterName:isQueued:)`).
     var cancelSignInHelp: String?
@@ -92,7 +94,7 @@ extension ClusterStatusContent {
                 systemImage: "person.badge.key",
                 showsProgress: true,
                 text: input.presentationDetail,
-                actions: [.cancelSignIn],
+                action: .cancelSignIn,
                 cancelSignInHelp: cancelSignInHelp(clusterName: name, isQueued: input.phase == .queued)
             )
         case .off:
@@ -109,18 +111,13 @@ extension ClusterStatusContent {
             if let failure = input.failure, failure.describes(error) {
                 return failureContent(failure, input: input, userAsked: true, userMessage: error)
             }
-            var actions: [Action] = []
-            if input.primaryAction == .connect {
-                actions.append(.connect)
-            }
-            actions.append(pauseOrResume)
             return ClusterStatusContent(
                 tone: .critical,
                 systemImage: "exclamationmark.triangle.fill",
                 showsProgress: false,
                 text: firstLine(error),
                 details: error.contains("\n") || error.count > 120 ? error : nil,
-                actions: actions
+                action: input.primaryAction == .connect ? .connect : pauseOrResume
             )
         }
 
@@ -131,7 +128,7 @@ extension ClusterStatusContent {
                 systemImage: "pause.circle.fill",
                 showsProgress: false,
                 text: input.presentationDetail,
-                actions: [.resume]
+                action: .resume
             )
             // Often paused BECAUSE refreshes kept failing: keep the reason
             // in reach instead of hiding it behind the pause.
@@ -156,7 +153,7 @@ extension ClusterStatusContent {
                 systemImage: "clock.badge.exclamationmark",
                 showsProgress: false,
                 text: input.hasSnapshot ? "Not live — \(input.statusMessage)" : input.presentationDetail,
-                actions: input.primaryAction == .connect ? [.connect] : []
+                action: input.primaryAction == .connect ? .connect : nil
             )
         case .live, .loadingFirstSnapshot:
             if let failure = input.failure {
@@ -170,7 +167,7 @@ extension ClusterStatusContent {
                     text: issue,
                     hint: "The SSH session is fine, so signing in again would not help; anything Slurm could not refresh shows the previous data.",
                     details: input.warnings.isEmpty ? nil : input.warnings.joined(separator: "\n"),
-                    actions: [pauseOrResume]
+                    action: pauseOrResume
                 )
             }
             if !input.warnings.isEmpty {
@@ -218,7 +215,7 @@ extension ClusterStatusContent {
                 text: failure.message,
                 hint: repeated + "A setup problem on this Mac: fix it under Advanced in the sign-in sheet (project root, hosts) or in Settings > Account. " + signInNote,
                 details: details,
-                actions: [pauseOrResume]
+                action: pauseOrResume
             )
         case .clusterSide:
             return ClusterStatusContent(
@@ -228,14 +225,9 @@ extension ClusterStatusContent {
                 text: failure.message,
                 hint: repeated + "Slurm trouble on \(name). The SSH session is still live, so signing in again would not help; anything that could not refresh shows the previous data.",
                 details: details,
-                actions: [pauseOrResume]
+                action: pauseOrResume
             )
         case .transport:
-            var actions: [Action] = []
-            if input.primaryAction == .connect {
-                actions.append(.connect)
-            }
-            actions.append(pauseOrResume)
             let next: String
             if input.isPaused {
                 next = "Background retries are paused."
@@ -254,7 +246,9 @@ extension ClusterStatusContent {
                     ? "Connection trouble reaching \(name). \(next)\(shown)"
                     : "No connection to \(name). \(next)\(shown)"),
                 details: details,
-                actions: actions
+                // Signing in is the way forward when it applies; Pause and
+                // Resume stay in the toolbar's ⋯ menu.
+                action: input.primaryAction == .connect ? .connect : pauseOrResume
             )
         }
     }
@@ -274,6 +268,12 @@ extension ClusterStatusContent {
         }
         return "Stop the \(clusterName) sign-in; clusters queued by the same Connect or Reconnect are skipped too "
             + "(Cancel in the session bar stops every queued sign-in)"
+    }
+
+    /// What Details shows: the hint, then the raw output.
+    var disclosure: String? {
+        let parts = [hint, details].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
     static func firstLine(_ text: String) -> String {
@@ -340,7 +340,7 @@ extension RefreshFailure {
 
 // MARK: - Views
 
-/// The cluster dashboard's strip, fed from its session.
+/// The cluster page's banner, fed from its session.
 struct ClusterStatusStrip: View {
     @ObservedObject var session: ClusterSession
     let presentation: ClusterPresentation
@@ -370,9 +370,10 @@ struct ClusterStatusStrip: View {
     }
 }
 
-/// Draws one `ClusterStatusContent`: icon, headline, hint, an inline
-/// Details disclosure (inline rather than a popover, so the full output
-/// stays visible while the user acts on it) and the actions.
+/// Draws one `ClusterStatusContent` as one line: the status icon, one
+/// sentence, a Details disclosure (the hint and the raw output, inline so
+/// the full output stays visible while the user acts on it) and the one
+/// action. The page's last snapshot stays on screen under it.
 struct StatusStripView: View {
     let content: ClusterStatusContent
     let clusterName: String
@@ -403,53 +404,45 @@ struct StatusStripView: View {
                     Image(systemName: content.systemImage)
                         .font(AppFont.bodyEmphasised)
                         .foregroundStyle(content.tone.color)
-                        .frame(width: 20)
                         .accessibilityHidden(true)
                 }
 
-                VStack(alignment: .leading, spacing: Spacing.hairline) {
-                    Text(content.text)
-                        .font(AppFont.bodyEmphasised)
-                        .foregroundStyle(content.tone == .critical
-                            ? content.tone.color.legibleText(in: colorScheme)
-                            : Color.primary)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .textSelection(.enabled)
-                    if let hint = content.hint {
-                        Text(hint)
-                            .font(AppFont.caption)
-                            .foregroundStyle(AppColor.textSecondary)
-                            .lineLimit(2)
-                            .truncationMode(.tail)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
+                Text(content.text)
+                    .font(AppFont.body)
+                    .foregroundStyle(content.tone == .critical
+                        ? content.tone.color.legibleText(in: colorScheme)
+                        : AppColor.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+                    .help(content.hint.map { "\(content.text)\n\n\($0)" } ?? content.text)
 
-                if content.details != nil {
+                if content.disclosure != nil {
                     Button {
                         withAnimation(AppMotion.ease) {
                             showsDetails.toggle()
                         }
                     } label: {
                         Label("Details", systemImage: showsDetails ? "chevron.up" : "chevron.down")
+                            .labelStyle(.titleAndIcon)
                             .lineLimit(1)
                             .fixedSize()
                     }
+                    .buttonStyle(.borderless)
                     .controlSize(.small)
-                    .help(showsDetails ? "Hide the full output" : "Show the full output, how often it failed and when")
+                    .help(showsDetails ? "Hide the details" : "What it means, how often it failed and when, and the full output")
                     .accessibilityValue(showsDetails ? "expanded" : "collapsed")
                 }
 
-                ForEach(content.actions, id: \.self) { action in
+                if let action = content.action {
                     actionButton(action)
                 }
             }
 
-            if showsDetails, let details = content.details {
+            if showsDetails, let disclosure = content.disclosure {
                 ScrollView {
-                    Text(details)
+                    Text(disclosure)
                         .font(AppFont.identifier)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -462,9 +455,7 @@ struct StatusStripView: View {
                 .accessibilityLabel("\(clusterName) status details")
             }
         }
-        .padding(.horizontal, Spacing.group)
-        .padding(.vertical, Spacing.item)
-        .groupSurface(padding: 0)
+        .padding(.vertical, Spacing.tight)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(clusterName) status")
     }
@@ -497,7 +488,7 @@ struct StatusStripView: View {
             .controlSize(.small)
             .help("Stop retrying in the background; the last snapshot stays on screen")
         case .cancelSignIn:
-            Button("Cancel sign-in", role: .cancel) { onAction(.cancelSignIn) }
+            Button("Cancel", role: .cancel) { onAction(.cancelSignIn) }
                 .controlSize(.small)
                 .fixedSize()
                 .help(content.cancelSignInHelp ?? "Stop the \(clusterName) sign-in")

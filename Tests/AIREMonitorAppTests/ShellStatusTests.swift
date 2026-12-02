@@ -49,7 +49,7 @@ private func input(
     )
 }
 
-@Suite("Cluster status strip")
+@Suite("Cluster status banner")
 struct ClusterStatusContentTests {
     @Test("The first automatic failure shows at once, not only after the backoff grows")
     func firstFailureShows() throws {
@@ -59,7 +59,7 @@ struct ClusterStatusContentTests {
         #expect(content.systemImage == "wifi.exclamationmark")
         #expect(content.hint?.contains("Retrying every 10s") == true)
         #expect(content.hint?.contains("in a row") == false)
-        #expect(content.actions == [.pause])
+        #expect(content.action == .pause)
         let details = try #require(content.details)
         #expect(details.contains("First failure"))
         #expect(details.contains("Operation timed out"))
@@ -80,7 +80,10 @@ struct ClusterStatusContentTests {
         #expect(content.hint?.contains("Signing in again will not help") == true)
         #expect(content.details?.contains("3 failures in a row") == true)
         #expect(content.details?.contains("python3: can't open file") == true)
-        #expect(!content.actions.contains(.connect))
+        #expect(content.action == .pause, "no sign-in fixes it")
+        // Details holds the hint, then the raw output.
+        #expect(content.disclosure?.hasPrefix("Failed 3 times in a row.") == true)
+        #expect(content.disclosure?.contains("python3: can't open file") == true)
     }
 
     @Test("A setup problem on a cluster that is not connected never says signing in 'again'")
@@ -89,7 +92,7 @@ struct ClusterStatusContentTests {
         let notConnected = try #require(ClusterStatusContent.make(input(phase: .notConnected, primaryAction: .connect, failure: setup)))
         #expect(notConnected.hint?.hasSuffix("Signing in will not fix it.") == true)
         #expect(notConnected.hint?.contains("again") == false)
-        #expect(!notConnected.actions.contains(.connect))
+        #expect(notConnected.action != .connect)
 
         // Cached data from an earlier session: there was a sign-in to repeat.
         let stale = try #require(ClusterStatusContent.make(input(phase: .stale, primaryAction: .connect, failure: setup)))
@@ -106,17 +109,17 @@ struct ClusterStatusContentTests {
         #expect(content.tone == .warning)
         #expect(content.systemImage == "server.rack")
         #expect(content.hint?.contains("still live") == true)
-        #expect(content.actions == [.pause])
+        #expect(content.action == .pause)
     }
 
-    @Test("A lost connection on cached data offers Connect, then Pause")
+    @Test("A lost connection on cached data offers Connect, its one action")
     func transportStale() throws {
         let content = try #require(ClusterStatusContent.make(input(
             phase: .stale,
             primaryAction: .connect,
             failure: failure(.transport, count: 4)
         )))
-        #expect(content.actions == [.connect, .pause])
+        #expect(content.action == .connect)
         #expect(content.hint?.contains("No connection to Calder. Sign in again to refresh.") == true)
         #expect(content.hint?.contains("The last snapshot stays on screen.") == true)
     }
@@ -129,7 +132,7 @@ struct ClusterStatusContentTests {
             isPaused: true,
             failure: failure(.transport, count: 6)
         )))
-        #expect(content.actions == [.resume])
+        #expect(content.action == .resume)
         #expect(content.tone == .unavailable)
         #expect(content.hint == "Before the pause: Calder did not answer")
         #expect(content.details?.contains("6 failures in a row") == true)
@@ -158,14 +161,14 @@ struct ClusterStatusContentTests {
         #expect(content.text == "Calder rejected the password.")
         #expect(content.tone == .critical)
         #expect(content.details == "Calder rejected the password.\nTry again.")
-        #expect(content.actions == [.connect, .pause])
+        #expect(content.action == .connect)
     }
 
     @Test("A sign-in in progress wins: progress and Cancel, nothing else")
     func signingInWins() throws {
         let content = try #require(ClusterStatusContent.make(input(phase: .signingIn, failure: failure(.transport))))
         #expect(content.showsProgress)
-        #expect(content.actions == [.cancelSignIn])
+        #expect(content.action == .cancelSignIn)
     }
 
     @Test("Cancel sign-in says what else it stops: never 'nothing else is affected' for the running sign-in")
@@ -181,7 +184,7 @@ struct ClusterStatusContentTests {
         #expect(runningHelp.contains("Cancel in the session bar stops every queued sign-in"))
 
         let queued = try #require(ClusterStatusContent.make(input(phase: .queued)))
-        #expect(queued.actions == [.cancelSignIn])
+        #expect(queued.action == .cancelSignIn)
         #expect(queued.cancelSignInHelp == "Take Calder out of the sign-in queue; the other sign-ins go ahead")
     }
 
