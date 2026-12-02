@@ -373,9 +373,9 @@ struct FilesFooterLegibilityTests {
         let plain = try #require(NSColor(Color.orange).usingColorSpace(.sRGB))
         #expect(contrast(plain, background) < 3)
         // Dark mode keeps the bright tint; an uncapped listing is quiet
-        // secondary text, in its legible light-mode shade.
+        // secondary text, the app's legible secondary in both schemes.
         #expect(FilesDashboard.itemsSummaryColor(truncated: true, in: .dark) == Color.orange)
-        #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .dark) == Color.secondary)
+        #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .dark) == AppColor.textSecondary)
         #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .light) == Color.secondary.legibleText(in: .light))
         #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .light) != Color.secondary)
     }
