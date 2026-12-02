@@ -267,6 +267,8 @@ struct SessionsCard: View {
                     : "\(budget.unansweredInARow) Duo pushes in a row went unanswered"
             case .cancelled:
                 why = "a sign-in was cancelled"
+            case .stateUnreadable:
+                why = "the record of earlier Duo pushes could not be read"
             }
             return "Automatic sign-in waits for you: \(why). Signing in yourself starts it again."
         }

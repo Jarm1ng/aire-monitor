@@ -59,12 +59,59 @@ private enum JSONFile {
         try writeData(data, to: url)
     }
 
+    /// Any directory it has to create (`.runtime` first of all) is 0700.
     static func writeData(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
         )
         try data.write(to: url, options: .atomic)
+    }
+
+    /// Like `writeData`, but the file is created with `mode` from the start
+    /// (a temporary file opened with it, then renamed over the old one), so
+    /// it is never readable by others, not even for a moment.
+    static func writeData(_ data: Data, to url: URL, mode: mode_t) throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, mode)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var failure: Int32 = 0
+        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            var offset = 0
+            while offset < buffer.count, let base = buffer.baseAddress {
+                let written = Darwin.write(descriptor, base + offset, buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR {
+                        continue
+                    }
+                    failure = errno
+                    return
+                }
+                offset += written
+            }
+        }
+        if failure == 0, fsync(descriptor) != 0 {
+            failure = errno
+        }
+        if close(descriptor) != 0, failure == 0 {
+            failure = errno
+        }
+        if failure == 0, rename(temporary.path, url.path) != 0 {
+            failure = errno
+        }
+        if failure != 0 {
+            unlink(temporary.path)
+            throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+        }
     }
 }
 
@@ -637,12 +684,23 @@ struct AutoConnectState: Codable, Equatable {
         case automaticSignInSince
     }
 
+    /// The budget and the in-flight marker are strict: one that is there
+    /// but does not read throws, and the store then loads the whole record
+    /// as unreadable (stopped). Unreadable intents only mean "no drop at
+    /// launch".
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        budget = (try? container.decodeIfPresent(PushBudget.self, forKey: .budget)) ?? PushBudget()
-        // Anything unreadable here only means "no drop at launch".
+        budget = try container.decodeIfPresent(PushBudget.self, forKey: .budget) ?? PushBudget()
         intents = (try? container.decodeIfPresent([String: Intent].self, forKey: .intents)) ?? [:]
-        automaticSignInSince = try? container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
+        automaticSignInSince = try container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
+    }
+
+    /// What a record that exists but cannot be read loads as: stopped until
+    /// the user signs in, with no intents (no drop at launch).
+    static var unreadable: AutoConnectState {
+        var state = AutoConnectState()
+        state.budget = .unreadable
+        return state
     }
 }
 
@@ -653,12 +711,36 @@ struct AutoConnectStore {
         URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
     }
 
+    /// Fails closed. No file: a fresh record. A file that is there but
+    /// cannot be read or decoded (empty, cut short, unreadable, a budget or
+    /// marker of the wrong shape): stopped until the user signs in
+    /// (`AutoConnectState.unreadable`), never a refilled budget. The file
+    /// is left in place, so a relaunch reads the same until a save replaces
+    /// it; a copy is kept beside it as `.bad`.
     func load() -> AutoConnectState {
-        JSONFile.decodeQuarantining(AutoConnectState.self, from: url) ?? AutoConnectState()
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            if errno == ENOENT {
+                return AutoConnectState()
+            }
+            Log.cache.error("auto_connect.json cannot be looked at (errno \(errno, privacy: .public)): automatic sign-in stays stopped")
+            return .unreadable
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            return try JSONDecoder().decode(AutoConnectState.self, from: data)
+        } catch {
+            Log.cache.error("auto_connect.json cannot be read: automatic sign-in stays stopped until you sign in: \(String(describing: error), privacy: .public)")
+            let copy = url.appendingPathExtension("bad")
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.copyItem(at: url, to: copy)
+            return .unreadable
+        }
     }
 
+    /// Written 0600 (atomically), in a `.runtime` the app creates 0700.
     func save(_ state: AutoConnectState) throws {
-        try JSONFile.write(state, to: url, pretty: true)
+        try JSONFile.writeData(JSONEncoder.prettySorted.encode(state), to: url, mode: 0o600)
     }
 }
 

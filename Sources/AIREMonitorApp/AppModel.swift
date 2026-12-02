@@ -216,6 +216,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// the push budget in `.runtime/auto_connect.json`.
     private var intents: [String: AutoConnectState.Intent]
     private var lastSavedAutoConnectState: AutoConnectState?
+    /// The last save of `.runtime/auto_connect.json` failed (a full disk,
+    /// say). A push could not be counted then, so no automatic sign-in
+    /// starts until a save works again (`Context.isStateUnsaved`).
+    @Published private(set) var isAutoConnectStateUnsaved = false
     /// Reading the saved password needs the user (a Keychain prompt nobody
     /// answered, or access denied); set until a read succeeds.
     private(set) var keychainNeedsUser = false
@@ -876,9 +880,18 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     return
                 }
                 // Recorded before the helper can send a push: a crash from
-                // here on still counts it.
+                // here on still counts it. If it cannot be recorded, the
+                // helper does not run.
                 automaticSignInSince = clock()
-                persistAutoConnectState()
+                guard persistAutoConnectState() else {
+                    automaticSignInSince = nil
+                    Log.sharing.error("Automatic sign-in of \(id.rawValue, privacy: .public) held back: its record could not be saved")
+                    for remaining in ids[index...] {
+                        self.session(for: remaining)?.cancelQueuedLogin(reason: "Waiting to sign in again")
+                    }
+                    notAttempted(ids[index...], automatic: true)
+                    return
+                }
             }
             let outcome = await session.performLogin(
                 password: loginPassword,
@@ -1755,26 +1768,37 @@ final class AppModel: ObservableObject, ClusterSessionHost {
 
     /// Writes the push budget and the intents when they changed (once
     /// started: a preview or a model under construction writes nothing).
-    private func persistAutoConnectState() {
+    /// Returns whether the file now holds them. A failed save is not only
+    /// logged: it holds automatic sign-in (`isAutoConnectStateUnsaved`)
+    /// until a later save works.
+    @discardableResult
+    private func persistAutoConnectState() -> Bool {
         guard hasStarted else {
-            return
+            return true
         }
         var state = AutoConnectState()
         state.budget = autoReconnect.budget
         state.intents = intents
         state.automaticSignInSince = automaticSignInSince
         guard state != lastSavedAutoConnectState else {
-            return
+            return true
         }
         let root = appliedProjectRoot
         guard !root.isEmpty else {
-            return
+            return true
         }
         do {
             try AutoConnectStore(projectRoot: root).save(state)
             lastSavedAutoConnectState = state
+            if isAutoConnectStateUnsaved {
+                isAutoConnectStateUnsaved = false
+                Log.cache.info("The automatic sign-in state could be saved again")
+            }
+            return true
         } catch {
             Log.cache.error("Could not save the automatic sign-in state: \(String(describing: error), privacy: .public)")
+            isAutoConnectStateUnsaved = true
+            return false
         }
     }
 
@@ -1855,7 +1879,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             savedPassword: savedPassword,
             keychainNeedsUser: keychainNeedsUser,
             isKeychainReadInFlight: keychainReadInFlight,
-            isAnyLoginActive: isAnyLoginActive || automaticStartTask != nil
+            isAnyLoginActive: isAnyLoginActive || automaticStartTask != nil,
+            isStateUnsaved: isAutoConnectStateUnsaved
         )
     }
 
@@ -1896,9 +1921,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         if policy != autoReconnect {
             autoReconnect = policy
         }
+        // Saved before deciding: no automatic push may start while a push
+        // could not be counted (a failed save holds them, and every look
+        // tries the save again).
+        persistAutoConnectState()
         let decision = autoReconnect.decide(reconnectContext(now: now))
         updateReconnectSchedule(decision)
-        persistAutoConnectState()
         // Only a started app signs in: previews and a model under
         // construction never run a helper.
         guard hasStarted, !decision.start.isEmpty else {
@@ -2279,7 +2307,16 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         savePreferences()
         // The push budget and the intents move with it: the next launch
-        // reads them from the new root.
+        // reads them from the new root. The new root's own record is never
+        // made less strict: the stricter budget of the two is kept (one
+        // person answers every push, whichever checkout asked), and an
+        // automatic sign-in it shows in flight counts as unanswered.
+        let incoming = AutoConnectStore(projectRoot: root).load()
+        var theirs = AutoReconnectPolicy(budget: incoming.budget)
+        if let lost = incoming.automaticSignInSince {
+            theirs.automaticSignInLost(at: lost)
+        }
+        autoReconnect.adoptStricterBudget(theirs.budget)
         lastSavedAutoConnectState = nil
         persistAutoConnectState()
     }

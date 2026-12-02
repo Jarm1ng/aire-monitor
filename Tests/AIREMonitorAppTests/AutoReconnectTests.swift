@@ -199,6 +199,42 @@ struct PushBudgetTests {
         #expect(!none.lastStrikeApproved)
     }
 
+    @Test("A budget field of the wrong shape makes the record unreadable; the stricter of two budgets wins")
+    func strictBudget() throws {
+        for json in [
+            #"{"unansweredInARow":"x"}"#,
+            #"{"stop":5}"#,
+            #"{"lastUnansweredAt":"yesterday"}"#,
+            #"{"approvedButFailed":true}"#,
+            #"{"lastStrikeApproved":"yes"}"#,
+            "7",
+        ] {
+            #expect(throws: (any Error).self, "\(json)") {
+                _ = try JSONDecoder().decode(PushBudget.self, from: Data(json.utf8))
+            }
+        }
+        var one = PushBudget()
+        one.pushUnanswered(at: t0)
+        var two = PushBudget()
+        two.pushUnanswered(at: t0)
+        two.pushUnanswered(at: t0.addingTimeInterval(60))
+        var stopped = PushBudget()
+        stopped.stop(.cancelled)
+        var later = PushBudget()
+        later.pushUnanswered(at: t0.addingTimeInterval(600))
+        #expect(PushBudget.stricter(one, two) == two)
+        #expect(PushBudget.stricter(two, one) == two)
+        #expect(PushBudget.stricter(two, stopped) == stopped)
+        #expect(PushBudget.stricter(stopped, PushBudget()) == stopped)
+        #expect(PushBudget.stricter(PushBudget(), one) == one)
+        #expect(PushBudget.stricter(one, later) == later)
+        #expect(PushBudget.unreadable.stop == .stateUnreadable)
+        #expect(PushBudget.unreadable.nextPushNotBefore == nil)
+        var policy = AutoReconnectPolicy(budget: one)
+        policy.adoptStricterBudget(stopped)
+        #expect(policy.budget == stopped)
+    }
+
     @Test("The state file keeps the budget, the intents and an automatic sign-in in flight; unreadable intents mean no relaunch drop")
     func stateFile() throws {
         var state = AutoConnectState()
@@ -218,6 +254,58 @@ struct PushBudgetTests {
         #expect(older.intents["aire"]?.controlPath == nil)
         #expect(older.intents["aire"]?.username == "u")
         #expect(older.automaticSignInSince == nil)
+    }
+}
+
+@Suite("Automatic sign-in record on disk")
+struct AutoConnectStoreTests {
+    private let t0 = at(2026, 12, 1, 10, 0)
+
+    private func temporaryRoot() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-auto-connect-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test("No file loads fresh; a file that is there but cannot be read loads stopped, never refilled")
+    func failsClosed() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AutoConnectStore(projectRoot: root.path)
+        #expect(store.load() == AutoConnectState())
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".runtime"), withIntermediateDirectories: true)
+        for contents in ["", "{", "[1,2]", #"{"budget": 5}"#, #"{"budget": {"unansweredInARow": "x"}}"#, #"{"automaticSignInSince": "soon"}"#] {
+            try Data(contents.utf8).write(to: store.url)
+            let loaded = store.load()
+            #expect(loaded.budget.stop == .stateUnreadable, "\(contents)")
+            #expect(loaded.intents.isEmpty)
+            #expect(FileManager.default.fileExists(atPath: store.url.path), "left in place, so a relaunch reads the same")
+        }
+        // A file that cannot be read at all.
+        try Data("{}".utf8).write(to: store.url)
+        chmod(store.url.path, 0)
+        #expect(store.load().budget.stop == .stateUnreadable)
+        // A save replaces it.
+        var state = AutoConnectState()
+        state.budget.pushUnanswered(at: t0)
+        try store.save(state)
+        #expect(store.load() == state)
+        // Intents of the wrong shape only mean "no drop at launch".
+        try Data(#"{"intents": 7}"#.utf8).write(to: store.url)
+        #expect(store.load() == AutoConnectState())
+    }
+
+    @Test("The app creates .runtime 0700 and writes the record 0600, leaving no temporary file")
+    func modes() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AutoConnectStore(projectRoot: root.path)
+        try store.save(AutoConnectState())
+        try store.save(AutoConnectState())
+        let runtime = root.appendingPathComponent(".runtime").path
+        #expect(try FileManager.default.attributesOfItem(atPath: runtime)[.posixPermissions] as? Int == 0o700)
+        #expect(try FileManager.default.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: runtime).filter { $0.hasSuffix(".tmp") }.isEmpty)
     }
 }
 

@@ -227,6 +227,10 @@ struct PushBudget: Equatable, Codable, Sendable {
         case unanswered
         /// The user cancelled a sign-in.
         case cancelled
+        /// The saved record of earlier pushes exists but could not be read:
+        /// how many went unanswered, or whether everything was stopped, is
+        /// unknown, so nothing is pushed until the user signs in.
+        case stateUnreadable
     }
 
     /// Pushes in a row that did not end in a session (the strikes).
@@ -309,13 +313,15 @@ struct PushBudget: Equatable, Codable, Sendable {
         case lastStrikeApproved
     }
 
+    /// Strict: a field that is there but does not read throws, and the
+    /// caller then treats the whole record as unreadable (stopped). Only an
+    /// unfamiliar stop reason (a newer release wrote it) reads, as a stop.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        unansweredInARow = max(0, min((try? container.decodeIfPresent(Int.self, forKey: .unansweredInARow)) ?? 0, Self.limit))
-        lastUnansweredAt = try? container.decodeIfPresent(Date.self, forKey: .lastUnansweredAt)
-        // An unfamiliar stop reason (a newer release wrote it) still stops.
-        if container.contains(.stop), (try? container.decodeNil(forKey: .stop)) == false {
-            stop = (try? container.decode(Stop.self, forKey: .stop)) ?? .declined
+        unansweredInARow = max(0, min(try container.decodeIfPresent(Int.self, forKey: .unansweredInARow) ?? 0, Self.limit))
+        lastUnansweredAt = try container.decodeIfPresent(Date.self, forKey: .lastUnansweredAt)
+        if container.contains(.stop), try container.decodeNil(forKey: .stop) == false {
+            stop = Stop(rawValue: try container.decode(String.self, forKey: .stop)) ?? .declined
         }
         if unansweredInARow >= Self.limit, stop == nil {
             stop = .unanswered
@@ -324,9 +330,35 @@ struct PushBudget: Equatable, Codable, Sendable {
             // A count without a time cannot be waited out: wait from now.
             lastUnansweredAt = Date()
         }
-        approvedButFailed = max(0, min((try? container.decodeIfPresent(Int.self, forKey: .approvedButFailed)) ?? 0, unansweredInARow))
-        lastStrikeApproved = approvedButFailed > 0
-            && ((try? container.decodeIfPresent(Bool.self, forKey: .lastStrikeApproved)) ?? false)
+        approvedButFailed = max(0, min(try container.decodeIfPresent(Int.self, forKey: .approvedButFailed) ?? 0, unansweredInARow))
+        let lastApproved = try container.decodeIfPresent(Bool.self, forKey: .lastStrikeApproved) ?? false
+        lastStrikeApproved = approvedButFailed > 0 && lastApproved
+    }
+
+    /// A budget whose record could not be read: stopped until the user
+    /// signs in.
+    static var unreadable: PushBudget {
+        var budget = PushBudget()
+        budget.stop = .stateUnreadable
+        return budget
+    }
+
+    /// The stricter of two budgets: a stopped one over one that is not,
+    /// then more strikes in a row, then the later last strike (the longer
+    /// wait). Used when the project root changes, so the new root's record
+    /// is never made less strict.
+    static func stricter(_ first: PushBudget, _ second: PushBudget) -> PushBudget {
+        switch (first.stop, second.stop) {
+        case (.some, _):
+            return first
+        case (nil, .some):
+            return second
+        case (nil, nil):
+            if first.unansweredInARow != second.unansweredInARow {
+                return first.unansweredInARow > second.unansweredInARow ? first : second
+            }
+            return (first.lastUnansweredAt ?? .distantPast) >= (second.lastUnansweredAt ?? .distantPast) ? first : second
+        }
     }
 }
 
@@ -434,6 +466,10 @@ struct AutoReconnectPolicy: Equatable {
         var isKeychainReadInFlight = false
         /// A sign-in runs or waits in the queue.
         var isAnyLoginActive = false
+        /// The last save of the automatic sign-in record failed: a strike
+        /// could not be recorded, so nothing automatic starts until a save
+        /// works again (tried at least every 30 s).
+        var isStateUnsaved = false
     }
 
     /// Why an automatic push may not start yet.
@@ -451,6 +487,7 @@ struct AutoReconnectPolicy: Equatable {
         case network
         case away
         case keychain
+        case stateUnsaved
     }
 
     enum Gate: Equatable, Sendable {
@@ -492,6 +529,12 @@ struct AutoReconnectPolicy: Equatable {
 
     init(budget: PushBudget = PushBudget()) {
         self.budget = budget
+    }
+
+    /// Keeps the stricter of this budget and `other` (a project root
+    /// change meets the new root's record).
+    mutating func adoptStricterBudget(_ other: PushBudget) {
+        budget = PushBudget.stricter(budget, other)
     }
 
     var isEmpty: Bool { plans.isEmpty }
@@ -920,6 +963,9 @@ struct AutoReconnectPolicy: Equatable {
         if let stop = budget.stop {
             return .blocked(.budgetStopped(stop), until: nil)
         }
+        if context.isStateUnsaved {
+            return .blocked(.stateUnsaved, until: context.now.addingTimeInterval(Self.oldSessionRecheck))
+        }
         if context.isKeychainReadInFlight {
             return .blocked(.keychain, until: nil)
         }
@@ -1063,6 +1109,8 @@ struct AutoReconnectPolicy: Equatable {
                 return .whenYouAreBack
             case .keychain:
                 return .waiting(.keychain)
+            case .stateUnsaved:
+                return .recordUnsaved
             }
         }
     }
@@ -1088,6 +1136,8 @@ struct AutoReconnectPolicy: Equatable {
             return .pushDeclined
         case .cancelled:
             return .cancelled
+        case .stateUnreadable:
+            return .stateUnreadable
         case .unanswered:
             let count = max(budget.unansweredInARow, 1)
             if budget.approvedButFailed > 0 {
@@ -1128,6 +1178,7 @@ enum ReconnectNext: Equatable {
         case passwordRejected
         case keychain
         case passwordMissing
+        case stateUnreadable
         case gaveUp
 
         /// What the app waits for the user about: "push declined", …
@@ -1151,6 +1202,8 @@ enum ReconnectNext: Equatable {
                 return "allow Keychain access"
             case .passwordMissing:
                 return "no saved password found"
+            case .stateUnreadable:
+                return "the record of earlier Duo pushes could not be read"
             case .gaveUp:
                 return "automatic tries stop 24 h after a drop"
             }
@@ -1176,6 +1229,9 @@ enum ReconnectNext: Equatable {
     case oldSessionClosing
     /// The old session could not be checked: looked at again shortly.
     case oldSessionUnchecked
+    /// The automatic sign-in record cannot be saved (a full disk, say), so
+    /// a push could not be counted: tried again shortly.
+    case recordUnsaved
     case quietHoursUntil(Date)
     case nextTry(Date, RetryReason?)
     case waiting(WaitReason)
@@ -1209,6 +1265,8 @@ enum ReconnectNext: Equatable {
             return "signs in again once the old session has closed"
         case .oldSessionUnchecked:
             return "the old session could not be checked: looking again shortly"
+        case .recordUnsaved:
+            return "its record cannot be saved (disk full?): signs in again once it can"
         case .quietHoursUntil(let date):
             return "signs in again at \(Self.clock(date, now: now, calendar: calendar)) (quiet hours)"
         case .nextTry(let date, let reason):

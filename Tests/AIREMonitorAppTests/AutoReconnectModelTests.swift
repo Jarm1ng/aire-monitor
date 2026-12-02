@@ -296,6 +296,62 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("While the record cannot be saved no automatic push starts, the card says so, and a save that works lets it go")
+    func unsavedRecordHolds() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        // A directory where the file goes: every save fails.
+        let file = URL(fileURLWithPath: h.root.path).appendingPathComponent(".runtime/auto_connect.json")
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let reads = h.credentials.reads.count
+        try await h.drop(.aire)
+        try await waitUntil("held") { h.model.reconnectNext(for: .aire) == .recordUnsaved }
+        #expect(h.model.isAutoConnectStateUnsaved)
+        h.clock.advance(31)
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        #expect(h.credentials.reads.count == reads, "not even the password is read")
+        try FileManager.default.removeItem(at: file)
+        h.clock.advance(31)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("signed in once the record saves") { h.backend(.aire).loginCalls.count == 1 }
+        #expect(!h.model.isAutoConnectStateUnsaved)
+    }
+
+    @Test("A new project root never gets a less strict record: the stricter budget wins, both ways")
+    func rootChangeKeepsStricterBudget() async throws {
+        // Stopped here, nothing in the new root: the new root's file is stopped.
+        var stopped = AutoConnectState()
+        stopped.budget.stop(.cancelled)
+        let h = try ReconnectHarness(away: true, state: stopped, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        let other = try TemporaryProjectRoot()
+        defer { other.remove() }
+        try other.write("# collector stub\n", to: MonitorService.collectorScript)
+        h.model.commitProjectRoot(other.path)
+        #expect(AutoConnectStore(projectRoot: other.path).load().budget.stop == .cancelled)
+
+        // Fresh here, a stopped record (and one in flight) in the new root:
+        // it stays stopped, and this run stops too.
+        let g = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { g.stop() }
+        try await g.start()
+        let third = try TemporaryProjectRoot()
+        defer { third.remove() }
+        try third.write("# collector stub\n", to: MonitorService.collectorScript)
+        var theirs = AutoConnectState()
+        theirs.budget.pushUnanswered(at: at(2026, 12, 1, 9, 0))
+        theirs.automaticSignInSince = at(2026, 12, 1, 9, 30)
+        try AutoConnectStore(projectRoot: third.path).save(theirs)
+        g.model.commitProjectRoot(third.path)
+        #expect(g.model.autoReconnect.budget.unansweredInARow == 2, "their strike and the lost attempt both count")
+        #expect(AutoConnectStore(projectRoot: third.path).load().budget.unansweredInARow == 2)
+    }
+
     @Test("A read that finds no saved password holds the cluster instead of reading again at once")
     func missingPasswordHolds() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))

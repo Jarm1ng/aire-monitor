@@ -420,7 +420,11 @@ Every automatic attempt passes through one function, `AutoReconnectPolicy.maySta
 - on the 30 s continuity timer;
 - at the one moment the decision names as the next change (`Decision.nextCheck`).
 
-**The push budget** (`PushBudget`, saved in `.runtime/auto_connect.json`) holds for every cluster and in both modes, because one person answers every push. Switching the mode or relaunching never refills it.
+**The push budget** (`PushBudget`, saved in `.runtime/auto_connect.json`) holds for every cluster and in both modes, because one person answers every push. Switching the mode or relaunching never refills it. The file fails closed:
+- **Reading it.** No file is a fresh budget. A file that is there but cannot be read or decoded (empty, cut short, no permission, a budget or in-flight time of the wrong shape) loads as stopped until the user signs in ("the record of earlier Duo pushes could not be read"), never as a fresh budget. It is left in place, so a relaunch reads the same until a save replaces it, and a copy is kept beside it as `auto_connect.json.bad`. Unreadable intents only mean no drop at launch.
+- **Saving it.** A save that fails (a full disk, say) holds every automatic sign-in until a save works again, because a strike could not be recorded meanwhile ("its record cannot be saved (disk full?): signs in again once it can"). Every look tries again, at least every 30 s. The in-flight time is saved before an automatic helper starts; if that save fails, the helper does not run.
+- **Moving it.** When the project root changes, the budget moves to the new root, but the stricter of the two budgets is kept: a stopped one over one that is not, then more strikes, then the later one. An automatic sign-in the new root's file shows in flight counts as unanswered.
+- **Modes.** The file is written 0600 (a temporary file opened 0600, then renamed over it). Any directory the app creates for its files, `.runtime` first of all, is 0700.
 
 - It counts the user's own pushes as well as automatic ones.
 - A declined push (or one that ended for no known reason) stops everything until the user signs in. So does a cancelled sign-in: Cancel sign-in, or cancelling one cluster's sign-in, queued or running, yours or automatic.
