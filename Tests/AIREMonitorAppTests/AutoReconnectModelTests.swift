@@ -1009,6 +1009,54 @@ struct AutoReconnectModelTests {
         #expect(h.credentials.promptAllowed.filter { $0 }.count == 1, "no second read that could prompt")
     }
 
+    /// A late read's password, held: the read gave up waiting, the user
+    /// then answered with "Allow", and nobody is at the Mac to sign in.
+    private func holdingALatePassword(away: Bool = false) async throws -> ReconnectHarness {
+        let h = try ReconnectHarness(away: away, start: at(2026, 12, 1, 10, 0))
+        h.model.keychainTimeouts = (attended: 0.3, unattended: 0.3)
+        try await h.start()
+        h.presence.value = true
+        h.credentials.holdReads()
+        try await h.drop(.aire)
+        try await waitUntil("the read gave up waiting") { h.model.keychainNeedsUser }
+        h.presence.value = false
+        h.credentials.releaseReads()
+        try await waitUntil("held") { h.model.holdsLatePassword }
+        return h
+    }
+
+    @Test("A late read's password is dropped by its own 2-minute timer, when a password is forgotten, at a sign-in and at quit")
+    func latePasswordDropped() async throws {
+        do {
+            let h = try await holdingALatePassword()
+            defer { h.stop() }
+            let dropsAt = try #require(h.model.latePasswordDropsAt)
+            #expect(abs(dropsAt.timeIntervalSinceNow - AppModel.latePasswordLifetime) < 5, "a timer of its own, 2 minutes")
+            #expect(h.backend(.aire).loginCalls.isEmpty)
+        }
+        do {
+            let h = try await holdingALatePassword()
+            defer { h.stop() }
+            h.model.forgetSavedPassword()
+            #expect(!h.model.holdsLatePassword)
+            #expect(h.model.latePasswordDropsAt == nil)
+        }
+        do {
+            let h = try await holdingALatePassword()
+            defer { h.stop() }
+            // The user's own sign-in, typed.
+            h.model.password = "typed"
+            h.model.signIn([.calder])
+            try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
+            #expect(!h.model.holdsLatePassword)
+        }
+        do {
+            let h = try await holdingALatePassword()
+            h.stop()
+            #expect(!h.model.holdsLatePassword, "gone at quit")
+        }
+    }
+
     @Test("A Keychain prompt nobody answers never holds up a sign-in the user starts")
     func keychainPromptNeverBlocks() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))

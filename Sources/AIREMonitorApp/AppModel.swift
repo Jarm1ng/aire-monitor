@@ -247,10 +247,35 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// The password a read found after its sign-in had given up on it (the
     /// user answered the prompt late). Kept only for the very next
     /// automatic sign-in of that account, so "Allow" (rather than "Always
-    /// Allow") does not raise the prompt a second time; dropped once used,
-    /// at any other sign-in, or after `latePasswordLifetime`.
-    private var latePassword: (user: String, password: String, at: Date)?
+    /// Allow") does not raise the prompt a second time. Dropped once used,
+    /// at any other sign-in, when a password is saved, forgotten or flagged
+    /// rejected, at quit, and by its own timer after `latePasswordLifetime`.
+    /// Never logged, saved or published.
+    private var latePassword: (user: String, password: String, at: Date)? {
+        didSet {
+            // Its own timer drops it, not the next look (App Nap or sleep
+            // can put that off for long).
+            latePasswordTimer?.invalidate()
+            latePasswordTimer = nil
+            guard latePassword != nil else {
+                return
+            }
+            let timer = Timer(fire: Date().addingTimeInterval(Self.latePasswordLifetime), interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.latePassword = nil
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            latePasswordTimer = timer
+        }
+    }
     static let latePasswordLifetime: TimeInterval = 120
+    private var latePasswordTimer: Timer?
+
+    /// Test hooks: whether a late read's password is held, and when its
+    /// timer drops it.
+    var holdsLatePassword: Bool { latePassword != nil }
+    var latePasswordDropsAt: Date? { latePasswordTimer?.fireDate }
     /// The last save of `.runtime/auto_connect.json` failed (a full disk,
     /// say). A push could not be counted then, so no automatic sign-in
     /// starts until a save works again (`Context.isStateUnsaved`).
@@ -538,6 +563,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// widget leases, and saves preferences.
     func prepareForTermination() {
         isTerminating = true
+        latePassword = nil
         cancelLogins(byUser: false)
         noteRunning(force: true)
         // `hpc-session` sees at once that nothing can sign in now.
@@ -1540,6 +1566,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     private func persistPasswordIfNeeded(typedPassword: String, loginPassword: String, account user: String) {
+        // A password is being saved: a late read's copy has had its day.
+        latePassword = nil
         guard rememberPassword else {
             return
         }
@@ -1597,6 +1625,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     func forgetSavedPassword() {
+        latePassword = nil
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let accounts = [keychainAccount(for: user)] + legacyKeychainAccounts(for: user)
         let credentials = self.credentials
@@ -1654,6 +1683,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     private func flagSavedPasswordRejected(account user: String) {
+        latePassword = nil
         defaults.set(true, forKey: Self.rejectedPasswordKeyPrefix + user)
         set(\.savedPasswordRejected, true)
         keychainWarning = "The saved password was rejected — type the new password."
