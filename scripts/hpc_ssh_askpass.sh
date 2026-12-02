@@ -25,7 +25,13 @@
 #
 # What happened is reported to the starter through its per-login events file
 # (HPC_ASKPASS_EVENTS), one FIXED word per line — never prompt text, never a
-# secret. The starter turns these into progress lines and exit codes:
+# secret. Each word is written, and read back, BEFORE the answer it records
+# is given: an answer this helper could not record (a full disk, a file that
+# cannot be written) is never given, and the asking ssh is ended first, so
+# not even an empty answer reaches the server. No password and no Duo push
+# leave without a record, so the starter never reports "nothing was sent"
+# for a login that sent something. The starter turns these into progress
+# lines and exit codes:
 #   password         the password was handed to ssh
 #   password-retry   a second password prompt (the first was rejected); refused
 #   password-change  a password-change prompt (expired password); refused
@@ -63,10 +69,13 @@ log_prompt() {
     fi
 }
 
+# Appends one word to the events file and checks it landed. Fails when there
+# is no events file to write to, the append fails, or the last line read back
+# is not the word.
 record_event() {
-    if [ -n "${HPC_ASKPASS_EVENTS:-}" ]; then
-        printf '%s\n' "$1" >> "$HPC_ASKPASS_EVENTS" 2>/dev/null || true
-    fi
+    [ -n "${HPC_ASKPASS_EVENTS:-}" ] || return 1
+    printf '%s\n' "$1" >> "$HPC_ASKPASS_EVENTS" 2>/dev/null || return 1
+    [ "$(tail -n 1 "$HPC_ASKPASS_EVENTS" 2>/dev/null)" = "$1" ] || return 1
 }
 
 has_event() {
@@ -95,6 +104,24 @@ stop_asking_ssh() {
     esac
 }
 
+# The record of this prompt could not be written: give no answer at all. The
+# asking ssh is ended first, because a refusal alone makes ssh send the
+# server an EMPTY answer (a failed password attempt, or for pam_duo maybe a
+# push).
+refuse_unrecorded() {
+    log_prompt "refused-unrecorded-$1"
+    printf '%s\n' "hpc_ssh_askpass: the $1 answer could not be recorded (is the disk full?), so none was given and the sign-in was stopped." >&2
+    stop_asking_ssh
+    exit 1
+}
+
+# Records a refusal before refusing. A refusal that cannot be recorded ends
+# the asking ssh too, so its empty answer is never sent unrecorded.
+refuse() {
+    record_event "$1" || refuse_unrecorded "$1"
+    exit 1
+}
+
 answer_password() {
     if [ -n "${HPC_ASKPASS_FIFO:-}" ]; then
         # Only ever read from a real FIFO: a missing path or a regular file
@@ -104,7 +131,7 @@ answer_password() {
         if [ ! -p "$HPC_ASKPASS_FIFO" ]; then
             log_prompt refused-missing-fifo
             if has_event password; then
-                record_event password-retry
+                refuse password-retry
             fi
             exit 1
         fi
@@ -114,18 +141,20 @@ answer_password() {
             log_prompt refused-empty-password
             exit 1
         fi
+        if ! record_event password; then
+            secret=""
+            refuse_unrecorded password
+        fi
         printf '%s\n' "$secret"
         secret=""
-        record_event password
         return 0
     fi
     if has_event password; then
         log_prompt refused-second-password
-        record_event password-retry
-        exit 1
+        refuse password-retry
     fi
+    record_event password || refuse_unrecorded password
     printf '%s\n' "${HPC_ASKPASS_PASSWORD:-}"
-    record_event password
 }
 
 case "$lower_prompt" in
@@ -136,8 +165,7 @@ case "$lower_prompt" in
         # Password:"). Tell the starter why ssh is about to fail: an expired
         # password, not a wrong one.
         log_prompt refused-password-change
-        record_event password-change
-        exit 1
+        refuse password-change
         ;;
     *password*)
         log_prompt password
@@ -155,18 +183,18 @@ case "$lower_prompt" in
                 *) reason=duo-retry ;;
             esac
             log_prompt "refused-$reason"
-            record_event "$reason"
+            record_event "$reason" || true
             stop_asking_ssh
             exit 1
         fi
+        # No push without a record: "duo" is written (and read back) first.
+        record_event duo || refuse_unrecorded duo
         log_prompt duo
         printf '%s\n' "${HPC_ASKPASS_DUO_OPTION:-1}"
-        record_event duo
         ;;
     *)
         # Unknown prompt (changed host key, legal banner, ...): refuse.
         log_prompt refused-unknown
-        record_event unknown-prompt
-        exit 1
+        refuse unknown-prompt
         ;;
 esac

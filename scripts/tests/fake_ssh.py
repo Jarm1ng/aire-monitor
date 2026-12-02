@@ -74,6 +74,11 @@ Other per-host knobs (one word or number in <HPC_FAKE_HOME>/<knob>/<host>):
                (pam_unix: "(current) UNIX password: ")
   password_delay  seconds before the server asks for the password (a slow
                or silent server)
+  lock_events  `before_password` or `before_duo`: right before that prompt
+               the askpass events file (HPC_ASKPASS_EVENTS) stops being
+               writable (made read-only), as on a disk that just filled up.
+               Every answer the server receives is logged as a kind, never
+               the text, in logs/received/<host>.log.
 
 Global knobs (a file in <HPC_FAKE_HOME>, its content ignored):
 
@@ -274,6 +279,16 @@ def record_line(kind, host, line):
             fh.write(line + "\n")
     except OSError:
         pass
+
+
+def lock_events_file():
+    """The askpass events file stops being writable (see `lock_events`)."""
+    path = os.environ.get("HPC_ASKPASS_EVENTS")
+    if path and os.path.exists(path):
+        try:
+            os.chmod(path, 0o400)
+        except OSError:
+            pass
 
 
 def duo_delay(host):
@@ -500,7 +515,10 @@ def authenticate(host, user):
     delay = password_delay(host)
     if delay > 0:
         time.sleep(delay)
+    if knob("lock_events", host) == "before_password":
+        lock_events_file()
     answer = ask(pw_prompt, via_askpass)
+    record_line("received", host, "password" if answer else "empty-password")
 
     if answer != expected_password():
         # NumberOfPasswordPrompts=1 on the askpass leg: fail immediately.
@@ -538,7 +556,10 @@ def authenticate(host, user):
         prompts = 3
     reason = ""
     for _attempt in range(prompts):
-        ask(reason + duo_menu(user, host), via_askpass)
+        if knob("lock_events", host) == "before_duo":
+            lock_events_file()
+        menu_answer = ask(reason + duo_menu(user, host), via_askpass)
+        record_line("received", host, "duo-option" if menu_answer else "empty-duo")
         record_duo(host)
         delay = duo_delay(host)
         if mode == "deny":

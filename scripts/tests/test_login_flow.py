@@ -71,6 +71,10 @@ Scenarios (see the PASS/FAIL table at the end):
       a check that never answers all exit 5 with every master left running,
       no password handed over and no push; a stale socket with no process
       behind it is replaced as today
+  S22 no answer without a record: when askpass cannot write its events file
+      (a full disk), the starter refuses before any password is handed over,
+      and askpass answers neither the password nor the Duo prompt, ending
+      the ssh that asked: no push, HPC-DUO: none, a non-zero exit
 
 Nothing here touches ~/.ssh or the user's real sessions: every control
 socket, runtime directory and log lives under a private temp work dir, and
@@ -1575,6 +1579,84 @@ def s21_keep_live_masters(h):
     return c
 
 
+def s22_unrecorded_answers_refused(h):
+    """No answer without a record. askpass writes (and reads back) each event
+    before giving the answer it records, and the starter checks the events
+    file can be written before any password is handed over. When it cannot
+    be written (a full disk), nothing that could cost a push is sent:
+      (a) the file cannot be created at all: the starter stops first, exit
+          2, no ssh that could take a password ever runs;
+      (b) it stops being writable just before the password prompt: askpass
+          gives no password and ends the ssh that asked, so the server gets
+          not even an empty answer;
+      (c) it stops being writable just before the Duo prompt: the password
+          went out (and is reported), but the Duo option is never sent and
+          no push is requested.
+    Each ends non-zero with HPC-DUO: none, no FIFO and no ssh left."""
+    c = Check()
+    with throwaway("recfail", "RecFail") as host:
+        events = os.path.join(h.runtime_dir("recfail"), "askpass.events")
+        fifo = os.path.join(h.runtime_dir("recfail"), "askpass.fifo")
+        received = os.path.join(h.logs, "received", host + ".log")
+
+        def leftovers(tag):
+            c.ok(not os.path.exists(fifo), "[%s] askpass FIFO left behind" % tag)
+            c.ok(not h.live_processes_mentioning(host), "[%s] an ssh for %s is still running: %r" % (
+                tag, host, h.live_processes_mentioning(host)))
+            c.ok(not h.master_alive("recfail", "direct"), "[%s] a master was started" % tag)
+
+        # (a) The events path cannot be written (a directory stands there).
+        os.makedirs(h.runtime_dir("recfail"), exist_ok=True)
+        os.makedirs(events)
+        since, pushes = len(h.invocations()), h.duo_count(host)
+        first = h.run_target_starter("recfail", "direct", extra={"HPC_REPORT_DUO": "1"})
+        os.rmdir(events)
+        c.ok(first.returncode == 2, "[no file] exit %d, want 2 (%s)" % (first.returncode, err(first)))
+        c.ok("cannot be written" in first.stderr.decode("utf-8", "replace"), "[no file] stderr: %r" % err(first))
+        c.ok(duo_lines(first) == ["HPC-DUO: none (RecFail)"], "[no file] reported %r" % duo_lines(first))
+        c.ok(not h.master_creations(since), "[no file] an ssh that takes a password ran: %r" % h.master_creations(since))
+        c.ok(h.duo_count(host) == pushes and not _read_lines(received), "[no file] the server got something: %r" % _read_lines(received))
+        leftovers("no file")
+
+        # (b) Unwritable just before the password prompt.
+        pushes = h.duo_count(host)
+        with h.knobs(host, lock_events="before_password"):
+            second = h.run_target_starter("recfail", "direct", extra={"HPC_REPORT_DUO": "1"})
+        c.ok(second.returncode != 0, "[before password] exit 0")
+        c.ok(not any(s.startswith("password sent") for s in status_lines(second)),
+             "[before password] reported the password as sent: %r" % status_lines(second))
+        c.ok(duo_lines(second) == ["HPC-DUO: none (RecFail)"], "[before password] reported %r" % duo_lines(second))
+        c.ok(not _read_lines(received), "[before password] the server got an answer: %r" % _read_lines(received))
+        c.ok(h.duo_count(host) == pushes, "[before password] a push was requested")
+        leftovers("before password")
+
+        # (c) Unwritable just before the Duo prompt.
+        pushes = h.duo_count(host)
+        with h.knobs(host, lock_events="before_duo"):
+            third = h.run_target_starter("recfail", "direct", extra={"HPC_REPORT_DUO": "1"})
+        got = _read_lines(received)
+        c.ok(third.returncode != 0, "[before Duo] exit 0")
+        c.ok("password sent (RecFail)" in status_lines(third), "[before Duo] the password it sent is not reported: %r" % status_lines(third))
+        c.ok(got == ["password"], "[before Duo] the server got %r, want only the password" % got)
+        c.ok(h.duo_count(host) == pushes, "[before Duo] a push was requested")
+        c.ok(not any("Duo approval" in s for s in status_lines(third)), "[before Duo] said a push was coming: %r" % status_lines(third))
+        c.ok(duo_lines(third) == ["HPC-DUO: none (RecFail)"], "[before Duo] reported %r" % duo_lines(third))
+        leftovers("before Duo")
+
+        # The same login with a writable file works (one push).
+        pushes = h.duo_count(host)
+        fourth = h.run_target_starter("recfail", "direct")
+        c.ok(fourth.returncode == 0 and h.duo_count(host) == pushes + 1,
+             "control: exit %d, %d pushes (%s)" % (fourth.returncode, h.duo_count(host) - pushes, err(fourth)))
+        pid = h.master_pid("recfail", "direct")
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    return c
+
+
 def s11_password_expired(h):
     c = Check()
     with throwaway("expired", "Expired") as host:
@@ -1966,6 +2048,7 @@ SCENARIOS = [
     ("S19", "HPC_REPORT_DUO: declined / unanswered / none", s19_duo_outcome_reported),
     ("S20", "HPC_KEEP_LIVE_MASTERS: an answering jump master is kept", s20_keep_live_jump),
     ("S21", "HPC_KEEP_LIVE_MASTERS: only a master proven gone goes", s21_keep_live_masters),
+    ("S22", "no answer without a record (full disk)", s22_unrecorded_answers_refused),
     ("S7", "password never leaks", s7_password_never_leaks),
 ]
 

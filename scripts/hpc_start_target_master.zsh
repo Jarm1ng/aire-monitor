@@ -92,7 +92,8 @@
 #
 # Exit codes:
 #   0    connected (a new master, or a healthy existing one reused)
-#   2    configuration error (missing variable, helper or password)
+#   2    configuration error (missing variable, helper or password), or the
+#        per-login record file cannot be written (nothing was sent)
 #   3    HPC_USE_JUMP_HOST=1 but the shared jump master is not running
 #   4    HPC_REUSE_ONLY=1 and there is no healthy master to reuse
 #   5    without HPC_FORCE_RELOGIN=1: a master answers on this cluster's
@@ -494,12 +495,23 @@ has_event() {
   (( ${events[(Ie)$1]} ))
 }
 
+# askpass records every answer in the events file before it gives it, and
+# gives none it could not record (no password, no push without a record).
+# Make sure that file can be written now, before any password is handed
+# over: on a full disk, or a path that cannot be written, nothing is sent.
+rm -f -- "$askpass_events" 2>/dev/null || true
+if ! { print -r -- "ready" >> "$askpass_events" } 2>/dev/null \
+    || [[ "$(<"$askpass_events")" != "ready" ]] 2>/dev/null; then
+  print -u2 "$TARGET_LABEL: the sign-in's record file ($askpass_events) cannot be written (a full disk?), so nothing was sent."
+  report_duo none
+  exit 2
+fi
+
 print "HPC-STATUS: starting $TARGET_LABEL authentication"
 # Only the FIFO's path, the events path and the control path (none of them
 # secret) and the Duo menu answer reach ssh's environment. stdin is
 # /dev/null so the daemonized master never holds the caller's pipe.
 start_password_writer
-rm -f -- "$askpass_events"
 HPC_ASKPASS_EVENTS="$askpass_events" \
 HPC_ASKPASS_FIFO="$askpass_fifo" \
 HPC_ASKPASS_DUO_OPTION="$DUO_OPTION" \

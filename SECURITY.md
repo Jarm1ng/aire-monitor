@@ -49,6 +49,7 @@ Legacy fallback: for manual invocation, both login helpers accept `HPC_PASSWORD`
 - A repeated Duo prompt means the push was declined or timed out (pam_duo asks again, up to three times). A plain refusal is not enough, because ssh would then send the server an empty answer that may trigger another push. So the helper first ends the ssh that asked, after confirming that its parent's argv carries this cluster's `ControlPath=`, and the starter exits 15. The expect helper aborts its ssh the same way. One login sends at most one push.
 - Host-key confirmations and unknown prompts or banners are refused.
 - The helper reports to the starter only through the per-login `askpass.events` file, one fixed word per line (`password`, `password-retry`, `password-change`, `duo`, `duo-denied`, `duo-timeout`, `duo-retry`, `unknown-prompt`): never prompt text, never a secret.
+- **No answer without a record.** The helper writes each word, and reads it back, before it gives the answer the word records. If it cannot (a full disk, a file that cannot be written), it gives no answer at all and first ends the ssh that asked, so not even an empty answer reaches the server. Otherwise a Duo answer nobody recorded would let every re-prompt be answered, and the sign-in would report that no push was sent. The starter also checks that the file can be written before it hands any password over, and stops with exit 2 if not. Harness scenario **S22** covers all three cases.
 
 Host keys are handled with `StrictHostKeyChecking=accept-new`: a first-seen key is recorded, and a changed key aborts the login. No script deletes or edits `known_hosts`.
 
@@ -58,7 +59,7 @@ Every interactive ssh (the master option set in `scripts/hpc_ssh_common.zsh`) an
 
 | Exit | Meaning |
 | --- | --- |
-| 2 | Configuration error (missing variable, helper or password) |
+| 2 | Configuration error (missing variable, helper or password), or the sign-in's `askpass.events` file cannot be written; nothing was sent |
 | 3 | Rash route: the shared jump master is not running (target starter) |
 | 4 | `HPC_REUSE_ONLY=1` found no healthy master to adopt |
 | 5 | A plain sign-in found a master that answers `-O check` but ran no command within 15 s; it was left untouched, with no password sent and no Duo (target starter). With `HPC_KEEP_LIVE_MASTERS=1` (automatic sign-ins), also: a master on either leg was not proven gone, and was left untouched the same way |
@@ -96,7 +97,7 @@ On the rash route, every cluster's target master reaches its login host through 
 
 ### Verified by the mock-ssh harness
 
-`python3 scripts/tests/test_login_flow.py` drives the real `scripts/hpc_*` helpers the same way the app does, against a fake `ssh` (`scripts/tests/fake_ssh.py`), through scenarios S1–S16 and S18–S21 in about two and a half minutes. It needs no network and does not touch `~/.ssh` or live sessions; see [scripts/tests/README.md](scripts/tests/README.md). Security-relevant scenarios:
+`python3 scripts/tests/test_login_flow.py` drives the real `scripts/hpc_*` helpers the same way the app does, against a fake `ssh` (`scripts/tests/fake_ssh.py`), through scenarios S1–S16 and S18–S22 in about two and a half minutes. It needs no network and does not touch `~/.ssh` or live sessions; see [scripts/tests/README.md](scripts/tests/README.md). Security-relevant scenarios:
 
 - **S7** proves that, across every login in the suite, no password (including a stale exported one and one full of shell metacharacters) appears in any logged ssh argv, any runtime file, or the environment of a daemonized master, checked through the recorded environment and through `ps eww`. It also proves that no FIFO is left in any runtime directory.
 - **S6** proves that a wrong password exits 13 from the leg that rejected it and leaves the shared jump master untouched, and that a stale exported `HPC_PASSWORD` never overrides the password on stdin.
