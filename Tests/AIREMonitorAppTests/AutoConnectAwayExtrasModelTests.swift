@@ -516,6 +516,17 @@ struct AutoConnectAwayExtrasModelTests {
         }
     }
 
+    @Test("A preferences file with away mode on and sharing off loads with sharing on")
+    func awayImpliesSharingAtLoad() throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 10, 0), shareSessions: false)
+        defer { h.stop() }
+        #expect(h.model.isAwayModeOn)
+        #expect(h.model.shareSessions)
+        let present = try ReconnectHarness(away: false, start: at(2026, 12, 2, 10, 0), shareSessions: false)
+        defer { present.stop() }
+        #expect(!present.model.shareSessions, "only away mode forces it")
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()

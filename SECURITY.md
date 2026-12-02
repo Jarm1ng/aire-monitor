@@ -150,7 +150,7 @@ On the rash route, every cluster's target master reaches its login host through 
     - After one of its pushes fails while automatic sign-in is already paused, it is refused until a sign-in succeeds or you sign in yourself. At worst that is 4 unanswered pushes in a row: the 3 automatic sign-in allows, plus 1. The policy's request gate and the simulated timeline test check that bound.
   - A request older than 30 s (one written while the app was not running) is never acted on, and the command withdraws a request the app did not answer.
   - Run it when you ask for it, never automatically because an `ssh` failed.
-- **`hpc-session auto-connect`** changes the same settings the Sessions card does: through the running app, which validates and saves them, or, while the app is not running, by rewriting `.runtime/preferences.json` atomically for its next launch. It cannot sign anything in.
+- **`hpc-session auto-connect`** changes the same settings the Sessions card does: through the running app, which validates and saves them, or, while the app is not running, by rewriting `.runtime/preferences.json` atomically for its next launch. It tells whether the app runs from the app's own lock, looked at without taking it, and changes nothing while an app runs that does not answer. It cannot sign anything in.
 
 ## Read-Only Monitoring
 

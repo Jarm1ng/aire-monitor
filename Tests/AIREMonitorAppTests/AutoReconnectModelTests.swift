@@ -116,7 +116,8 @@ final class ReconnectHarness {
         start: Date,
         route: ConnectionRoute = .directVPN,
         live: Bool = true,
-        appStateDirectory: URL? = nil
+        appStateDirectory: URL? = nil,
+        shareSessions: Bool = true
     ) throws {
         self.root = try root ?? TemporaryProjectRoot()
         ownsRoot = root == nil
@@ -152,6 +153,7 @@ final class ReconnectHarness {
         preferences.route = route
         preferences.reconnectAutomatically = true
         preferences.reconnectWhileAway = away
+        preferences.shareSessions = shareSessions
         let presence = self.presence
         let idle = self.idle
         model = AppModel(

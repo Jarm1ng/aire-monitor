@@ -14,6 +14,7 @@ start no ssh and touch no socket.
 Run:  python3 scripts/tests/test_hpc_session.py
 """
 
+import fcntl
 import json
 import os
 import shutil
@@ -31,10 +32,13 @@ HPC_SESSION = os.path.join(SCRIPTS, "hpc-session")
 
 
 class FakeApp:
-    """Writes the status, answers requests with `answer(request) -> dict`."""
+    """Holds the app's lock (`lock`, unless `holds_lock` is False), writes the
+    status, answers requests with `answer(request) -> dict`."""
 
-    def __init__(self, folder, answer=None, live=None, stale=False, answers=True):
+    def __init__(self, folder, answer=None, live=None, stale=False, answers=True, lock=None, holds_lock=True):
         self.folder = folder
+        self.lock = lock if holds_lock else None
+        self._lock_fd = None
         self.answer = answer or (lambda request: {"result": "accepted", "message": "ok"})
         self.live = dict(live or {"aire": True, "calder": False})
         self.stale = stale
@@ -91,6 +95,10 @@ class FakeApp:
             time.sleep(0.05)
 
     def __enter__(self):
+        if self.lock:
+            os.makedirs(os.path.dirname(self.lock), exist_ok=True)
+            self._lock_fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.write_status()
         self._thread.start()
         return self
@@ -98,6 +106,9 @@ class FakeApp:
     def __exit__(self, *exc):
         self._stop.set()
         self._thread.join()
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)
+            self._lock_fd = None
         for name in ("auto-connect-status.json", "request.json", "response.json"):
             try:
                 os.unlink(os.path.join(self.folder, name))
@@ -115,6 +126,9 @@ class HpcSessionAppTests(unittest.TestCase):
         for path in (self.state, os.path.join(self.root, ".runtime"), self.links, self.bin):
             os.makedirs(path)
         os.chmod(self.state, 0o700)
+        # Where every build of the app holds its single-instance lock ($HOME
+        # is the work folder).
+        self.lock = os.path.join(self.work, "Library", "Application Support", "LeedsHPCMonitor", "app.lock")
         self.ssh_log = os.path.join(self.work, "ssh.log")
         with open(os.path.join(self.bin, "ssh"), "w") as fh:
             fh.write("#!/bin/sh\necho \"$@\" >> %s\nexit 255\n" % self.ssh_log)
@@ -150,18 +164,59 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "request.json")))
         self.assert_no_ssh()
 
-    def test_reconnect_stale_status_is_not_running(self):
-        with FakeApp(self.state, stale=True) as app:
+    def hold_lock(self):
+        """The lock an app of any build holds, with no status from it."""
+        os.makedirs(os.path.dirname(self.lock), exist_ok=True)
+        fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(os.close, fd)
+
+    def test_reconnect_app_running_but_silent(self):
+        # An older build (no status of its own), or one too busy to write it.
+        self.hold_lock()
+        result = self.run_cli("reconnect", "calder")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("does not answer here", result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "request.json")))
+        self.assert_no_ssh()
+
+    def test_fresh_status_without_the_lock_is_not_running(self):
+        # A crash leaves a fresh status behind for up to 3 minutes.
+        with FakeApp(self.state, lock=self.lock, holds_lock=False) as app:
             result = self.run_cli("reconnect", "calder")
         self.assertEqual(result.returncode, 75)
         self.assertIn("not running", result.stderr)
+        self.assertEqual(app.requests, [])
+
+    def test_the_lock_is_only_looked_at(self):
+        result = self.run_cli("auto-connect")
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse(os.path.exists(self.lock), "the command never creates the app's lock")
+        # Held: the command sees it without taking it, so an app that starts
+        # meanwhile never finds it taken by the command.
+        self.hold_lock()
+        result = self.run_cli("status")
+        self.assertIn("does not answer here", result.stdout)
+
+    def test_reconnect_stale_status(self):
+        # Nothing holds the lock: not running.
+        with FakeApp(self.state, lock=self.lock, stale=True, holds_lock=False) as app:
+            result = self.run_cli("reconnect", "calder")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("not running", result.stderr)
+        self.assertEqual(app.requests, [])
+        # The lock held: running, but not answering here.
+        with FakeApp(self.state, lock=self.lock, stale=True) as app:
+            result = self.run_cli("reconnect", "calder")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("does not answer here", result.stderr)
         self.assertEqual(app.requests, [])
 
     def test_reconnect_accepted(self):
         answer = lambda request: {"result": "accepted",
                                   "message": "Signing in to Calder: approve the Duo push on your phone.",
                                   "clusters": {"calder": "accepted"}}
-        with FakeApp(self.state, answer=answer) as app:
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
             result = self.run_cli("reconnect", "calder")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("approve the Duo push on your phone", result.stdout)
@@ -173,27 +228,27 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assert_no_ssh()
 
     def test_reconnect_default_is_every_dropped_cluster(self):
-        with FakeApp(self.state, answer=lambda request: {"result": "nothing-to-do", "message": "Nothing to sign in."}) as app:
+        with FakeApp(self.state, lock=self.lock, answer=lambda request: {"result": "nothing-to-do", "message": "Nothing to sign in."}) as app:
             result = self.run_cli("reconnect")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(app.requests[0]["clusters"], [])
 
     def test_reconnect_already_up(self):
         answer = lambda request: {"result": "already-up", "message": "AIRE is already signed in.", "clusters": {"aire": "already-up"}}
-        with FakeApp(self.state, answer=answer):
+        with FakeApp(self.state, lock=self.lock, answer=answer):
             result = self.run_cli("reconnect", "aire")
         self.assertEqual(result.returncode, 0)
         self.assertIn("already signed in", result.stdout)
 
     def test_reconnect_refused(self):
         answer = lambda request: {"result": "refused", "message": "Asked less than 2 minutes ago: try again after 14:37."}
-        with FakeApp(self.state, answer=answer):
+        with FakeApp(self.state, lock=self.lock, answer=answer):
             result = self.run_cli("reconnect", "calder")
         self.assertEqual(result.returncode, 75)
         self.assertIn("less than 2 minutes ago", result.stderr)
 
     def test_reconnect_no_answer_withdraws_the_request(self):
-        with FakeApp(self.state, answers=False):
+        with FakeApp(self.state, lock=self.lock, answers=False):
             result = self.run_cli("reconnect", "calder")
             self.assertEqual(result.returncode, 75)
             self.assertIn("did not answer", result.stderr)
@@ -202,7 +257,7 @@ class HpcSessionAppTests(unittest.TestCase):
 
     def test_reconnect_wait_until_up(self):
         answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
-        with FakeApp(self.state, answer=answer) as app:
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
             threading.Timer(1.0, lambda: app.live.update(calder=True)).start()
             result = self.run_cli("reconnect", "calder", "--wait=10")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -210,7 +265,7 @@ class HpcSessionAppTests(unittest.TestCase):
 
     def test_reconnect_wait_gives_up(self):
         answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
-        with FakeApp(self.state, answer=answer):
+        with FakeApp(self.state, lock=self.lock, answer=answer):
             result = self.run_cli("reconnect", "calder", "--wait=1")
         self.assertEqual(result.returncode, 75)
         self.assertIn("gave up", result.stderr)
@@ -261,6 +316,34 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertIn("not running", shown.stdout)
         self.assert_no_ssh()
 
+    def test_auto_connect_app_running_but_silent_changes_nothing(self):
+        with open(self.prefs_path(), "w") as fh:
+            json.dump({"reconnectWhileAway": False}, fh)
+        before = self.prefs_text()
+        self.hold_lock()
+        result = self.run_cli("auto-connect", "away", "on")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("does not answer here", result.stderr)
+        self.assertIn("Nothing was changed", result.stderr)
+        self.assertEqual(self.prefs_text(), before, "a running app would save its own settings over an edit")
+        shown = self.run_cli("auto-connect")
+        self.assertEqual(shown.returncode, 0)
+        self.assertIn("running but not answering here", shown.stdout)
+
+    def test_auto_connect_on_with_away_turns_sharing_on(self):
+        with open(self.prefs_path(), "w") as fh:
+            json.dump({"reconnectAutomatically": False, "reconnectWhileAway": True, "shareSessions": False}, fh)
+        result = self.run_cli("auto-connect", "on")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(self.prefs_path()) as fh:
+            prefs = json.load(fh)
+        self.assertEqual((prefs["reconnectAutomatically"], prefs["reconnectWhileAway"], prefs["shareSessions"]),
+                         (True, True, True))
+        # Off leaves sharing as it is.
+        self.run_cli("auto-connect", "off")
+        with open(self.prefs_path()) as fh:
+            self.assertTrue(json.load(fh)["shareSessions"])
+
     def test_auto_connect_rejects_bad_values_and_changes_nothing(self):
         with open(self.prefs_path(), "w") as fh:
             json.dump({"retryWaitMinutes": 15}, fh)
@@ -281,7 +364,7 @@ class HpcSessionAppTests(unittest.TestCase):
         with open(self.prefs_path(), "w") as fh:
             json.dump({"retryWaitMinutes": 15}, fh)
         before = self.prefs_text()
-        with FakeApp(self.state, answer=answer) as app:
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
             result = self.run_cli("auto-connect", "retry", "60")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(app.requests[0]["kind"], "settings")
@@ -294,7 +377,7 @@ class HpcSessionAppTests(unittest.TestCase):
         with open(self.prefs_path(), "w") as fh:
             json.dump({"retryWaitMinutes": 15}, fh)
         before = self.prefs_text()
-        with FakeApp(self.state, answers=False):
+        with FakeApp(self.state, lock=self.lock, answers=False):
             result = self.run_cli("auto-connect", "retry", "60")
         self.assertEqual(result.returncode, 75)
         self.assertEqual(self.prefs_text(), before)
@@ -302,7 +385,7 @@ class HpcSessionAppTests(unittest.TestCase):
     # --- status ------------------------------------------------------------
 
     def test_status_lines(self):
-        with FakeApp(self.state):
+        with FakeApp(self.state, lock=self.lock):
             result = self.run_cli("status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("auto-connect: Away sign-in on · quiet hours 00:00–08:00", result.stdout)

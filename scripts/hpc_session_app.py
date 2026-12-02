@@ -18,17 +18,25 @@ LeedsHPCMonitor`, 0700, or $HPC_APP_STATE_DIR):
                             atomically). The app answers each id once.
   response.json             the app's answer.
 
-With the app not running, `auto-connect` edits the preferences file
+Whether the app runs is told by its single-instance lock
+(`~/Library/Application Support/LeedsHPCMonitor/app.lock`, which every
+build holds), looked at without taking it. With the app not running,
+`auto-connect` edits the preferences file
 (`$HPC_PROJECT_ROOT/.runtime/preferences.json`) atomically for its next
-launch instead; `reconnect` refuses (nothing could sign in).
+launch instead; `reconnect` refuses (nothing could sign in). With the app
+running but no fresh status from it (an older build, or busy), both refuse
+and change nothing: quit it, or use its Sessions card.
 
 Exit status: 0 done (or already signed in); 75 refused, the app not running
 or not answering, or gave up waiting; 64 usage.
 """
 
+import fcntl
 import json
 import os
 import re
+import stat
+import struct
 import sys
 import tempfile
 import time
@@ -100,7 +108,58 @@ def load_status():
     return read_json(os.path.join(state_dir(), "auto-connect-status.json"))
 
 
+def lock_path():
+    # Every build holds this one, wherever its state folder is.
+    return os.path.expanduser("~/Library/Application Support/LeedsHPCMonitor/app.lock")
+
+
+def app_lock_held():
+    """Whether a Leeds HPC Monitor of any build holds its single-instance
+    lock: True, False, or None when that cannot be told. Seen with F_GETLK,
+    which reports the app's flock without taking any lock, so an app
+    starting at this very moment never finds it taken and quits as a
+    second copy."""
+    try:
+        fd = os.open(lock_path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        # struct flock on macOS: l_start, l_len (off_t), l_pid (pid_t),
+        # l_type, l_whence (short).
+        probe = struct.pack("qqihh", 0, 0, 0, fcntl.F_WRLCK, os.SEEK_SET)
+        answer = fcntl.fcntl(fd, fcntl.F_GETLK, probe)
+        return struct.unpack("qqihh", answer)[3] != fcntl.F_UNLCK
+    except (OSError, struct.error):
+        return None
+    finally:
+        os.close(fd)
+
+
+NOT_ANSWERING = ("Leeds HPC Monitor is running but does not answer here (an older build, or busy): "
+                 "quit it and run this again, or use its Sessions card.")
+
+
+def app_state():
+    """("answering" | "silent" | "stopped", status): running with a fresh
+    status, running without one (an older build, or busy), or not running.
+    When the lock cannot be looked at, a fresh status alone counts."""
+    status = load_status()
+    fresh = app_running(status)
+    held = app_lock_held()
+    if held is True:
+        return ("answering" if fresh else "silent"), status
+    if held is False:
+        return "stopped", status
+    return ("answering" if fresh else "stopped"), status
+
+
 def app_running(status):
+    """Whether `status` is fresh: written by a live pid within
+    STATUS_FRESH_FOR seconds."""
     if not status:
         return False
     pid = status.get("pid")
@@ -224,20 +283,24 @@ def settings_view(preferences):
 
 
 def cmd_auto_connect(args):
-    status = load_status()
-    running = app_running(status)
+    state, status = app_state()
     if not args:
-        if running:
+        if state == "answering":
             say(describe_settings(status.get("settings") or {}, status.get("readiness", "unknown")))
         else:
+            why = "running but not answering here" if state == "silent" else "not running"
             say(describe_settings(settings_view(read_json(preferences_path()) or {}),
-                                  "unknown (Leeds HPC Monitor is not running)"))
+                                  "unknown (Leeds HPC Monitor is %s)" % why))
         return EX_OK
     changes = parse_changes(args)
     if isinstance(changes, str):
         complain(changes)
         return EX_USAGE
-    if running:
+    if state == "silent":
+        # It would save its own settings over an edit at its next change.
+        complain(NOT_ANSWERING + " Nothing was changed.")
+        return EX_TEMPFAIL
+    if state == "answering":
         response = send_request("settings", {"settings": changes})
         if response is None:
             complain("Leeds HPC Monitor did not answer; nothing was changed.")
@@ -256,6 +319,10 @@ def cmd_auto_connect(args):
         complain("%s is not readable JSON; nothing was changed" % path)
         return EX_TEMPFAIL
     updated = merged(preferences or {}, changes)
+    if updated.get("reconnectAutomatically", True) and updated.get("reconnectWhileAway", False):
+        # Away mode exists for Terminal and Claude sessions: it brings
+        # sharing with it, as in the app.
+        updated["shareSessions"] = True
     mode = 0o600
     try:
         mode = os.stat(path).st_mode & 0o777
@@ -287,8 +354,11 @@ def cmd_reconnect(args):
         else:
             complain("not a cluster: %s (aire or calder)" % arg)
             return EX_USAGE
-    status = load_status()
-    if not app_running(status):
+    state, status = app_state()
+    if state == "silent":
+        complain(NOT_ANSWERING)
+        return EX_TEMPFAIL
+    if state != "answering":
         complain("Leeds HPC Monitor is not running, so nothing can sign in. Start it, then run this again.")
         return EX_TEMPFAIL
     response = send_request("reconnect", {"clusters": names})
@@ -307,9 +377,9 @@ def cmd_reconnect(args):
     targets = [name for name, verdict in (response.get("clusters") or {}).items() if verdict == "accepted"]
     deadline = time.time() + wait
     while True:
-        status = load_status()
-        if not app_running(status):
-            complain("Leeds HPC Monitor stopped while waiting.")
+        state, status = app_state()
+        if state != "answering":
+            complain("Leeds HPC Monitor stopped (or stopped answering) while waiting.")
             return EX_TEMPFAIL
         clusters = status.get("clusters") or {}
         if all((clusters.get(name) or {}).get("live") for name in targets):
@@ -325,8 +395,11 @@ def cmd_reconnect(args):
 # --- status lines -----------------------------------------------------------
 
 def cmd_status_lines(_args):
-    status = load_status()
-    if not app_running(status):
+    state, status = app_state()
+    if state == "silent":
+        say("auto-connect: unknown (Leeds HPC Monitor is running but does not answer here: an older build, or busy)")
+        return EX_OK
+    if state != "answering":
         say("auto-connect: unknown (Leeds HPC Monitor is not running)")
         return EX_OK
     say("auto-connect: %s" % status.get("line", "unknown"))

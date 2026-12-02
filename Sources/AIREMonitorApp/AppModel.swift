@@ -416,7 +416,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         jumpHostname = preferences.jumpHostname
         duoOption = preferences.duoOption
         rememberPassword = preferences.rememberPassword
-        shareSessions = preferences.shareSessions
+        // Away mode exists for Terminal and Claude sessions: on, it brings
+        // sharing with it, whatever a hand-edited or older preferences file
+        // says (`didSet` does not run in an initializer).
+        shareSessions = preferences.shareSessions || (preferences.reconnectAutomatically && preferences.reconnectWhileAway)
         sampleJobUsage = preferences.sampleJobUsage
         menuBarTitleMode = preferences.menuBarTitleMode
         reconnectAutomatically = preferences.reconnectAutomatically
