@@ -6,15 +6,16 @@ import SwiftUI
 // - WidgetModel.swift        cluster discovery, project root, app launching
 // - ClusterFeed.swift        one cluster's data path (file, app lease, fallback)
 // - WidgetFileReaders.swift  directory watching, preferences and app_state readers
-// - ClusterDigest.swift      what one cluster row shows, from HPCCore's rules
 // - DesktopWidgetView.swift  the window content: header, rows, footer
-// - ClusterRow.swift         one cluster's row and the empty/error cards
-// - WidgetComponents.swift   small reusable views (chips, meters, heatmap)
-// - WidgetTheme.swift        layout constants, palette, cluster styling
+// - ClusterRow.swift         one cluster's block (HPCDesign) and the empty/error cards
+// - WidgetComponents.swift   small reusable views (the status chip, icon buttons)
+// - WidgetTheme.swift        layout constants, panel palette, cluster colours
 // Domain rules (snapshot schema, job and node states, GPU accounting,
 // timestamps, defaults) and the widget's own testable policies (app lease,
 // fallback decisions, collector validation, the process runner) live in
-// HPCCore, so the widget can never drift from the app again.
+// HPCCore; the design system (tokens, colour roles, meters, the cluster
+// block) in HPCDesign, shared with the app. So the widget can never drift
+// from the app again.
 
 @main
 struct DesktopWidgetApp: App {

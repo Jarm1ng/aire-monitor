@@ -1,5 +1,6 @@
 import AppKit
 import HPCCore
+import HPCDesign
 import SwiftUI
 
 /// The widget window's root: the panel plus the window plumbing (desktop
@@ -54,8 +55,15 @@ extension WidgetModel {
         max(feeds.count - WidgetLayout.maxVisibleClusters, 0)
     }
 
+    /// Each cluster block at its own height (`ClusterBlockView.height`).
     var panelHeight: CGFloat {
-        WidgetLayout.height(forClusterRows: visibleFeeds.count)
+        guard hasProjectRoot, !visibleFeeds.isEmpty else {
+            return WidgetLayout.height(forClusterRows: 1)
+        }
+        let now = Date()
+        return WidgetLayout.height(forRowHeights: visibleFeeds.map {
+            ClusterBlockView.height(for: $0.blockModel(now: now)) + 2 * WidgetLayout.surfacePadding
+        })
     }
 }
 
@@ -97,7 +105,6 @@ struct WidgetPanel: View {
                     VStack(spacing: WidgetLayout.clusterRowSpacing) {
                         ForEach(model.visibleFeeds) { feed in
                             ClusterRow(feed: feed)
-                                .frame(height: WidgetLayout.clusterRowHeight)
                                 .transition(.opacity)
                         }
                     }
