@@ -216,6 +216,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// the push budget in `.runtime/auto_connect.json`.
     private var intents: [String: AutoConnectState.Intent]
     private var lastSavedAutoConnectState: AutoConnectState?
+    /// The control socket of the identity each cluster dropped under (it
+    /// names route, account, host and jump host). An automatic sign-in only
+    /// ever signs that identity in again: after an edit, the saved password
+    /// and a push must not go to whatever the fields hold now.
+    private var dropIdentities: [ClusterID: String] = [:]
     /// The last save of `.runtime/auto_connect.json` failed (a full disk,
     /// say). A push could not be counted then, so no automatic sign-in
     /// starts until a save works again (`Context.isStateUnsaved`).
@@ -879,6 +884,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     }
                     notAttempted(ids[index...], automatic: true)
                     return
+                }
+                // The identity may have been edited since the chain started:
+                // never sign in anything but what dropped.
+                guard isDroppedIdentity(id, session.settings(using: configuration)) else {
+                    Log.sharing.info("Automatic sign-in of \(id.rawValue, privacy: .public) dropped: the account, host or route changed since the drop")
+                    session.cancelQueuedLogin(reason: "Sign in to continue")
+                    autoReconnect.forget(id)
+                    continue
                 }
                 // Recorded before the helper can send a push: a crash from
                 // here on still counts it. If it cannot be recorded, the
@@ -1653,6 +1666,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         // A paused cluster is not signed in again behind the user's back
         // (a sign-in would resume it).
         if reconnectAutomatically, !session.isPaused {
+            dropIdentities[session.id] = session.droppedIdentity?.controlPath
             autoReconnect.sessionDropped(session.id, at: date)
         }
         // Decide first, so the notification states the real next step.
@@ -1722,6 +1736,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             persistAutoConnectState()
         }
         lastDrops[session.id] = SessionDrop(at: at, lasted: nil, whileAppClosed: !seenWhileRunning)
+        dropIdentities[session.id] = controlPath
         autoReconnect.sessionDropped(session.id, at: at)
         considerAutomaticSignIn()
         Log.sharing.info("\(session.id.rawValue, privacy: .public): signed in when the app last ran, no session now: a drop")
@@ -1816,6 +1831,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         self.hasSavedPassword = hasSavedPassword
         lastDrops = drops
         for id in dropped {
+            dropIdentities[id] = session(for: id)?.configuredSettings.controlPath
             autoReconnect.sessionDropped(id, at: drops[id]?.at ?? clock())
         }
     }
@@ -1941,6 +1957,15 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         startAutomaticSignIn(decision.start, at: now, mode: mode)
     }
 
+    /// Whether `settings` (what a sign-in of `id` would use) is the identity
+    /// `id` dropped under. Unknown counts as not.
+    private func isDroppedIdentity(_ id: ClusterID, _ settings: ConnectionSettings) -> Bool {
+        guard let dropped = dropIdentities[id] else {
+            return false
+        }
+        return dropped == settings.controlPath
+    }
+
     /// Starts the automatic sign-in of `ids`, after making sure each old
     /// master is proven gone (`MasterState`): one that still answers on its
     /// socket (a dead link it has not noticed yet, or a session someone
@@ -1965,6 +1990,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 if session.isLoggingIn || session.isLoginQueued {
                     // The user's own sign-in got there first.
                     self.autoReconnect.superseded(id, at: self.clock())
+                    continue
+                }
+                // Only the identity it dropped under: after an account,
+                // host or route edit (before or after the drop), it waits
+                // for the user to sign in.
+                guard self.isDroppedIdentity(id, session.configuredSettings) else {
+                    Log.sharing.info("\(id.rawValue, privacy: .public): the account, host or route changed since the drop; not signing in automatically")
+                    self.autoReconnect.forget(id)
                     continue
                 }
                 // The identity that dropped as well as the configured one:

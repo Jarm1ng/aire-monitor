@@ -1287,6 +1287,12 @@ final class ClusterSession: ObservableObject, Identifiable {
         return status
     }
 
+    /// The identity the session was last live under (the one that dropped),
+    /// if any.
+    var droppedIdentity: ConnectionSettings? {
+        activeConnection ?? lastActiveConnection
+    }
+
     /// The masters of the identity that was live (the one that dropped)
     /// and of the configured one, when they differ (a host or account edit
     /// not signed in yet), as one answer: `answers` if any answers, else

@@ -779,6 +779,66 @@ struct AutoReconnectReviewTests {
         #expect(saved.automaticSignInSince == nil)
     }
 
+    @Test("A plan ends with the identity it dropped under: account, host or jump host edits, before or after the drop, sign nothing in")
+    func identityEdits() async throws {
+        // After the drop (quiet hours keep it waiting): the account.
+        do {
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0))
+            defer { h.stop() }
+            try await h.start()
+            try await h.drop(.aire)
+            #expect(h.model.autoReconnect.plan(of: .aire) != nil, "precondition: a plan")
+            h.model.username = "someone-else"
+            await settle()
+            let reads = h.credentials.reads.count
+            h.clock.advance(5 * 3600)
+            h.model.considerAutomaticSignIn()
+            await settle()
+            #expect(h.backend(.aire).loginCalls.isEmpty)
+            #expect(h.credentials.reads.count == reads, "no password read for it")
+            #expect(h.model.autoReconnect.plan(of: .aire) == nil)
+            #expect(h.model.reconnectNext(for: .aire) == .signInToContinue)
+        }
+        // Before the drop, while still live: the cluster's host.
+        do {
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 10, 0))
+            defer { h.stop() }
+            try await h.start()
+            h.session(.aire).hostname = "login2.aire.example"
+            await settle()
+            try await h.drop(.aire)
+            await settle()
+            #expect(h.model.lastDrops[.aire] != nil, "precondition: it dropped")
+            #expect(h.backend(.aire).loginCalls.isEmpty)
+            #expect(h.model.autoReconnect.plan(of: .aire) == nil)
+        }
+        // The jump host, on the rash route.
+        do {
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), route: .rashJump)
+            defer { h.stop() }
+            try await h.start()
+            try await h.drop(.calder)
+            #expect(h.model.autoReconnect.plan(of: .calder) != nil, "precondition: a plan")
+            h.model.jumpHostname = "jump.example"
+            await settle()
+            h.clock.advance(5 * 3600)
+            h.model.considerAutomaticSignIn()
+            await settle()
+            #expect(h.backend(.calder).loginCalls.isEmpty)
+            #expect(h.model.autoReconnect.plan(of: .calder) == nil)
+        }
+        // Nothing edited: signed in as usual.
+        do {
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0))
+            defer { h.stop() }
+            try await h.start()
+            try await h.drop(.aire)
+            h.clock.advance(5 * 3600)
+            h.model.considerAutomaticSignIn()
+            try await waitUntil("signed in") { h.backend(.aire).loginCalls.count == 1 }
+        }
+    }
+
     @Test("At the Mac, a crash or a quit during an automatic sign-in stops everything, as an unanswered push does there")
     func presentLostAttemptsStop() async throws {
         var state = AutoConnectState()
