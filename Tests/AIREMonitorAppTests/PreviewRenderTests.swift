@@ -613,6 +613,8 @@ struct PreviewRenderTests {
                 }
                 noGPU.selection = .cluster(.calder)
                 try shot(noGPU, "calder-jobs-no-gpu-nodes")
+                noGPUCalder.dashboard.selectedTab = .capacity
+                try shot(noGPU, "calder-capacity-no-gpu-nodes")
                 noGPU.selection = .overview
                 try shot(noGPU, "overview-no-gpu-nodes")
 
