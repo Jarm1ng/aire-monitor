@@ -104,6 +104,7 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     private var _onMasterCheck: (@Sendable () -> Void)?
     private var holdMasterChecks = false
     private var masterGates: [TestGate] = []
+    private var promptsDuo = true
 
     init(snapshot: ClusterSnapshot) {
         fallbackCollect = .success(snapshot)
@@ -148,6 +149,12 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     /// test advances its clock here).
     func onMasterCheck(_ hook: (@Sendable () -> Void)?) {
         locked { _onMasterCheck = hook }
+    }
+
+    /// Whether `login` says "waiting for Duo approval" (a push on its way)
+    /// before it ends; on by default.
+    func setPromptsDuo(_ prompts: Bool) {
+        locked { promptsDuo = prompts }
     }
 
     /// Holds every `masterState` call until `releaseMasterChecks()`.
@@ -272,7 +279,9 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
             loginGates.append(gate)
             return gate
         }
-        onStatus?("waiting for Duo approval on your phone (\(settings.clusterName))")
+        if locked({ promptsDuo }) {
+            onStatus?("waiting for Duo approval on your phone (\(settings.clusterName))")
+        }
         if let gate {
             try await withTaskCancellationHandler {
                 try await gate.wait()

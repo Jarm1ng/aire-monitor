@@ -1192,9 +1192,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 jumpRenewalPending = false
             }
             // The Mac slept before any Duo prompt of this automatic attempt
-            // was seen: it was interrupted, and sent no push to count.
+            // was seen: it was interrupted, and sent no push to count. Only
+            // when nothing better than "unproven" came back AND the app saw
+            // no prompt itself: an unknown exit status reads "unproven" even
+            // after a push went out.
             var duo = session.lastLoginDuo
-            if automatic, sleptDuringAutomaticAttempt, duo == .unproven {
+            if automatic, sleptDuringAutomaticAttempt, duo == .unproven, !session.lastLoginSawDuoPrompt {
                 Log.sharing.info("\(id.rawValue, privacy: .public): the Mac slept during the automatic sign-in before any Duo prompt: interrupted, not counted")
                 duo = DuoPush.none
             }

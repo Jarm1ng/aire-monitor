@@ -261,6 +261,10 @@ final class ClusterSession: ObservableObject, Identifiable {
     /// What the last sign-in did about Duo (see `DuoPush`), read by the
     /// coordinator right after `performLogin` returns.
     private(set) var lastLoginDuo: DuoPush = .none
+    /// Whether the last sign-in's helper said a Duo push was on its way
+    /// ("waiting for Duo approval"): the app's own evidence, whatever its
+    /// exit status proves.
+    private(set) var lastLoginSawDuoPrompt = false
     /// Hears the live master's process exit (see `MasterExitWatcher`).
     private let masterWatcher = MasterExitWatcher()
     /// The control path whose master is watched (or being looked up), so a
@@ -850,6 +854,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         unattended: Bool = false
     ) async -> LoginOutcome {
         lastLoginDuo = .none
+        lastLoginSawDuoPrompt = false
         guard isLoginQueued, isEnabled, !isLoggingIn else {
             set(\.isLoginQueued, false)
             startBackgroundRefresh()
@@ -921,6 +926,9 @@ final class ClusterSession: ObservableObject, Identifiable {
 
         let backend = self.backend
         let duoPrompt = DuoPromptSeen()
+        defer {
+            lastLoginSawDuoPrompt = duoPrompt.isSet
+        }
         // Made here, not inside the task below: its weak capture of `self`
         // is then the only one.
         let onStatus: @Sendable (String) -> Void = { [weak self] status in

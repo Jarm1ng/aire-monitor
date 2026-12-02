@@ -748,10 +748,14 @@ struct AutoReconnectModelTests {
 
     @Test("An automatic attempt the Mac slept through before any Duo prompt is interrupted, not a strike")
     func sleepInterruptsAttempt() async throws {
-        for (duo, strikes) in [(DuoPush.unproven, 0), (DuoPush.unanswered, 1)] {
+        // (what the helper reported, whether the app saw a Duo prompt, strikes)
+        for (duo, prompted, strikes) in [(DuoPush.unproven, false, 0), (.unanswered, false, 1), (.unanswered, true, 1),
+                                         // An unknown exit status after a push: still a push.
+                                         (.unproven, true, 1)] {
             let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
             defer { h.stop() }
             try await h.start()
+            h.backend(.aire).setPromptsDuo(prompted)
             h.backend(.aire).holdLogins(true)
             try await h.drop(.aire)
             try await waitUntil("pushing") { h.backend(.aire).loginCalls.count == 1 }
@@ -760,7 +764,7 @@ struct AutoReconnectModelTests {
             h.backend(.aire).releaseLogins()
             try await h.waitForChain()
             h.model.systemDidWake()
-            #expect(h.model.autoReconnect.budget.unansweredInARow == strikes, "\(duo)")
+            #expect(h.model.autoReconnect.budget.unansweredInARow == strikes, "\(duo), prompt seen: \(prompted)")
         }
     }
 
