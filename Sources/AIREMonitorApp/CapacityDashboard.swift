@@ -284,18 +284,29 @@ struct CapacityGPUSection: View {
     let window: TrendWindow
 
     var body: some View {
+        let series = slice.series(gpuIdleCount)
         VStack(alignment: .leading, spacing: Spacing.item) {
             CapacitySectionTitle(title: "GPU pools", detail: GPUFleetSummary.summaryText(fleet))
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: Spacing.section) {
-                    pools
-                        .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
-                    history
-                        .frame(width: 320)
+            if CaptionedTrendChart.drawsPlot(series) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: Spacing.section) {
+                        pools
+                            .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
+                        history(series)
+                            .frame(width: 320)
+                    }
+                    VStack(alignment: .leading, spacing: Spacing.groupLarge) {
+                        pools
+                        history(series)
+                    }
                 }
+            } else {
+                // No points: no column for an empty chart. The meters take
+                // the width and the caption goes under them, as on a narrow
+                // page.
                 VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                     pools
-                    history
+                    history(series)
                 }
             }
         }
@@ -315,9 +326,8 @@ struct CapacityGPUSection: View {
         }
     }
 
-    private var history: some View {
-        let series = slice.series(gpuIdleCount)
-        return CaptionedTrendChart(
+    private func history(_ series: TrendSeries) -> some View {
+        CaptionedTrendChart(
             series: series,
             color: AppColor.idle,
             isCount: true,
@@ -779,18 +789,26 @@ struct CapacityUnavailableSection: View {
     @Binding var isExpanded: Bool
 
     var body: some View {
+        let series = slice.series { Double($0.unavailableGpuNodes) }
         VStack(alignment: .leading, spacing: Spacing.item) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: Spacing.section) {
-                    heading
-                    Spacer(minLength: 0)
-                    history
-                        .frame(width: 320)
+            if CaptionedTrendChart.drawsPlot(series) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: Spacing.section) {
+                        heading
+                        Spacer(minLength: 0)
+                        history(series)
+                            .frame(width: 320)
+                    }
+                    VStack(alignment: .leading, spacing: Spacing.item) {
+                        heading
+                        history(series)
+                    }
                 }
-                VStack(alignment: .leading, spacing: Spacing.item) {
-                    heading
-                    history
-                }
+            } else {
+                // No points: the caption goes under the count, as on a
+                // narrow page, instead of keeping a column for an empty chart.
+                heading
+                history(series)
             }
             if isExpanded {
                 if nodes.isEmpty {
@@ -851,9 +869,8 @@ struct CapacityUnavailableSection: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private var history: some View {
-        let series = slice.series { Double($0.unavailableGpuNodes) }
-        return CaptionedTrendChart(
+    private func history(_ series: TrendSeries) -> some View {
+        CaptionedTrendChart(
             series: series,
             color: StatusTone.unavailable.color,
             isCount: true,
