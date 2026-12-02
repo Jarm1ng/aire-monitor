@@ -141,6 +141,36 @@ struct SignInFlowTests {
         #expect(empty.backend(.calder).loginCalls.isEmpty, "only the cluster whose Connect opened the sheet")
     }
 
+    @Test("The menu bar's Connect goes through the window's own flow, and shows the window only when a sheet waits")
+    func menuConnectUsesWindowFlow() async throws {
+        let saved = try ModelHarness(credentials: FakeCredentialStore(items: [sharedAccount: "saved-password"]))
+        saved.model.refreshSavedPasswordStatus()
+        try await waitUntil("saved password found") { saved.model.hasSavedPassword }
+        // Before the window exists, the request waits for it.
+        #expect(saved.model.connectThroughWindow([.aire]))
+        #expect(saved.model.pendingConnect == [.aire])
+        #expect(!saved.model.isAnyLoginActive)
+        // With the window's flow: a usable saved password signs in at once,
+        // the window stays as it is.
+        saved.model.pendingConnect = nil
+        let flow = SignInFlow(model: saved.model)
+        saved.model.windowSignInFlow = flow
+        #expect(!saved.model.connectThroughWindow([.aire]))
+        #expect(saved.session(.aire).isLoginQueued || saved.session(.aire).isLoggingIn)
+        try await saved.waitForLoginsToFinish()
+        #expect(saved.backend(.aire).loginCalls.map(\.password) == ["saved-password"])
+
+        // Without one, the window's sheet asks, and the window is shown.
+        let empty = try ModelHarness()
+        empty.model.refreshSavedPasswordStatus()
+        await settle()
+        let sheetFlow = SignInFlow(model: empty.model)
+        empty.model.windowSignInFlow = sheetFlow
+        #expect(empty.model.connectThroughWindow([.calder]))
+        #expect(sheetFlow.sheet?.reason == .noSavedPassword)
+        #expect(!empty.model.isAnyLoginActive)
+    }
+
     @Test("A rejected password opens the sheet again with the cluster's words")
     func refusalReopensTheSheet() async throws {
         let harness = try ModelHarness(credentials: FakeCredentialStore(items: [sharedAccount: "old-password"]))

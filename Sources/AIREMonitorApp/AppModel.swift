@@ -87,6 +87,26 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// shows in it. Its own object, so toggling it re-renders only the
     /// pages that host it.
     let inspector = InspectorPresentation()
+
+    /// The dashboard window's sign-in flow while that window exists: the
+    /// menu bar's Connect takes the same path, never a second one.
+    weak var windowSignInFlow: SignInFlow?
+    /// A Connect asked for before the window's flow existed; the window
+    /// takes it when it appears.
+    var pendingConnect: [ClusterID]?
+
+    /// Connect through the window's own flow (`SignInFlow`). true when the
+    /// window has to be shown: its sign-in sheet or a question waits there,
+    /// or the window has not been made yet.
+    @discardableResult
+    func connectThroughWindow(_ ids: [ClusterID]) -> Bool {
+        guard let flow = windowSignInFlow else {
+            pendingConnect = ids
+            return true
+        }
+        flow.connect(ids)
+        return flow.sheet != nil || flow.confirmation != nil
+    }
     /// App-level problems (bad project root, widget build failure, a cache
     /// that cannot be written, sign-in input errors). Cluster problems live
     /// on each session's own `errorMessage`. Dismiss with `dismissError()`.

@@ -62,11 +62,17 @@ enum SettingsTab: String, CaseIterable {
     /// when that is where the fix is.
     @MainActor
     func open(with openSettings: OpenSettingsAction, showingAdvanced: Bool = false, defaults: UserDefaults = .standard) {
+        prepare(showingAdvanced: showingAdvanced, defaults: defaults)
+        openSettings()
+    }
+
+    /// The tab (and its Advanced rows) the Settings window opens on, for an
+    /// opener outside SwiftUI (the menu bar).
+    func prepare(showingAdvanced: Bool = false, defaults: UserDefaults = .standard) {
         defaults.set(rawValue, forKey: Self.storageKey)
         if showingAdvanced, let key = advancedKey {
             defaults.set(true, forKey: key)
         }
-        openSettings()
     }
 }
 

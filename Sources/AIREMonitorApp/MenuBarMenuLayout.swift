@@ -29,6 +29,9 @@ enum MenuCommand: Equatable {
     case openDashboard
     case openWidget
     case setTitleMode(StatusTitleMode)
+    /// An attention line's fix, as the overview's button does it.
+    case fix(OverviewFix, ClusterID)
+    case openSettings
     case quit
 }
 
@@ -59,6 +62,12 @@ struct MenuItemModel: Equatable {
     var isChecked = false
     /// A section header ("Running", "Pending") in a submenu.
     var isSectionHeader = false
+    /// The trailing figure takes the warning tone (a job within 10 % of
+    /// its walltime), except while the row is highlighted.
+    var trailingIsWarning = false
+    /// "," for ⌘, (shown at the row's end, and typed while the menu is
+    /// open).
+    var keyEquivalent: String?
 }
 
 /// A cluster's first row: badge, name, and its state.
@@ -163,6 +172,8 @@ struct MenuJobLine: Equatable {
     let trailing: String
     /// Its GPUs are partly or mostly idle (`JobUsageSummary.gpuVerdict`).
     let flagged: Bool
+    /// Within 10 % of its walltime: the figure takes the warning tone.
+    let isNearLimit: Bool
     let toolTip: String
 
     /// `isLive` false (cached, paused, Slurm not answering): the state, not
@@ -188,11 +199,12 @@ struct MenuJobLine: Equatable {
         }
 
         if state.occupiesNodes, isLive {
-            let elapsed = StatusElapsedText.compact(job.elapsed) ?? "0m"
-            let limit = StatusElapsedText.compactLimit(job.timeLimit)
-            let timing = limit.map { "\(elapsed) of \($0)" } ?? elapsed
-            trailing = flagged ? "⚠\u{FE0E} \(timing)" : timing
+            // The Jobs list's wording: "21 h 12 of 1 day".
+            let walltime = JobWalltime(elapsed: job.elapsed, limit: job.timeLimit)
+            isNearLimit = walltime.isNearLimit
+            trailing = flagged ? "⚠\u{FE0E} \(walltime.text)" : walltime.text
         } else if let reason = job.pendingReason {
+            isNearLimit = false
             switch reason.code {
             case "JobHeldUser": trailing = "Held by you"
             case "JobHeldAdmin": trailing = "Held by admin"
@@ -200,6 +212,7 @@ struct MenuJobLine: Equatable {
             default: trailing = reason.code
             }
         } else {
+            isNearLimit = false
             trailing = state.label
         }
 
@@ -240,8 +253,15 @@ enum MenuBarMenuLayout {
     /// Job rows in a jobs submenu before "+N more".
     static let submenuJobLimit = 20
 
-    static func build(digest: MenuBarDigest, now: Date = Date()) -> [MenuEntry] {
+    static func build(digest: MenuBarDigest, attention: [MenuAttentionLine] = [], now: Date = Date()) -> [MenuEntry] {
         var entries: [MenuEntry] = []
+        // What needs a look comes first, one line each, and goes to the fix.
+        for line in attention {
+            entries.append(.item(MenuItemModel(id: "attention.\(line.id)", title: line.title, toolTip: line.help, command: .fix(line.fix, line.cluster))))
+        }
+        if !attention.isEmpty {
+            entries.append(.separator(id: "attention.separator"))
+        }
         for cluster in digest.clusters {
             entries += section(for: cluster, now: now)
             entries.append(.separator(id: "\(cluster.id.rawValue).separator"))
@@ -352,9 +372,6 @@ enum MenuBarMenuLayout {
             if let message = cluster.errorMessage {
                 entries.append(.note(id: "\(key).note", MenuNote(text: firstLine(message), tone: .warning)))
             }
-            if let counts = asOfCountsRow(cluster) {
-                entries.append(counts)
-            }
             return entries
         }
         if cluster.signInFailed {
@@ -378,9 +395,6 @@ enum MenuBarMenuLayout {
             }
             if cluster.status.primaryAction == .connect || cluster.status.primaryAction == nil {
                 entries.append(connect)
-            }
-            if let counts = asOfCountsRow(cluster) {
-                entries.append(counts)
             }
             return entries
         default:
@@ -438,7 +452,8 @@ enum MenuBarMenuLayout {
                 protectedSuffix: line.idSuffix,
                 toolTip: line.toolTip,
                 indent: 1,
-                command: .openJob(id, job.jobId)
+                command: .openJob(id, job.jobId),
+                trailingIsWarning: line.isNearLimit
             )))
         }
 
@@ -454,38 +469,15 @@ enum MenuBarMenuLayout {
         return entries
     }
 
-    /// Up to `inlineJobLimit` running jobs: those whose GPUs sit partly or
-    /// mostly idle first (they need a look), shown in display order.
+    /// Up to `inlineJobLimit` running jobs in My jobs' order (the overview
+    /// and the Jobs page): the one that ends soonest first.
     static func inlineRunningJobs(_ cluster: MenuBarClusterDigest) -> [Job] {
-        let running = cluster.runningJobs
-        guard running.count > inlineJobLimit else {
-            return running
-        }
-        let flagged = running.filter { job in
-            switch cluster.jobUsage[job.jobId]?.gpuVerdict {
-            case .someIdle?, .mostlyIdle?: return true
-            default: return false
-            }
-        }
-        var chosen = Set(flagged.prefix(inlineJobLimit).map(\.jobId))
-        for job in running where chosen.count < inlineJobLimit {
-            chosen.insert(job.jobId)
-        }
-        return running.filter { chosen.contains($0.jobId) }
+        let items = JobListItem.items(for: cluster.runningJobs, profile: cluster.profile, collectedAt: cluster.collectedAt)
+        return JobListSort.default.sorted(items, in: .running).prefix(inlineJobLimit).map(\.job)
     }
 
     private static func countsText(_ cluster: MenuBarClusterDigest) -> String {
         cluster.jobs.isEmpty ? "No jobs in the queue" : cluster.jobCountsText
-    }
-
-    /// "As of 14:05: 5 running · 17 pending" for a cached or paused
-    /// snapshot; nil without one.
-    private static func asOfCountsRow(_ cluster: MenuBarClusterDigest) -> MenuEntry? {
-        guard cluster.hasSnapshot else {
-            return nil
-        }
-        let when = cluster.collectedAt.map { "As of \(MenuBarDates.clockText($0)): " } ?? "Last seen: "
-        return .item(MenuItemModel(id: "\(cluster.id.rawValue).counts", title: when + countsText(cluster), submenu: .jobs(cluster.id)))
     }
 
     // MARK: Jobs submenu
@@ -512,7 +504,8 @@ enum MenuBarMenuLayout {
                 trailing: line.trailing,
                 protectedSuffix: line.idSuffix,
                 toolTip: line.toolTip,
-                command: .openJob(id, job.jobId)
+                command: .openJob(id, job.jobId),
+                trailingIsWarning: line.isNearLimit
             )))
         }
         if cluster.jobs.isEmpty {
@@ -565,6 +558,7 @@ enum MenuBarMenuLayout {
                 command: .renewAll,
                 isEnabled: digest.canRenew
             )),
+            .item(MenuItemModel(id: "footer.settings", title: "Settings…", command: .openSettings, keyEquivalent: ",")),
             .item(MenuItemModel(id: "footer.titleMode", title: "Show in Menu Bar", submenu: .titleMode)),
             .separator(id: "footer.separator"),
             .item(MenuItemModel(id: "footer.quit", title: "Quit Leeds HPC Monitor", command: .quit))
@@ -627,4 +621,28 @@ private func menuFirstNonEmpty(_ values: String?...) -> String {
         }
     }
     return missingValuePlaceholder
+}
+
+// MARK: - Attention
+
+/// One of the overview's attention rows as a menu line: the cluster and
+/// the sentence, going to the same fix as the overview's button.
+struct MenuAttentionLine: Equatable, Sendable {
+    let id: String
+    let cluster: ClusterID
+    let title: String
+    let help: String
+    let fix: OverviewFix
+
+    static func lines(_ rows: [OverviewAttentionRow]) -> [MenuAttentionLine] {
+        rows.map { row in
+            MenuAttentionLine(
+                id: row.id,
+                cluster: row.profile.id,
+                title: "\(row.profile.displayName) · \(row.item.sentence)",
+                help: "\(row.item.help)\n\(row.item.fix.title(clusterName: row.profile.displayName))",
+                fix: row.item.fix
+            )
+        }
+    }
 }

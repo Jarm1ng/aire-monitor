@@ -86,6 +86,17 @@ enum MenuMetrics {
 
 @MainActor
 final class StatusMenuBuilder: NSObject, NSMenuDelegate {
+    /// A row whose trailing figure is warning-toned: both titles, so the
+    /// highlight can take the colour off and give it back.
+    private struct TonedTitle {
+        let toned: NSAttributedString
+        let plain: NSAttributedString
+        let title: String
+    }
+
+    private var tonedTitles: [ObjectIdentifier: TonedTitle] = [:]
+    private weak var highlightedToned: NSMenuItem?
+
     let menu: NSMenu
     /// Runs a chosen item's command (after the menu has closed).
     var onCommand: ((MenuCommand) -> Void)?
@@ -224,15 +235,30 @@ final class StatusMenuBuilder: NSObject, NSMenuDelegate {
                 title = (fitted.isEmpty ? "…" : fitted) + suffix
             }
         }
+        tonedTitles[ObjectIdentifier(item)] = nil
         if let trailing = model.trailing {
             let style = NSMutableParagraphStyle()
             style.tabStops = [NSTextTab(textAlignment: .right, location: MenuMetrics.trailingTab - indentWidth)]
-            // Font and paragraph style only — never a colour — so AppKit
-            // still inverts the title when the item is highlighted.
-            item.attributedTitle = NSAttributedString(string: "\(title)\t\(trailing)", attributes: [
+            // Font and paragraph style only, so AppKit still inverts the
+            // title when the item is highlighted. A warning-toned figure is
+            // the one colour: it is taken off while the row is highlighted
+            // (`menu(_:willHighlight:)`).
+            let plain = NSAttributedString(string: "\(title)\t\(trailing)", attributes: [
                 .font: font,
                 .paragraphStyle: style
             ])
+            if model.trailingIsWarning {
+                let toned = NSMutableAttributedString(attributedString: plain)
+                toned.addAttribute(
+                    .foregroundColor,
+                    value: NSColor.systemOrange,
+                    range: NSRange(location: (title as NSString).length + 1, length: (trailing as NSString).length)
+                )
+                tonedTitles[ObjectIdentifier(item)] = TonedTitle(toned: toned, plain: plain, title: model.title)
+                item.attributedTitle = toned
+            } else {
+                item.attributedTitle = plain
+            }
         } else if title != model.title {
             item.attributedTitle = NSAttributedString(string: title, attributes: [.font: font])
         } else {
@@ -241,6 +267,8 @@ final class StatusMenuBuilder: NSObject, NSMenuDelegate {
         // The full, plain title last: setting `attributedTitle` replaces
         // `title`, and type-select and VoiceOver read the plain one.
         item.title = model.title
+        item.keyEquivalent = model.keyEquivalent ?? ""
+        item.keyEquivalentModifierMask = model.keyEquivalent == nil ? [] : .command
         item.toolTip = model.toolTip
         item.indentationLevel = model.indent
         item.state = model.isChecked ? .on : .off
@@ -323,6 +351,25 @@ final class StatusMenuBuilder: NSObject, NSMenuDelegate {
         MainActor.assumeIsolated {
             if target == ObjectIdentifier(self.menu) {
                 onWillOpen?()
+            }
+        }
+    }
+
+    /// A warning-toned figure loses its colour while its row is
+    /// highlighted, so AppKit's inverted title stays legible on the
+    /// selection; it gets the colour back once the highlight moves on.
+    nonisolated func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        nonisolated(unsafe) let target = item
+        MainActor.assumeIsolated {
+            if let previous = highlightedToned, let titles = tonedTitles[ObjectIdentifier(previous)] {
+                previous.attributedTitle = titles.toned
+                previous.title = titles.title
+            }
+            highlightedToned = nil
+            if let target, let titles = tonedTitles[ObjectIdentifier(target)] {
+                target.attributedTitle = titles.plain
+                target.title = titles.title
+                highlightedToned = target
             }
         }
     }

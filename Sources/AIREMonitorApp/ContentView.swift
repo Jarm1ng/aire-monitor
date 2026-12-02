@@ -102,6 +102,15 @@ struct ContentView: View {
             }
         }
         .environment(\.signInFlow, signInFlow)
+        .onAppear {
+            // The menu bar's Connect goes through this window's flow; one
+            // it asked for before the window existed is taken now.
+            model.windowSignInFlow = signInFlow
+            if let ids = model.pendingConnect {
+                model.pendingConnect = nil
+                signInFlow.connect(ids)
+            }
+        }
         .environment(\.jobCancelFlow, cancelFlow)
         .jobCancelConfirmation(cancelFlow)
         .sheet(item: $signInFlow.sheet, onDismiss: { signInFlow.sheetDismissed() }) { request in

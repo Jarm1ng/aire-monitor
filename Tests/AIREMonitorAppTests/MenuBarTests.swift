@@ -338,7 +338,7 @@ struct MenuBarJobTests {
     func liveRow() {
         let row = MenuJobLine(job: runningJob("1", elapsed: "1:22:16"), usage: nil, isLive: true, clash: false)
         #expect(row.title == "train")
-        #expect(row.trailing == "1h 22m of 4h")
+        #expect(row.trailing == "1 h 22 of 4 h")
         #expect(!row.flagged)
         #expect(row.toolTip.hasPrefix("1 · gpu · gpu003 — 1:22:16 of 4:00:00"))
         let clash = MenuJobLine(job: runningJob("8248307_0", name: "train-resnet50"), usage: nil, isLive: true, clash: true)

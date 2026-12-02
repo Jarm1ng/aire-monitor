@@ -699,10 +699,12 @@ The menu is a real NSMenu (`StatusMenuBuilder`), built from `MenuBarMenuLayout`,
 - **Native items** carry everything you act on, so they get the system highlight, arrow keys, type-select and native scrolling.
 - **Disabled hosted SwiftUI rows** carry what needs a meter or a tone colour: cluster headers, GPU pools, storage warnings and notes. They draw no background or material of their own.
 - **Open-menu updates.** An open menu is updated in place by entry id, so the highlight never jumps.
-- **Native titles** carry no colour, so they still invert when highlighted. Trailing figures sit at a right-aligned tab stop. A long name is shortened in the middle, never its job id.
+- **Native titles** carry no colour, so they still invert when highlighted. The one exception is a job's walltime in its last 10 %, drawn in the warning tone, and that colour is taken off while its row is highlighted (`menu(_:willHighlight:)`). Trailing figures sit at a right-aligned tab stop. A long name is shortened in the middle, never its job id.
+
+First, when there is anything: the overview's attention rows, one line each ("Calder · No L40 node accepts work, so no L40 job can start."), most severe first, each going to the same fix as the overview's button (`MenuAttentionLine`, `OverviewFix`), then a separator.
 
 Per cluster, in catalog order:
-- **Live**: a header (badge, name, "up 3 h 13 min", orange from 11 h) and the counts row ("2 running · 61 pending ▸"). Then up to three running jobs ("1h 08m of 4h"), with jobs whose GPUs sit idle listed first and marked ⚠︎. Then one GPU row per pool: the meter, "16 of 56 idle", and the reason when none is idle. Then storage rows only from 75 %.
+- **Live**: a header (badge, name, "up 3 h 13 min", orange from 11 h) and the counts row ("2 running · 61 pending ▸"). Then up to three running jobs in My jobs' order (the one that ends soonest first), with the Jobs list's walltime wording ("21 h 12 of 1 day", in the warning tone from 90 %); a job whose GPUs sit idle is marked ⚠︎. Then one GPU row per pool: the meter, "16 of 56 idle", and the reason when none is idle. Then storage rows only from 75 %.
 - **Slurm not answering**: a note and the counts row marked "(not current)"; no jobs, GPU or storage rows.
 - **Checking or collecting the first snapshot**: the header alone, never a Connect.
 - **Waiting or signing in**: the progress note ("Waiting for Duo approval on your phone") and Cancel.
@@ -710,7 +712,7 @@ Per cluster, in catalog order:
 - **Dropped**: "Dropped 14:05", the shared `SessionDropNote` with the real next step ("Lasted 11 h 52 min · Duo push not answered, next try 14:35", "… · signs in again at 08:00 (quiet hours)", "… · waiting for you: push declined"), and Connect.
 - **Sign-in failed**: the error's first line and Connect.
 - **Not connected**: Connect.
-- **Cached**: "Cached · 14:05", Connect, and "As of 14:05: …".
+- **Cached**: "Cached · 14:05" and Connect. A cluster that is not live shows its state and its one action, no counts.
 - **Paused**: Resume.
 - **Off**: Turn On.
 
@@ -720,12 +722,13 @@ Below the clusters come, when present: the shared home (only under pressure), an
 - Open Dashboard;
 - Open Desktop Widget;
 - Renew All Sessions…;
+- Settings… (⌘,), which fires the app menu's own Settings item, so it opens the window ⌘, does;
 - Show in Menu Bar ▸;
 - Quit Leeds HPC Monitor.
 
 Behaviour:
 - **Job rows** open the window with the job selected on its cluster's Jobs page and the inspector shown (`AppModel.showJob`; the window comes first, so an inspector that opens on a narrow window grows it).
-- **Connect** is a plain sign-in, which reuses an open session.
+- **Connect** goes through the dashboard window's own `SignInFlow` (`AppModel.connectThroughWindow`), never a second sign-in path: a usable saved password signs in at once and the window stays as it is; otherwise the window opens with its sign-in sheet (or its question). A Connect asked for before the window exists waits for it.
 - **Renew All Sessions…** asks first, in an `SessionActionAlert` built from the same `SessionActionConfirmation` the window uses. It checks again on confirm that no sign-in has started meanwhile.
 - **Never in the menu**: Reconnect, Disconnect, Pause and route changes. They stay in the dashboard behind its confirmations.
 - **Quit** still goes through the app's quit prompt.
