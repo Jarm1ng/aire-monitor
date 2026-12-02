@@ -207,6 +207,24 @@ class HpcSessionAppTests(unittest.TestCase):
         result = self.run_cli("status")
         self.assertIn("does not answer here", result.stdout)
 
+    def test_a_lock_that_cannot_be_looked_at_changes_nothing(self):
+        # A folder where the lock file goes: whether an app runs is unknown.
+        os.makedirs(self.lock)
+        with open(self.prefs_path(), "w") as fh:
+            json.dump({"reconnectWhileAway": False}, fh)
+        before = self.prefs_text()
+        result = self.run_cli("auto-connect", "away", "on")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("cannot tell", result.stderr)
+        self.assertEqual(self.prefs_text(), before, "an app may be running: its preferences are left alone")
+        result = self.run_cli("reconnect")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("cannot tell", result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "request.json")))
+        shown = self.run_cli("auto-connect")
+        self.assertEqual(shown.returncode, 0)
+        self.assertIn("cannot tell", shown.stdout)
+
     def test_reconnect_stale_status(self):
         # Nothing holds the lock: not running.
         with FakeApp(self.state, lock=self.lock, stale=True, holds_lock=False) as app:

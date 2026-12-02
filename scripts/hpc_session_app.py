@@ -156,10 +156,15 @@ NOT_ANSWERING = ("Leeds HPC Monitor is running but does not answer here (an olde
                  "quit it and run this again, or use its Sessions card.")
 
 
+CANNOT_TELL = ("cannot tell whether Leeds HPC Monitor is running (its lock, %s, cannot be looked at), "
+               "so nothing was done." % "~/Library/Application Support/LeedsHPCMonitor/app.lock")
+
+
 def app_state():
-    """("answering" | "silent" | "stopped", status): running with a fresh
-    status, running without one (an older build, or busy), or not running.
-    When the lock cannot be looked at, a fresh status alone counts."""
+    """("answering" | "silent" | "stopped" | "unknown", status): running
+    with a fresh status, running without one (an older build, or busy), not
+    running, or the lock cannot be looked at and there is no fresh status
+    (then nothing is changed or asked: an app may be running)."""
     status = load_status()
     fresh = app_running(status)
     held = app_lock_held()
@@ -167,7 +172,7 @@ def app_state():
         return ("answering" if fresh else "silent"), status
     if held is False:
         return "stopped", status
-    return ("answering" if fresh else "stopped"), status
+    return ("answering" if fresh else "unknown"), status
 
 
 def app_running(status):
@@ -344,9 +349,9 @@ def cmd_auto_connect(args):
         if state == "answering":
             say(describe_settings(status.get("settings") or {}, status.get("readiness", "unknown")))
         else:
-            why = "running but not answering here" if state == "silent" else "not running"
-            say(describe_settings(settings_view(read_json(preferences_path()) or {}),
-                                  "unknown (Leeds HPC Monitor is %s)" % why))
+            why = {"silent": "Leeds HPC Monitor is running but not answering here",
+                   "unknown": "cannot tell whether Leeds HPC Monitor is running"}.get(state, "Leeds HPC Monitor is not running")
+            say(describe_settings(settings_view(read_json(preferences_path()) or {}), "unknown (%s)" % why))
         return EX_OK
     changes = parse_changes(args)
     if isinstance(changes, str):
@@ -355,6 +360,9 @@ def cmd_auto_connect(args):
     if state == "silent":
         # It would save its own settings over an edit at its next change.
         complain(NOT_ANSWERING + " Nothing was changed.")
+        return EX_TEMPFAIL
+    if state == "unknown":
+        complain(CANNOT_TELL)
         return EX_TEMPFAIL
     if state == "answering":
         response, outcome = send_request("settings", {"settings": changes})
@@ -417,6 +425,9 @@ def cmd_reconnect(args):
     state, status = app_state()
     if state == "silent":
         complain(NOT_ANSWERING)
+        return EX_TEMPFAIL
+    if state == "unknown":
+        complain(CANNOT_TELL)
         return EX_TEMPFAIL
     if state != "answering":
         complain("Leeds HPC Monitor is not running, so nothing can sign in. Start it, then run this again.")
@@ -490,6 +501,9 @@ def cmd_status_lines(_args):
     state, status = app_state()
     if state == "silent":
         say("auto-connect: unknown (Leeds HPC Monitor is running but does not answer here: an older build, or busy)")
+        return EX_OK
+    if state == "unknown":
+        say("auto-connect: unknown (cannot tell whether Leeds HPC Monitor is running)")
         return EX_OK
     if state != "answering":
         say("auto-connect: unknown (Leeds HPC Monitor is not running)")

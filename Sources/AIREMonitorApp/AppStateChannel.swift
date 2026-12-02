@@ -154,6 +154,9 @@ final class AppStateChannel {
     /// change meanwhile is looked at when it is done.
     private var isReading = false
     private var checkAgain = false
+    /// `stop()` ran (the app is quitting): a request read after it is
+    /// refused.
+    private var isStopped = false
     private var lastStatus: Status?
     private var lastStatusWrite: Date?
 
@@ -204,6 +207,7 @@ final class AppStateChannel {
     }
 
     func stop() {
+        isStopped = true
         source?.cancel()
         source = nil
     }
@@ -312,6 +316,10 @@ final class AppStateChannel {
         answered.append(header.id)
         if answered.count > 32 {
             answered.removeFirst(answered.count - 32)
+        }
+        guard !isStopped else {
+            answer(Response(id: header.id, result: .refused, message: "Leeds HPC Monitor is quitting: nothing was done."))
+            return
         }
         guard header.version == Request.currentVersion else {
             Log.app.info("hpc-session request \(header.id, privacy: .public) refused: format \(header.version.map(String.init) ?? "none", privacy: .public)")

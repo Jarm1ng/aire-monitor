@@ -1122,6 +1122,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 guard !session.isPaused, isDroppedIdentity(id, session.settings(using: configuration)) else {
                     Log.sharing.info("Requested sign-in of \(id.rawValue, privacy: .public) dropped: paused, or the account, host or route changed since the drop")
                     session.cancelQueuedLogin(reason: "Not signed in: \(session.displayName) was paused or changed since it dropped; sign in at the Mac")
+                    reportRequested(id, "not-attempted")
                     continue
                 }
                 requestedWhileStopped = autoReconnect.budget.stop != nil
