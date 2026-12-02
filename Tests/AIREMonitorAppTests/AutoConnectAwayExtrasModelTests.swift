@@ -140,6 +140,7 @@ struct AutoConnectAwayExtrasModelTests {
         h.model.probeKeychainSilently()
         try await waitUntil("not armed") { h.model.autoConnectReadiness.missing == [.keychainAccess] }
         let reads = h.credentials.promptAllowed.count
+        #expect(h.model.requestHint(now: h.clock.now) == "allow Keychain access in Leeds HPC Monitor")
         let locked = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
         #expect(locked["result"] as? String == "refused")
         #expect((locked["message"] as? String)?.contains("Allow now") == true)
@@ -371,12 +372,13 @@ struct AutoConnectAwayExtrasModelTests {
         let blocked = try #require(h.model.autoConnectStatus().clusters["calder"]?.cli)
         #expect(blocked.hasPrefix("paused: ") && blocked.hasSuffix(", sign in at the Mac"), "\(blocked)")
         #expect(!blocked.contains("hpc-session reconnect"))
-        // Without silent Keychain access: the line asks for that instead.
+        // Without silent Keychain access as well: the blocked requests,
+        // which only the user lifts, are still what the line names.
         h.clock.advance(180)
         h.credentials.failNonInteractiveReads(with: .needsUser)
         h.model.probeKeychainSilently()
         try await waitUntil("not armed") { h.model.autoConnectReadiness.missing == [.keychainAccess] }
-        #expect(h.model.requestHint(now: h.clock.now) == "allow Keychain access in Leeds HPC Monitor")
+        #expect(h.model.requestHint(now: h.clock.now) == "sign in at the Mac")
     }
 
     @Test("A request for two clusters stops after a sign-in that may have pushed without ending in a session: one request, at most one push that can go unanswered")
@@ -643,6 +645,44 @@ struct AutoConnectAwayExtrasModelTests {
         let line = h.model.autoConnectStatus().clusters["aire"]?.cli ?? ""
         #expect(line.hasSuffix("sign in at the Mac"), "\(line)")
         #expect(h.backend(.aire).loginCalls.count == 2)
+    }
+
+    @Test("hpc-session status offers reconnect per cluster: never for one paused or changed since its drop, nor while requests are blocked behind a running sign-in")
+    func statusHintPerCluster() async throws {
+        // Paused after the drop (quiet hours keep automatic sign-in away).
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            h.backend(.aire).setFallback(.failure(MonitorError.processFailed("connection lost: SSH control master is not running (log in again from the app)")))
+            try await h.drop(.aire)
+            h.session(.aire).pauseMonitoring()
+            h.model.considerAutomaticSignIn()
+            await settle()
+            let line = h.model.autoConnectStatus().clusters["aire"]?.cli ?? ""
+            #expect(line.hasSuffix("sign in at the Mac") && !line.contains("hpc-session reconnect"), "\(line)")
+        }
+        // Requests blocked (a crash during one), while a sign-in runs.
+        do {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            var state = AutoConnectState()
+            state.requestedSignInSince = at(2026, 12, 2, 2, 50)
+            let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await h.drop(.aire)
+            try await h.drop(.calder)
+            h.backend(.aire).holdLogins(true)
+            h.model.signIn([.aire])
+            try await waitUntil("AIRE signing in") { h.backend(.aire).loginCalls.count == 1 }
+            #expect(h.model.requestHint(now: h.clock.now) == "sign in at the Mac", "not 'once the sign-in running now ends'")
+            h.backend(.aire).releaseLogins()
+            try await h.waitForChain()
+        }
     }
 
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")

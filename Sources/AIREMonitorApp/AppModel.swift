@@ -2908,9 +2908,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         case .waiting(.passwordRejected):
             cli = "waiting for you: the saved password was rejected; sign in in Leeds HPC Monitor"
         case .waiting(let reason):
-            cli = "paused: \(reason.phrase), \(howToSignIn)"
+            cli = "paused: \(reason.phrase), \(requestHold(session) == nil ? howToSignIn : "sign in at the Mac")"
         case .signInToContinue:
-            cli = "dropped: \(howToSignIn)"
+            // A request would not sign this one in (paused, or another
+            // account, host or route since the drop): say what would.
+            cli = "dropped: \(requestHold(session) == nil ? howToSignIn : "sign in at the Mac")"
         default:
             cli = text
         }

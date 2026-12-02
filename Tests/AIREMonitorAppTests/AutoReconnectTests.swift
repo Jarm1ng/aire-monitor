@@ -2380,6 +2380,14 @@ struct AutoReconnectAwayExtrasTests {
         unreadable.isKeychainSilentlyReadable = false
         #expect(policy.mayAcceptRequest(in: unreadable) == .keychain)
         #expect(policy.mayAcceptRequest(in: away(t0, busy: true)) == .signingIn)
+        // What only the user can lift is named before what passes by itself.
+        var blocked = PushBudget()
+        blocked.blockRequests()
+        #expect(AutoReconnectPolicy(budget: blocked).mayAcceptRequest(in: away(t0, busy: true)) == .blocked)
+        #expect(AutoReconnectPolicy(budget: blocked).mayAcceptRequest(in: away(t0, keychain: true)) == .blocked)
+        var unsavedBusy = away(t0, busy: true)
+        unsavedBusy.isStateUnsaved = true
+        #expect(policy.mayAcceptRequest(in: unsavedBusy) == .stateUnsaved)
         // Quiet hours hold it back (naming their end) unless the user asked
         // for it now; a pause after unanswered pushes and a retry wait do
         // not: it is a Connect.

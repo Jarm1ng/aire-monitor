@@ -1236,6 +1236,9 @@ struct AutoReconnectPolicy: Equatable {
     /// (`userAskedNow`: `hpc-session reconnect --now-in-quiet-hours`).
     /// nil: accept it.
     func mayAcceptRequest(in context: Context, userAskedNow: Bool = false) -> RequestRefusal? {
+        // What only the user can lift comes first, so the answer (and the
+        // hint `hpc-session status` gives) names that, not something that
+        // passes by itself (a sign-in running, the 2 minutes).
         if let stop = budget.stop, stop.onlyTheUserLifts {
             return .stopped(stop)
         }
@@ -1247,17 +1250,17 @@ struct AutoReconnectPolicy: Equatable {
         case .usable:
             break
         }
-        if context.keychainNeedsUser || context.isKeychainReadInFlight || !context.isKeychainSilentlyReadable {
-            return .keychain
-        }
-        if context.isAnyLoginActive {
-            return .signingIn
-        }
         if budget.requestsBlocked {
             return .blocked
         }
         if context.isStateUnsaved {
             return .stateUnsaved
+        }
+        if context.keychainNeedsUser || context.isKeychainReadInFlight || !context.isKeychainSilentlyReadable {
+            return .keychain
+        }
+        if context.isAnyLoginActive {
+            return .signingIn
         }
         if let quiet = Self.quietHoursRefusal(in: context, userAskedNow: userAskedNow) {
             return quiet
