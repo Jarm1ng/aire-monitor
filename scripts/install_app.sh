@@ -102,6 +102,10 @@ SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 ROOT_DIR="$(canonical_path "$SCRIPT_DIR/..")"
 RUNTIME_DIR="$ROOT_DIR/.runtime"
+# run_with_launch_env: the app is opened with a clean environment, never
+# the caller's (see the file).
+# shellcheck source=launch_env.sh
+source "$SCRIPT_DIR/launch_env.sh"
 RECORD="$RUNTIME_DIR/installed_app_path"
 
 # Must match scripts/build_bundle.sh (load_product) and HPCCore
@@ -747,14 +751,15 @@ check_source_bundle() {
 
 # Opens the installed app through LaunchServices; without it (error -600
 # from a session with no window server) starts the executable directly,
-# detached. Either way the app finds this checkout through its
+# detached. Either way with a clean environment, not this shell's
+# (scripts/launch_env.sh), and the app finds this checkout through its
 # HPCProjectRoot Info.plist key.
 open_app() {
-    if open "$1"; then
+    if run_with_launch_env open "$1"; then
         return 0
     fi
     echo "macOS open failed; starting $APP_NAME directly." >&2
-    nohup "$1/Contents/MacOS/$EXECUTABLE" </dev/null >/dev/null 2>&1 &
+    run_with_launch_env nohup "$1/Contents/MacOS/$EXECUTABLE" </dev/null >/dev/null 2>&1 &
 }
 
 # Moves the install that was set aside back to TARGET, only into an empty

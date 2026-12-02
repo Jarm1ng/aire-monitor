@@ -146,6 +146,25 @@ struct HelperProcessTests {
         }
     }
 
+    @Test("Child environments never carry Python's variables of whoever launched the app")
+    func childEnvironmentDropsPythonVariables() {
+        let inherited = [
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/var/empty/home",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": "/elsewhere",
+            "PYTHONHOME": "/elsewhere",
+            "PYTHONSTARTUP": "/elsewhere/startup.py",
+            "PYTHONPYCACHEPREFIX": "/elsewhere/cache",
+            "PYTHONNOUSERSITE": "1",
+            "PYTHONUTF8": "1",
+            "MYPYTHONPATH": "kept: not Python's own"
+        ]
+        let scrubbed = MonitorService.childEnvironment(from: inherited)
+        #expect(scrubbed == ["PATH": "/usr/bin:/bin", "HOME": "/var/empty/home", "MYPYTHONPATH": "kept: not Python's own"])
+        #expect(!MonitorService.childEnvironment().keys.contains { $0.hasPrefix("PYTHON") })
+    }
+
     @Test("Stop helper environment matches contract 2", arguments: ConnectionRoute.allCases)
     func stopMasterEnvironment(route: ConnectionRoute) {
         let settings = makeSettings(.calder, route: route)
