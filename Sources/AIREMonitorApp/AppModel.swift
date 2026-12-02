@@ -263,6 +263,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     private var keychainDenied = false
     /// This build's run heartbeat in this checkout (`AutoConnectState.lastRunAt`).
     private var lastRunAt: Date?
+    /// Set while a requested sign-in's helper runs (`AutoConnectState.requestedSignInSince`).
+    private var requestedSignInSince: Date?
     /// Whether the Mac is fully awake: false from "will sleep" until the
     /// full wake. A dark wake (Power Nap) posts no wake, so nothing
     /// automatic starts in one.
@@ -378,7 +380,12 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         appStateChannel = appStateDirectory.map { AppStateChannel(directory: $0, now: clock) }
         userStateDirectory = appStateDirectory
         announcedStop = autoConnectState.budget.stop
-        var policy = AutoReconnectPolicy(budget: autoConnectState.budget)
+        var policy = AutoReconnectPolicy(budget: autoConnectState.budget, lastRequestAcceptedAt: autoConnectState.lastRequestAcceptedAt)
+        if let lost = autoConnectState.requestedSignInSince {
+            // The last run ended while a requested sign-in's helper ran.
+            let away = preferences.reconnectAutomatically && preferences.reconnectWhileAway
+            policy.requestLost(at: lost, mode: away ? .alsoWhileAway : .whilePresent)
+        }
         if let lost = autoConnectState.automaticSignInSince {
             // The last run ended while an automatic sign-in's helper ran,
             // without seeing how it went: a push may have gone out.
@@ -693,6 +700,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             // still be on its way, and nobody will see how it ends.
             autoReconnect.automaticSignInLost(at: clock(), mode: reconnectMode)
             automaticSignInSince = nil
+        } else if requestedSignInSince != nil {
+            // The same for a requested one; further requests wait.
+            autoReconnect.requestLost(at: clock(), mode: reconnectMode)
+            requestedSignInSince = nil
         }
         persistAutoConnectState()
         loginChainGeneration += 1
@@ -1079,6 +1090,19 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     return
                 }
             }
+            if origin.isRequested {
+                // As for an automatic sign-in: recorded before the helper
+                // can push, or the helper does not run.
+                requestedSignInSince = clock()
+                guard persistAutoConnectState() else {
+                    requestedSignInSince = nil
+                    Log.sharing.error("Requested sign-in of \(id.rawValue, privacy: .public) held back: its record could not be saved")
+                    for remaining in ids[index...] {
+                        self.session(for: remaining)?.cancelQueuedLogin(reason: "Sign-in held back: its record could not be saved")
+                    }
+                    return
+                }
+            }
             let outcome = await session.performLogin(
                 password: loginPassword,
                 configuration: configuration,
@@ -1092,6 +1116,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             }
             if automatic {
                 automaticSignInSince = nil
+            }
+            if origin.isRequested {
+                requestedSignInSince = nil
             }
             if outcome != .skipped {
                 jumpRenewalPending = false
@@ -2060,6 +2087,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         state.automaticSignInSince = automaticSignInSince
         state.keychainDenied = keychainDenied
         state.lastRunAt = lastRunAt
+        state.requestedSignInSince = requestedSignInSince
+        state.lastRequestAcceptedAt = autoReconnect.lastRequestAcceptedAt
         guard state != lastSavedAutoConnectState else {
             return true
         }
@@ -2776,6 +2805,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 return AppStateChannel.Response(id: request.id, result: .nothingToDo, message: "Nothing to sign in: no cluster has dropped.")
             }
         }
+        if isAutoConnectStateUnsaved {
+            // A save that works again lets requests through.
+            persistAutoConnectState()
+        }
         if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
             return refused(requestRefusalText(refusal))
         }
@@ -2816,6 +2849,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return refused(requestRefusalText(refusal))
         }
         let whileStopped = autoReconnect.requestAccepted(at: clock())
+        // On record before anything starts (each sign-in's marker is saved
+        // again right before its helper runs).
+        guard persistAutoConnectState() else {
+            return refused(requestRefusalText(.stateUnsaved))
+        }
         let queued = enqueueLogins(for: toSignIn, forceReplace: false, origin: .requested(whileStopped: whileStopped))
         guard !queued.isEmpty else {
             return refused("The sign-in could not start: check the username (and the jump host on the rash route) in Leeds HPC Monitor.")
@@ -2844,7 +2882,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         case .tooSoon(let until):
             return "Asked less than 2 minutes ago: try again after \(ReconnectNext.clock(until, now: clock(), calendar: calendar()))."
         case .blocked:
-            return "A Duo push from hpc-session reconnect went unanswered while automatic sign-in was paused: sign in from Leeds HPC Monitor first."
+            return "A Duo push from hpc-session reconnect went unanswered while automatic sign-in was paused (or the app stopped during it): sign in from Leeds HPC Monitor first."
+        case .stateUnsaved:
+            return "Leeds HPC Monitor cannot save its automatic sign-in record (is the disk full?), so a Duo push could not be counted: sign in at the Mac."
         }
     }
 

@@ -489,10 +489,12 @@ These pieces make the away mode usable without opening the window.
     - no usable saved password;
     - a Keychain that needs a prompt, or a read in flight;
     - a sign-in running or queued;
-    - less than 2 minutes since the last accepted request;
-    - `requestsBlocked`.
+    - less than 2 minutes since the last accepted request (`lastRequestAcceptedAt`, kept in the record, so the 2 minutes hold across a relaunch);
+    - `requestsBlocked`;
+    - a record that cannot be saved (`isStateUnsaved`; the save is tried again first). Accepting a request saves the record before anything starts; if that fails, the request is refused.
   - **How it signs in:** it reads the password without a prompt and signs in unattended (`HPC_KEEP_LIVE_MASTERS` on both legs, no identity retired).
   - **How it counts** (`recordRequested`): its outcome counts like the user's own. A push of it that fails while automatic sign-in was already stopped sets `PushBudget.requestsBlocked`. That is saved, and it lasts until a sign-in succeeds or the user signs in. So at most one more push goes unanswered than automatic sign-in alone allows: 4 in a row. The policy tests and the request timelines check that bound.
+  - **In flight** (`AutoConnectState.requestedSignInSince`): saved before each requested sign-in's helper runs, as for an automatic one; if it cannot be saved, the helper does not run. Quitting while it runs, or finding it still set at launch (a crash, a force quit), counts its push as unanswered (`requestLost`: a strike, a stop at the Mac) and sets `requestsBlocked`. Both copies of the record (the checkout's and the per-user one) carry the marker, `lastRequestAcceptedAt` and the budget.
 - **`hpc-session auto-connect`** (`answerSettings`): with the app running, the change is validated (quiet minutes 0 to 1439, R one of the choices), applied, saved at once and answered with the resulting settings. With the app not running, `scripts/hpc_session_app.py` rewrites `.runtime/preferences.json` atomically and keeps every other key and the file's mode. `away on` also turns on "Sign in again after a drop" and sharing.
 
 ## Runtime Layout

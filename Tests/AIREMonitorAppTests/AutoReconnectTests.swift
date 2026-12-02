@@ -297,6 +297,16 @@ struct AutoConnectStoreTests {
 
     @Test("The per-user record and the checkout's merge to the stricter: a checkout never refills the budget")
     func mergedRecords() throws {
+        var requested = AutoConnectState()
+        requested.requestedSignInSince = t0
+        requested.lastRequestAcceptedAt = t0
+        let decoded = try JSONDecoder().decode(AutoConnectState.self, from: JSONEncoder().encode(requested))
+        #expect(decoded == requested)
+        var later = AutoConnectState()
+        later.lastRequestAcceptedAt = t0.addingTimeInterval(60)
+        let both = AutoConnectStore.merged(root: requested, user: later)
+        #expect(both.lastRequestAcceptedAt == t0.addingTimeInterval(60))
+        #expect(both.requestedSignInSince == t0)
         var root = AutoConnectState()
         root.intents["aire"] = .init(route: .directVPN, username: "u", signedInAt: t0, droppedAt: nil, controlPath: "/tmp/ctl/a.sock")
         var user = AutoConnectState()
@@ -891,6 +901,24 @@ struct AutoReconnectTransitionTests {
         attempt(&manual, .aire, at: t0, outcome: .failed, duo: .unanswered)
         manual.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: t0, duo: .approved, mode: .alsoWhileAway)
         #expect(manual.budget == PushBudget())
+    }
+
+    @Test("A requested push lost to a quit or a crash is a strike and blocks further requests; none is taken while the record cannot be saved")
+    func requestLost() {
+        var whileAway = AutoReconnectPolicy()
+        whileAway.requestLost(at: t0, mode: .alsoWhileAway)
+        #expect(whileAway.budget.unansweredInARow == 1)
+        #expect(whileAway.budget.requestsBlocked)
+        #expect(whileAway.mayAcceptRequest(in: away(t0)) == .blocked)
+        var atTheMac = AutoReconnectPolicy()
+        atTheMac.requestLost(at: t0, mode: .whilePresent)
+        #expect(atTheMac.budget.stop == .unanswered)
+        var unsaved = away(t0)
+        unsaved.isStateUnsaved = true
+        #expect(AutoReconnectPolicy().mayAcceptRequest(in: unsaved) == .stateUnsaved)
+        // The spacing comes back with the policy.
+        let restored = AutoReconnectPolicy(lastRequestAcceptedAt: t0)
+        #expect(restored.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
     }
 
     @Test("Nothing automatic starts while the Mac sleeps or is in a dark wake")

@@ -595,8 +595,21 @@ struct AutoReconnectPolicy: Equatable {
     /// When the last `hpc-session reconnect` was accepted.
     private(set) var lastRequestAcceptedAt: Date?
 
-    init(budget: PushBudget = PushBudget()) {
+    init(budget: PushBudget = PushBudget(), lastRequestAcceptedAt: Date? = nil) {
         self.budget = budget
+        self.lastRequestAcceptedAt = lastRequestAcceptedAt
+    }
+
+    /// A sign-in asked for with `hpc-session reconnect` was running its
+    /// helper when the app quit (or, found at the next launch, crashed):
+    /// its push may still be on its way and nobody will see how it ends. It
+    /// counts as unanswered, and further requests wait for the user.
+    mutating func requestLost(at date: Date, mode: Mode) {
+        budget.pushUnanswered(at: date)
+        if mode == .whilePresent {
+            budget.stop(.unanswered)
+        }
+        budget.blockRequests()
     }
 
     /// Keeps the stricter of this budget and `other` (a project root
@@ -1052,8 +1065,12 @@ struct AutoReconnectPolicy: Equatable {
         case keychain
         case signingIn
         case tooSoon(until: Date)
-        /// A requested push failed while automatic sign-in was stopped.
+        /// A requested push failed while automatic sign-in was stopped (or
+        /// was lost to a quit or a crash).
         case blocked
+        /// The automatic sign-in record cannot be saved, so the request's
+        /// push could not be counted.
+        case stateUnsaved
     }
 
     /// THE decision for `hpc-session reconnect`: it is treated like
@@ -1076,6 +1093,9 @@ struct AutoReconnectPolicy: Equatable {
         }
         if budget.requestsBlocked {
             return .blocked
+        }
+        if context.isStateUnsaved {
+            return .stateUnsaved
         }
         if let last = lastRequestAcceptedAt, context.now < last.addingTimeInterval(Self.requestSpacing) {
             return .tooSoon(until: last.addingTimeInterval(Self.requestSpacing))

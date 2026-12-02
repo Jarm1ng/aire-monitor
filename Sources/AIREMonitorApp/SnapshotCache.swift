@@ -692,6 +692,14 @@ struct AutoConnectState: Codable, Equatable {
     /// newer than this mean another build ran since (a rollback), so the
     /// intents are stale.
     var lastRunAt: Date?
+    /// Set while a sign-in asked for with `hpc-session reconnect` runs its
+    /// helper, before it can push. Still set at launch (a crash, a force
+    /// quit): its push counts as unanswered, and further requests wait for
+    /// the user.
+    var requestedSignInSince: Date?
+    /// When the last `hpc-session reconnect` was accepted (its 2-minute
+    /// spacing holds across launches).
+    var lastRequestAcceptedAt: Date?
 
     init() {}
 
@@ -701,6 +709,8 @@ struct AutoConnectState: Codable, Equatable {
         case automaticSignInSince
         case keychainDenied
         case lastRunAt
+        case requestedSignInSince
+        case lastRequestAcceptedAt
     }
 
     /// The budget and the in-flight marker are strict: one that is there
@@ -714,6 +724,8 @@ struct AutoConnectState: Codable, Equatable {
         automaticSignInSince = try container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
         keychainDenied = try container.decodeIfPresent(Bool.self, forKey: .keychainDenied) ?? false
         lastRunAt = try? container.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        requestedSignInSince = try container.decodeIfPresent(Date.self, forKey: .requestedSignInSince)
+        lastRequestAcceptedAt = try container.decodeIfPresent(Date.self, forKey: .lastRequestAcceptedAt)
     }
 
     /// How long after `lastRunAt` the app's own last writes may still land
@@ -772,6 +784,8 @@ struct AutoConnectStore {
         state.budget = PushBudget.stricter(root.budget, user.budget)
         state.automaticSignInSince = user.automaticSignInSince ?? root.automaticSignInSince
         state.keychainDenied = root.keychainDenied || user.keychainDenied
+        state.requestedSignInSince = user.requestedSignInSince ?? root.requestedSignInSince
+        state.lastRequestAcceptedAt = [user.lastRequestAcceptedAt, root.lastRequestAcceptedAt].compactMap { $0 }.max()
         return state
     }
 

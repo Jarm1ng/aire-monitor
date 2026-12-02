@@ -153,6 +153,122 @@ struct AutoConnectAwayExtrasModelTests {
         try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
     }
 
+    @Test("A requested sign-in is on record before its helper runs; quitting during it counts its push and later requests wait for the user")
+    func requestLostToQuit() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        try await first.start()
+        try await waitUntil("armed") { first.model.autoConnectReadiness == .armed }
+        try await first.drop(.calder)
+        first.backend(.calder).holdLogins(true)
+        let accepted = try await ask(first, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(accepted["result"] as? String == "accepted")
+        try await waitUntil("pushing") { first.backend(.calder).loginCalls.count == 1 }
+        // On record in both copies before the helper ran.
+        #expect(AutoConnectStore(userDirectory: folder).load().requestedSignInSince == at(2026, 12, 2, 3, 0))
+        #expect(AutoConnectStore(projectRoot: root.path).load().requestedSignInSince == at(2026, 12, 2, 3, 0))
+        #expect(AutoConnectStore(userDirectory: folder).load().lastRequestAcceptedAt == at(2026, 12, 2, 3, 0))
+        // Quit while Duo waits: nobody will see how that push ends.
+        first.stop()
+        let saved = AutoConnectStore(userDirectory: folder).load()
+        #expect(saved.requestedSignInSince == nil)
+        #expect(saved.budget.unansweredInARow == 1)
+        #expect(saved.budget.requestsBlocked)
+
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore.merged(root: AutoConnectStore(projectRoot: root.path).load(), user: AutoConnectStore(userDirectory: folder).load()),
+            start: at(2026, 12, 2, 3, 30),
+            live: false,
+            appStateDirectory: folder
+        )
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        try await waitUntil("armed") { second.model.autoConnectReadiness == .armed }
+        let refused = try await ask(second, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(refused["result"] as? String == "refused")
+        #expect((refused["message"] as? String)?.contains("sign in from Leeds HPC Monitor first") == true)
+        #expect(second.backend(.calder).loginCalls.isEmpty)
+    }
+
+    @Test("A requested sign-in found still marked at launch (a crash) counts as unanswered; requests wait for the user")
+    func requestLostToCrash() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var state = AutoConnectState()
+        state.requestedSignInSince = at(2026, 12, 2, 2, 50)
+        state.lastRequestAcceptedAt = at(2026, 12, 2, 2, 50)
+        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        #expect(h.model.autoReconnect.budget.requestsBlocked)
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        let refused = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(refused["result"] as? String == "refused")
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        try await waitUntil("saved: the marker gone, the strike kept") {
+            let saved = AutoConnectStore(userDirectory: folder).load()
+            return saved.requestedSignInSince == nil && saved.budget.requestsBlocked && saved.budget.unansweredInARow == 1
+        }
+    }
+
+    @Test("The two minutes between requests hold across a relaunch")
+    func requestSpacingSurvivesRelaunch() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var state = AutoConnectState()
+        state.lastRequestAcceptedAt = at(2026, 12, 2, 2, 59)
+        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        let soon = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(soon["result"] as? String == "refused")
+        #expect((soon["message"] as? String)?.contains("less than 2 minutes ago") == true)
+        h.clock.advance(60)
+        let later = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(later["result"] as? String == "accepted")
+    }
+
+    @Test("A request whose record cannot be saved is refused before anything runs; a save that works lets the next one through")
+    func requestUnsaved() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        // A directory where the file goes: every save fails.
+        let file = URL(fileURLWithPath: h.root.path).appendingPathComponent(".runtime/auto_connect.json")
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let reads = h.credentials.reads.count
+        let first = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(first["result"] as? String == "refused")
+        #expect((first["message"] as? String)?.contains("cannot save") == true)
+        await settle()
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        #expect(h.credentials.reads.count == reads, "not even the password is read")
+        #expect(h.model.isAutoConnectStateUnsaved)
+        h.clock.advance(180)
+        let still = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(still["result"] as? String == "refused")
+        #expect((still["message"] as? String)?.contains("cannot save") == true)
+        try FileManager.default.removeItem(at: file)
+        h.clock.advance(180)
+        let again = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(again["result"] as? String == "accepted")
+        try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 && h.session(.calder).isLoggedIn }
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()
