@@ -174,6 +174,14 @@ extension StatusTone {
         case .unavailable: return .gray
         }
     }
+
+    /// A storage meter's fill (space and files, and the space's history
+    /// line): the in-use colour while the space is fine, the warning and
+    /// critical tones from their thresholds. Never green: green means idle
+    /// on Capacity, so a green "74 % used" bar read backwards.
+    var storageMeterColor: Color {
+        self == .normal ? AppColor.inUse : color
+    }
 }
 
 // MARK: - GPU pools

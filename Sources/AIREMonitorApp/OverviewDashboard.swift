@@ -569,7 +569,9 @@ private struct OverviewClusterFigures: View {
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
                         Text(storageFigure(storage))
                             .font(AppFont.bodyEmphasised.monospacedDigit())
-                            .foregroundStyle(storage.usageTone.color.legibleText(in: colorScheme))
+                            // Plain while the space is fine; toned from the
+                            // warning threshold (never green).
+                            .foregroundStyle(storage.usageTone == .normal ? AppColor.textPrimary : storage.usageTone.color.legibleText(in: colorScheme))
                         Text(storageDetail(storage))
                             .font(AppFont.supporting.monospacedDigit())
                             .foregroundStyle(AppColor.textSecondary)
