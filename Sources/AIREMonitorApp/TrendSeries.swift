@@ -311,6 +311,13 @@ extension TrendSlice {
         let gapText = gaps == 0 ? "no gaps" : pluralized(gaps, "gap")
         return "\(spanText(coveredSpan)) of \(window.phrase) · \(gapText)"
     }
+
+    /// The caption for one chart's `series`: as `coverageCaption`, and
+    /// "no points in the last hour" also when the window has points but
+    /// none of them carries this figure.
+    func coverageCaption(_ window: TrendWindow, of series: TrendSeries) -> String {
+        series.isEmpty ? "no points in \(window.phrase)" : coverageCaption(window)
+    }
 }
 
 struct TrendSample: Identifiable, Equatable {
@@ -376,7 +383,9 @@ struct TrendSeries: Equatable {
 /// A time-axis trend chart: area + line per continuous segment, a visible
 /// time axis, optional threshold rules, and a hover readout (time and
 /// value) drawn in a separate layer, so moving the mouse never rebuilds the
-/// marks. Equatable on its data so unchanged charts are skipped.
+/// marks. Equatable on its data so unchanged charts are skipped. Pages draw
+/// it through `CaptionedTrendChart`, which leaves it out when the window
+/// has no points.
 struct TimeTrendChart: View, Equatable {
     let series: TrendSeries
     let color: Color
@@ -438,13 +447,6 @@ struct TimeTrendChart: View, Equatable {
                 TrendHoverLayer(mapping: mapping, series: series, color: color, isPercentage: isPercentage)
             }
         }
-        .overlay {
-            if series.isEmpty {
-                Text("No data in this window")
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-            }
-        }
         .accessibilityHidden(true)
     }
 
@@ -485,6 +487,46 @@ struct TimeTrendChart: View, Equatable {
             ))
             line.stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }
+    }
+}
+
+/// A page's history chart with its caption line under it. With no points
+/// in the window it draws no plot, only the caption, which then says so
+/// ("… · no points in the last hour"): an empty box took a third of the
+/// smallest window and said less than the line does.
+struct CaptionedTrendChart: View {
+    let series: TrendSeries
+    let color: Color
+    var isPercentage = false
+    var isCount = false
+    var thresholds: [TimeTrendChart.Threshold] = []
+    var height: CGFloat = 84
+    let caption: String
+    var captionLineLimit = 1
+    let help: String
+    let accessibilityLabel: String
+
+    /// Whether the plot is drawn: only with a point in the window.
+    static func drawsPlot(_ series: TrendSeries) -> Bool {
+        !series.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            if Self.drawsPlot(series) {
+                TimeTrendChart(series: series, color: color, isPercentage: isPercentage, isCount: isCount, thresholds: thresholds, compact: true)
+                    .equatable()
+                    .frame(height: height)
+            }
+            Text(caption)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(captionLineLimit)
+                .help(help)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(caption)
     }
 }
 

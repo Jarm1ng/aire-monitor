@@ -316,19 +316,16 @@ struct CapacityGPUSection: View {
     }
 
     private var history: some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            TimeTrendChart(series: slice.series(gpuIdleCount), color: AppColor.idle, isCount: true, compact: true)
-                .equatable()
-                .frame(height: 84)
-            Text("Idle GPUs, all models · \(slice.coverageCaption(window))")
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(2)
-                .help("Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.")
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Idle GPU history")
-        .accessibilityValue(slice.coverageCaption(window))
+        let series = slice.series(gpuIdleCount)
+        return CaptionedTrendChart(
+            series: series,
+            color: AppColor.idle,
+            isCount: true,
+            caption: "Idle GPUs, all models · \(slice.coverageCaption(window, of: series))",
+            captionLineLimit: 2,
+            help: "Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.",
+            accessibilityLabel: "Idle GPU history"
+        )
     }
 }
 
@@ -855,18 +852,16 @@ struct CapacityUnavailableSection: View {
     }
 
     private var history: some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            TimeTrendChart(series: slice.series { Double($0.unavailableGpuNodes) }, color: StatusTone.unavailable.color, isCount: true, compact: true)
-                .equatable()
-                .frame(height: 64)
-            Text("Unavailable GPU nodes · \(slice.coverageCaption(window))")
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(2)
-                .help("History points record unavailable GPU nodes only, so the line leaves other nodes out.")
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Unavailable GPU node history")
-        .accessibilityValue(slice.coverageCaption(window))
+        let series = slice.series { Double($0.unavailableGpuNodes) }
+        return CaptionedTrendChart(
+            series: series,
+            color: StatusTone.unavailable.color,
+            isCount: true,
+            height: 64,
+            caption: "Unavailable GPU nodes · \(slice.coverageCaption(window, of: series))",
+            captionLineLimit: 2,
+            help: "History points record unavailable GPU nodes only, so the line leaves other nodes out.",
+            accessibilityLabel: "Unavailable GPU node history"
+        )
     }
 }

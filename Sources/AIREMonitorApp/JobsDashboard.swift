@@ -216,26 +216,20 @@ struct QueueHistoryChart: View {
     let window: TrendWindow
 
     var body: some View {
-        let timeline = TrendTimeline.cached(for: history)
-        let slice = timeline.slice(window)
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            TimeTrendChart(
-                series: slice.series { Double($0.runningJobs + $0.pendingJobs) },
-                color: AppColor.yours,
-                isCount: true,
-                compact: true
-            )
-            .equatable()
-            .frame(height: 84)
-            Text("Running and queued jobs · \(slice.coverageCaption(window))")
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(1)
-                .help("Your running and queued jobs on this cluster, held ones included (array tasks counted individually), one point per refresh.")
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Queue history")
-        .accessibilityValue(slice.coverageCaption(window))
+        let slice = TrendTimeline.cached(for: history).slice(window)
+        let series = Self.series(slice)
+        CaptionedTrendChart(
+            series: series,
+            color: AppColor.yours,
+            isCount: true,
+            caption: "Running and queued jobs · \(slice.coverageCaption(window, of: series))",
+            help: "Your running and queued jobs on this cluster, held ones included (array tasks counted individually), one point per refresh.",
+            accessibilityLabel: "Queue history"
+        )
+    }
+
+    static func series(_ slice: TrendSlice) -> TrendSeries {
+        slice.series { Double($0.runningJobs + $0.pendingJobs) }
     }
 }
 

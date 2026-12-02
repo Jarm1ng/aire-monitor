@@ -610,6 +610,25 @@ struct TrendsLogicTests {
         #expect(stale.coverageCaption(.hour) == "no points in the last hour")
     }
 
+    @Test("A chart with no points in its window draws only its caption")
+    func emptyWindowDrawsCaptionOnly() {
+        let late = (0..<234).map { point(2_390 + Double($0) * 10, scratch: 1) }
+        let timeline = TrendTimeline(history: late)
+        let slice = timeline.slice(.hour, now: start.addingTimeInterval(4_720))
+        let jobs = QueueHistoryChart.series(slice)
+        #expect(CaptionedTrendChart.drawsPlot(jobs))
+        #expect(slice.coverageCaption(.hour, of: jobs) == slice.coverageCaption(.hour))
+        // Points in the window, but none carries this figure: no plot, and
+        // the caption says so rather than "no gaps".
+        let missing = slice.series { _ in nil }
+        #expect(!CaptionedTrendChart.drawsPlot(missing))
+        #expect(slice.coverageCaption(.hour, of: missing) == "no points in the last hour")
+        // A window after the points stopped.
+        let stale = timeline.slice(.hour, now: start.addingTimeInterval(4_720 + 5 * 3600))
+        #expect(!CaptionedTrendChart.drawsPlot(QueueHistoryChart.series(stale)))
+        #expect(stale.coverageCaption(.hour, of: QueueHistoryChart.series(stale)) == "no points in the last hour")
+    }
+
     @Test("Missing values are gaps, never zero or bridged")
     func missingValues() {
         let history = [point(0, scratch: 50), point(10, scratch: nil), point(20, scratch: 52)]

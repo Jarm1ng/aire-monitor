@@ -50,10 +50,12 @@ struct StorageDashboard: View {
         }
     }
 
-    /// History series for a space over the shared window. TrendPoint keeps
-    /// one value per kind (the first home/scratch/flash space of each
-    /// snapshot), so a kind that appears more than once gets no chart rather
-    /// than a borrowed one.
+    /// History series for a space over the shared window (empty when the
+    /// window has no points: the card then shows the caption alone). nil
+    /// when history keeps nothing for the space: TrendPoint keeps one value
+    /// per kind (the first home/scratch/flash space of each snapshot), so a
+    /// kind that appears more than once gets no chart rather than a
+    /// borrowed one.
     private func trendSeries(for item: StorageSummary, in slice: TrendSlice) -> TrendSeries? {
         guard storage.filter({ $0.kind == item.kind }).count == 1 else {
             return nil
@@ -69,7 +71,7 @@ struct StorageDashboard: View {
         case .other:
             return nil
         }
-        return series.isEmpty ? nil : series
+        return series
     }
 }
 
@@ -158,15 +160,19 @@ struct StorageCard: View {
             }
 
             if let trend {
-                VStack(alignment: .leading, spacing: Spacing.tight) {
-                    TimeTrendChart(series: trend, color: statusColor, isPercentage: true, thresholds: storageThresholds, compact: true)
-                        .equatable()
-                        .frame(height: 86)
-                    Text("Space used, \(window.phrase) · warning from 75 %, critical from 90 %")
-                        .font(AppFont.caption)
-                        .foregroundStyle(AppColor.textSecondary)
-                        .lineLimit(2)
-                }
+                CaptionedTrendChart(
+                    series: trend,
+                    color: statusColor,
+                    isPercentage: true,
+                    thresholds: storageThresholds,
+                    height: 86,
+                    caption: trend.isEmpty
+                        ? "Space used · no points in \(window.phrase)"
+                        : "Space used, \(window.phrase) · warning from 75 %, critical from 90 %",
+                    captionLineLimit: 2,
+                    help: "The space's share in use at each refresh, with the warning (75 %) and critical (90 %) lines.",
+                    accessibilityLabel: "Usage history"
+                )
             }
         }
         // Fill the row height StorageColumnsLayout offers, so neighbouring

@@ -738,8 +738,8 @@ struct PreviewRenderTests {
 
     /// Real data from HPC_PREVIEW_DATA where present, fixtures otherwise.
     /// Fixtures are re-stamped to "just now", so headers read "updated just
-    /// now" and the Trends window (relative to the clock) holds their
-    /// history instead of "No data in this window".
+    /// now" and the charts' window (relative to the clock) holds their
+    /// history instead of showing only "no points" captions.
     private func makeModel() -> AppModel {
         let now = Date().addingTimeInterval(-20)
         return PreviewModels.model(snapshot: { id in
