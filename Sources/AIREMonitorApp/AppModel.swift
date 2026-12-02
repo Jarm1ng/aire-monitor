@@ -261,6 +261,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// relaunch does not ask again by itself either): new drops are held
     /// until a read finds the password or the user signs in.
     private var keychainDenied = false
+    /// Whether the Mac is fully awake: false from "will sleep" until the
+    /// full wake. A dark wake (Power Nap) posts no wake, so nothing
+    /// automatic starts in one.
+    private(set) var isSystemAwake = true
+    /// The Mac went to sleep while an automatic sign-in's helper ran: if no
+    /// Duo prompt had been seen by then, the attempt was interrupted, not a
+    /// push nobody answered.
+    private var sleptDuringAutomaticAttempt = false
     /// An automatic Keychain read is still waiting (behind a prompt).
     private var keychainReadInFlight = false
     /// The one timer for the next moment an automatic sign-in may become
@@ -1047,6 +1055,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 // here on still counts it. If it cannot be recorded, the
                 // helper does not run.
                 automaticSignInSince = clock()
+                sleptDuringAutomaticAttempt = false
                 guard persistAutoConnectState() else {
                     automaticSignInSince = nil
                     Log.sharing.error("Automatic sign-in of \(id.rawValue, privacy: .public) held back: its record could not be saved")
@@ -1074,13 +1083,23 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             if outcome != .skipped {
                 jumpRenewalPending = false
             }
+            // The Mac slept before any Duo prompt of this automatic attempt
+            // was seen: it was interrupted, and sent no push to count.
+            var duo = session.lastLoginDuo
+            if automatic, sleptDuringAutomaticAttempt, duo == .unproven {
+                Log.sharing.info("\(id.rawValue, privacy: .public): the Mac slept during the automatic sign-in before any Duo prompt: interrupted, not counted")
+                duo = DuoPush.none
+            }
+            if automatic {
+                sleptDuringAutomaticAttempt = false
+            }
             switch origin {
             case .requested(let whileStopped):
                 autoReconnect.recordRequested(
                     outcome,
                     for: id,
                     at: clock(),
-                    duo: session.lastLoginDuo,
+                    duo: duo,
                     mode: reconnectMode,
                     whileStopped: whileStopped
                 )
@@ -1090,13 +1109,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     for: id,
                     automatic: automatic,
                     at: clock(),
-                    duo: session.lastLoginDuo,
+                    duo: duo,
                     mode: reconnectMode
                 )
             }
             // A push counted as not ending in a session (never a decline or
             // a cancel): if the session turns up live soon, it did after all.
-            switch (outcome, session.lastLoginDuo) {
+            switch (outcome, duo) {
             case (.succeeded, _), (.cancelled, _), (.skipped, _):
                 chargedAutomaticAttempts[id] = nil
             case (_, .unanswered), (_, .unproven), (_, .approved):
@@ -1809,6 +1828,24 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 }
                 .store(in: &cancellables)
         }
+        // Sleep, and only the full wake: a dark wake (Power Nap) posts no
+        // didWake, so nothing automatic starts in one.
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.systemWillSleep()
+                }
+            }
+            .store(in: &cancellables)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.systemDidWake()
+                }
+            }
+            .store(in: &cancellables)
         considerAutomaticSignIn()
     }
 
@@ -2117,7 +2154,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             isKeychainSilentlyReadable: keychainProbe == .readable,
             isAnyLoginActive: isAnyLoginActive || automaticStartTask != nil,
             isStateUnsaved: isAutoConnectStateUnsaved,
-            retryWait: TimeInterval(retryWaitMinutes * 60)
+            retryWait: TimeInterval(retryWaitMinutes * 60),
+            isSystemAwake: isSystemAwake
         )
     }
 
@@ -2324,6 +2362,23 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             ProcessInfo.processInfo.endActivity(activity)
             reconnectActivity = nil
         }
+    }
+
+    /// The Mac is about to sleep: nothing automatic starts until it is
+    /// fully awake again, and a running automatic attempt that has not
+    /// reached Duo by then counts as interrupted.
+    func systemWillSleep() {
+        isSystemAwake = false
+        if automaticSignInSince != nil {
+            sleptDuringAutomaticAttempt = true
+        }
+        considerAutomaticSignIn()
+    }
+
+    /// The Mac is fully awake (a dark wake posts no such notification).
+    func systemDidWake() {
+        isSystemAwake = true
+        considerAutomaticSignIn()
     }
 
     /// A probe after one that could not tell may decide the relaunch rule.

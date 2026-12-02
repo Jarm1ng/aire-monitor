@@ -513,6 +513,9 @@ struct AutoReconnectPolicy: Equatable {
         var isStateUnsaved = false
         /// R: the wait after a first unanswered push (3R after a second).
         var retryWait: TimeInterval = PushBudget.defaultRetryWait
+        /// The Mac is fully awake: false from "will sleep" until the full
+        /// wake (a dark wake, such as Power Nap, never counts).
+        var isSystemAwake = true
     }
 
     /// Why an automatic push may not start yet.
@@ -531,6 +534,7 @@ struct AutoReconnectPolicy: Equatable {
         case away
         case keychain
         case stateUnsaved
+        case asleep
     }
 
     enum Gate: Equatable, Sendable {
@@ -1198,6 +1202,12 @@ struct AutoReconnectPolicy: Equatable {
         if context.isStateUnsaved {
             return .blocked(.stateUnsaved, until: context.now.addingTimeInterval(Self.oldSessionRecheck))
         }
+        // Never from a dark wake (Power Nap with the lid shut): a push then
+        // reaches a phone nobody looks at, and the session is lost again
+        // at the next sleep.
+        if !context.isSystemAwake {
+            return .blocked(.asleep, until: nil)
+        }
         if context.isKeychainReadInFlight {
             return .blocked(.keychain, until: nil)
         }
@@ -1357,6 +1367,8 @@ struct AutoReconnectPolicy: Equatable {
                 return .waiting(.keychain)
             case .stateUnsaved:
                 return .recordUnsaved
+            case .asleep:
+                return .whenAwake
             }
         }
     }
@@ -1478,6 +1490,8 @@ enum ReconnectNext: Equatable {
     /// The automatic sign-in record cannot be saved (a full disk, say), so
     /// a push could not be counted: tried again shortly.
     case recordUnsaved
+    /// The Mac sleeps (or is in a dark wake): once it is fully awake.
+    case whenAwake
     case quietHoursUntil(Date)
     case nextTry(Date, RetryReason?)
     case waiting(WaitReason)
@@ -1513,6 +1527,8 @@ enum ReconnectNext: Equatable {
             return "the old session could not be checked: looking again shortly"
         case .recordUnsaved:
             return "its record cannot be saved (disk full?): signs in again once it can"
+        case .whenAwake:
+            return "signs in again once the Mac is awake"
         case .quietHoursUntil(let date):
             return "signs in again at \(Self.clock(date, now: now, calendar: calendar)) (quiet hours)"
         case .nextTry(let date, let reason):

@@ -893,6 +893,18 @@ struct AutoReconnectTransitionTests {
         #expect(manual.budget == PushBudget())
     }
 
+    @Test("Nothing automatic starts while the Mac sleeps or is in a dark wake")
+    func asleep() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        var dark = away(t0)
+        dark.isSystemAwake = false
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: dark) == .blocked(.asleep, until: nil))
+        #expect(policy.nextStep(for: .aire, in: dark, isSigningIn: false) == .whenAwake)
+        #expect(ReconnectNext.whenAwake.text(now: t0) == "signs in again once the Mac is awake")
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(t0)) == .allowed)
+    }
+
     @Test("No automatic sign-in starts in the last 10 minutes before quiet hours: it waits for their end")
     func quietHoursLead() {
         var policy = AutoReconnectPolicy()

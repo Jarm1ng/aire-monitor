@@ -317,24 +317,26 @@ enum DetachedHelper {
     /// process is gone). On timeout or cancellation it signals the job's
     /// process group with TERM, then KILLs whatever of the group is left
     /// 2 s later; a wrapper with no trap dies at the first TERM, but a
-    /// helper cleaning up might not.
+    /// helper cleaning up might not. Time is measured awake only
+    /// (`systemUptime`): a helper frozen by sleep is not killed on wake
+    /// because the wall clock moved on.
     private static func waitForExit(state: DetachedJobState, timeout: TimeInterval) {
-        let started = Date()
-        var terminatedAt: Date?
+        let started = ProcessInfo.processInfo.systemUptime
+        var terminatedAt: TimeInterval?
         while true {
             if state.isFinished() {
                 return
             }
             let pid = state.resolvePID()
-            let now = Date()
+            let now = ProcessInfo.processInfo.systemUptime
             if let terminatedAt {
                 let groupLeft = pid > 1 && processGroupExists(pid)
                 if !groupLeft {
                     return
                 }
-                if now.timeIntervalSince(terminatedAt) >= 2 {
+                if now - terminatedAt >= 2 {
                     state.signal(SIGKILL)
-                    if now.timeIntervalSince(terminatedAt) >= 4 {
+                    if now - terminatedAt >= 4 {
                         return
                     }
                 }
@@ -344,7 +346,7 @@ enum DetachedHelper {
                     state.markFinished()
                     return
                 }
-                if now.timeIntervalSince(started) >= timeout {
+                if now - started >= timeout {
                     state.markTimedOut()
                 }
                 if pid > 1, state.timedOut || state.cancelled {

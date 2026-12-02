@@ -626,6 +626,39 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("Asleep or in a dark wake nothing automatic starts; the full wake lets it go")
+    func sleepAndDarkWake() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        h.model.systemWillSleep()
+        // A network change in a dark wake: the session drops, nothing pushes.
+        try await h.drop(.aire)
+        await settle()
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        #expect(h.model.reconnectNext(for: .aire) == .whenAwake)
+        h.model.systemDidWake()
+        try await waitUntil("signed in after the full wake") { h.backend(.aire).loginCalls.count == 1 }
+    }
+
+    @Test("An automatic attempt the Mac slept through before any Duo prompt is interrupted, not a strike")
+    func sleepInterruptsAttempt() async throws {
+        for (duo, strikes) in [(DuoPush.unproven, 0), (DuoPush.unanswered, 1)] {
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+            defer { h.stop() }
+            try await h.start()
+            h.backend(.aire).holdLogins(true)
+            try await h.drop(.aire)
+            try await waitUntil("pushing") { h.backend(.aire).loginCalls.count == 1 }
+            h.model.systemWillSleep()
+            h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("given up"), duo: duo)))
+            h.backend(.aire).releaseLogins()
+            try await h.waitForChain()
+            h.model.systemDidWake()
+            #expect(h.model.autoReconnect.budget.unansweredInARow == strikes, "\(duo)")
+        }
+    }
+
     @Test("The push budget is kept per user: a launch from another checkout finds the same strikes")
     func budgetIsPerUser() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-user-state-\(UUID().uuidString)")
