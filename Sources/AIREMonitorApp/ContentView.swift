@@ -503,7 +503,7 @@ struct ClusterDashboardView: View {
                 Label(session.isRefreshing ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
             }
             .disabled(session.isRefreshing || !presentation.allowsRefresh)
-            .keyboardShortcut("r", modifiers: .command)
+            // ⌘R is View > Refresh, which does the same.
             .help(refreshHelp(presentation))
             ClusterSessionMenu(model: model, session: session)
         }

@@ -307,8 +307,32 @@ final class GoMenuState: ObservableObject {
     }
 }
 
+/// Where ⇧⌘] and ⇧⌘[ go: the clusters in sidebar order, wrapping around;
+/// from the overview, the first or the last cluster.
+enum ClusterNavigation {
+    static func next(from selection: SidebarSelection, in clusters: [ClusterID]) -> SidebarSelection {
+        step(from: selection, in: clusters, by: 1)
+    }
+
+    static func previous(from selection: SidebarSelection, in clusters: [ClusterID]) -> SidebarSelection {
+        step(from: selection, in: clusters, by: -1)
+    }
+
+    private static func step(from selection: SidebarSelection, in clusters: [ClusterID], by offset: Int) -> SidebarSelection {
+        guard let first = clusters.first, let last = clusters.last else {
+            return selection
+        }
+        guard case .cluster(let id) = selection, let index = clusters.firstIndex(of: id) else {
+            return .cluster(offset > 0 ? first : last)
+        }
+        let count = clusters.count
+        return .cluster(clusters[((index + offset) % count + count) % count])
+    }
+}
+
 /// Keyboard navigation: ⌘0 overview, ⌘1…⌘9 clusters in sidebar order,
-/// ⌥⌘1…⌥⌘7 the selected cluster's tabs, ⌘[ back to the overview.
+/// ⇧⌘] and ⇧⌘[ the next and previous cluster, ⌥⌘1…⌥⌘7 the selected
+/// cluster's tabs, ⌘[ back to the overview.
 struct GoMenuCommands: View {
     let model: AppModel
     @ObservedObject var state: GoMenuState
@@ -334,6 +358,15 @@ struct GoMenuCommands: View {
             }
             .keyboardShortcut(Self.digitShortcut(index, modifiers: .command))
         }
+
+        Button("Next Cluster") {
+            go(to: ClusterNavigation.next(from: state.selection, in: model.sessions.map(\.id)))
+        }
+        .keyboardShortcut("]", modifiers: [.command, .shift])
+        Button("Previous Cluster") {
+            go(to: ClusterNavigation.previous(from: state.selection, in: model.sessions.map(\.id)))
+        }
+        .keyboardShortcut("[", modifiers: [.command, .shift])
 
         Divider()
 
@@ -369,6 +402,33 @@ struct GoMenuCommands: View {
     }
 }
 
+/// View > Refresh (⌘R): the page on screen, a cluster or every cluster
+/// on the overview, as its toolbar button does (which no longer carries
+/// the shortcut itself).
+struct RefreshCommands: View {
+    let model: AppModel
+    @ObservedObject var state: GoMenuState
+
+    var body: some View {
+        Button(state.selection == .overview ? "Refresh All" : "Refresh") {
+            switch state.selection {
+            case .overview:
+                // Only clusters that can be refreshed: a never-signed-in
+                // cluster would just paint "control master is not running".
+                if model.enabledSessions.contains(where: { $0.presentation.allowsRefresh }) {
+                    model.refreshAll()
+                }
+            case .cluster(let id):
+                if let session = model.session(for: id), !session.isRefreshing, session.presentation.allowsRefresh {
+                    session.refresh()
+                }
+            }
+        }
+        .keyboardShortcut("r", modifiers: .command)
+        Divider()
+    }
+}
+
 @MainActor
 @main
 struct AIREMonitorApp: App {
@@ -393,6 +453,9 @@ struct AIREMonitorApp: App {
             SettingsView(model: model)
         }
         .commands {
+            CommandGroup(before: .toolbar) {
+                RefreshCommands(model: model, state: goMenu)
+            }
             CommandMenu("Go") {
                 GoMenuCommands(model: model, state: goMenu)
             }

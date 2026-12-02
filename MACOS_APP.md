@@ -224,7 +224,23 @@ Connect on a cluster that is already live becomes the confirmed Reconnect. "Reco
 - **One instance per user.** Before any session exists, `SingleInstanceGuard` takes an `flock` on `~/Library/Application Support/LeedsHPCMonitor/app.lock`. A second copy activates the running one and exits. The lock is per user, not per checkout, because masters and sockets are per user.
 - **Quit prompt.** `applicationShouldTerminate` asks once (`QuitConfirmation`) when terminals are running, file transfers are unfinished (quitting cancels them and removes partial files), or a sign-in is in progress.
 - **Termination.** `prepareForTermination()` cancels sign-ins, stops the heartbeat, flushes each session's job baseline and history, and saves preferences. `app_state.json` is deleted for enabled, unpaused clusters, so the widget can take over at once; paused and switched-off clusters keep a final record (`live: false`).
-- **Go menu.** ⌘0 overview, ⌘1…⌘9 clusters in sidebar order, ⌥⌘1…⌥⌘7 the selected cluster's tabs, ⌘[ back to the overview. ⌘R refreshes the visible cluster (or every cluster on the overview).
+- **Menus and shortcuts.** The Go menu moves between pages, View > Refresh refreshes the page on screen, and the app menu's Settings… opens the Settings window. Every shortcut:
+
+| Shortcut | What it does | Where |
+|---|---|---|
+| ⌘0 | The overview | Go |
+| ⌘1 … ⌘9 | A cluster, in sidebar order | Go |
+| ⇧⌘] | The next cluster (from the overview, the first; after the last, the first again) | Go |
+| ⇧⌘[ | The previous cluster (from the overview, the last) | Go |
+| ⌥⌘1 … ⌥⌘7 | The selected cluster's tabs: Jobs, Partitions, Nodes, Trends, Storage, Files, Terminal | Go |
+| ⌘[ | Back to the overview | Go |
+| ⌘R | Refresh the cluster on screen, or every cluster on the overview (Refresh All) | View |
+| ⌘, | Settings | App menu |
+| ⌘⏎ | A new shell (Terminal tab) | Tab row |
+| ⌘− and ⌘= | The terminal's text size (Terminal tab) | Tab row |
+| Return, Esc | Connect and Cancel in the sign-in sheet | Sheet |
+
+  The toolbar's Refresh buttons show ⌘R in their tooltips but leave the shortcut to the View menu, so one key has one owner.
 
 ## Connection Architecture
 
@@ -818,7 +834,7 @@ scripts/render_previews.sh [output-dir] [data-dir]       # offscreen PNG renders
 | Path | Role |
 |---|---|
 | `Sources/HPCCore/` | shared domain rules (see [HPCCore](#hpccore)) |
-| `Sources/AIREMonitorApp/AIREMonitorApp.swift` | entry point, app delegate (quit prompt, termination), window presenter, single-instance guard, Go menu |
+| `Sources/AIREMonitorApp/AIREMonitorApp.swift` | entry point, app delegate (quit prompt, termination), window presenter, single-instance guard, the Go menu and View > Refresh |
 | `AppModel.swift` | coordinator: sign-in chain, Keychain, preferences, project root, lease heartbeat, widget launcher |
 | `ClusterSession.swift`, `FoundationRefreshRules.swift`, `ClusterPresentation.swift` | one cluster's lifecycle; refresh classification and merges; the shared phase and wording |
 | `ClusterBackend.swift`, `MonitorService.swift`, `SSHMuxOptions.swift` | the process boundary: helpers, collector, remote commands, scp, stop and adopt; client options for anything riding a master |

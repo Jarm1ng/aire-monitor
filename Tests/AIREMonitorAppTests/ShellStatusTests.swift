@@ -610,6 +610,29 @@ struct RouteChangeConfirmationTests {
     }
 }
 
+// MARK: - Keyboard navigation
+
+@Suite("Next and previous cluster")
+struct ClusterNavigationTests {
+    private let clusters: [ClusterID] = [.aire, .calder]
+
+    @Test("⇧⌘] and ⇧⌘[ step through the clusters in sidebar order and wrap around")
+    func steps() {
+        #expect(ClusterNavigation.next(from: .cluster(.aire), in: clusters) == .cluster(.calder))
+        #expect(ClusterNavigation.next(from: .cluster(.calder), in: clusters) == .cluster(.aire))
+        #expect(ClusterNavigation.previous(from: .cluster(.aire), in: clusters) == .cluster(.calder))
+        #expect(ClusterNavigation.previous(from: .cluster(.calder), in: clusters) == .cluster(.aire))
+    }
+
+    @Test("From the overview: the first cluster forward, the last one back")
+    func fromOverview() {
+        #expect(ClusterNavigation.next(from: .overview, in: clusters) == .cluster(.aire))
+        #expect(ClusterNavigation.previous(from: .overview, in: clusters) == .cluster(.calder))
+        #expect(ClusterNavigation.next(from: .overview, in: []) == .overview)
+        #expect(ClusterNavigation.next(from: .cluster(.aire), in: [.aire]) == .cluster(.aire))
+    }
+}
+
 // MARK: - Window size
 
 @Suite("Window size constants")

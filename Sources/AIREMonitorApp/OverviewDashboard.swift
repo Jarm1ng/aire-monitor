@@ -85,7 +85,7 @@ struct OverviewDashboard: View {
         // Only clusters that can be refreshed: a never-signed-in cluster
         // would just paint "control master is not running" in red.
         .disabled(!model.enabledSessions.contains { $0.presentation.allowsRefresh })
-        .keyboardShortcut("r", modifiers: .command)
+        // ⌘R is View > Refresh All, which does the same.
         .help("Refresh every connected cluster now (⌘R)")
     }
 
