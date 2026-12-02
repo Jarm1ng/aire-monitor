@@ -587,26 +587,15 @@ private struct OverviewClusterFigures: View {
     }
 
     private func jobsText(_ counts: JobQueueCounts) -> String {
-        var parts = ["\(groupedNumber(counts.running)) running", "\(groupedNumber(counts.pending)) pending"]
-        if counts.held > 0 {
-            parts.append("\(groupedNumber(counts.held)) held")
-        }
-        return parts.joined(separator: " · ")
+        OverviewFormat.jobsText(counts)
     }
 
-    /// "85%", "92% files", "over quota".
     private func storageFigure(_ item: StorageSummary) -> String {
-        if item.overQuota == true {
-            return "over quota"
-        }
-        if item.fileCountDominates, let files = item.fileUsedPercent {
-            return "\(percentText(files)) files"
-        }
-        return percentText(OverviewFormat.usedPercent(item))
+        OverviewFormat.storageFigure(item)
     }
 
     private func storageDetail(_ item: StorageSummary) -> String {
-        item.kind.isSharedAcrossClusters ? "shared by all clusters" : OverviewFormat.usageText(item)
+        OverviewFormat.storageDetail(item)
     }
 
     private func storageHelp(_ item: StorageSummary) -> String {

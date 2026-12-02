@@ -1,4 +1,5 @@
 import HPCCore
+import HPCDesign
 import AppKit
 import SwiftUI
 import Testing
@@ -488,6 +489,43 @@ struct PreviewRenderTests {
                 isSampling: .constant(true)
             )
             try render(inspector, size: CGSize(width: InspectorPresentation.idealWidth, height: 1300), appearance: appearance, name: "calder-job-inspector-usage-\(suffix)")
+        }
+    }
+
+    @Test("Render the desktop widget's cluster blocks, live and cached")
+    func renderWidgetBlocks() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let model = makeModel()
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            for isStale in [false, true] {
+                // The widget's panel (glass, header, footer) lives in its own
+                // executable; this stand-in draws the shared blocks as the
+                // widget lays them out (548 pt wide, its 10 pt surfaces).
+                let blocks = model.sessions.map { session in
+                    ClusterBlockModel.make(
+                        name: session.displayName,
+                        monogram: session.profile.monogram,
+                        stateText: isStale ? "Cached · 12 min ago" : "Live",
+                        stateTone: isStale ? .warning : .normal,
+                        isStale: isStale,
+                        snapshot: session.snapshot
+                    )
+                }
+                let accents = model.sessions.map { $0.profile.accent.color }
+                let panel = VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                        ClusterBlockView(model: block, accent: accents[index])
+                            .padding(10)
+                            .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
+                    }
+                }
+                .padding(14)
+                .frame(width: 548, alignment: .topLeading)
+                .background(DashboardBackdrop())
+                let height = blocks.reduce(28) { $0 + ClusterBlockView.height(for: $1) + 20 } + CGFloat(blocks.count - 1) * 8
+                try render(panel, size: CGSize(width: 548, height: height), appearance: appearance, name: "widget-blocks-\(isStale ? "cached" : "live")-\(suffix)")
+            }
         }
     }
 

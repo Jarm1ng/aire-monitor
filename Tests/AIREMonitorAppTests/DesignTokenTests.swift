@@ -65,7 +65,7 @@ struct DesignTokenSourceScanTests {
     /// The only literals allowed outside DesignTokens.swift, each with why.
     static let allowList: [(file: String, fragment: String, reason: String)] = [
         (
-            "ClusterViews.swift",
+            "ClusterBlock.swift",
             ".font(.system(size: size * 0.5, weight: .semibold, design: .rounded))",
             "The avatar's monogram is half the avatar, whose size the caller sets (16 to 72 pt): a proportion of the mark, not a step of the type ramp."
         ),
@@ -151,7 +151,8 @@ struct DesignTokenSourceScanTests {
     @Test("Every allow-list entry still matches a line, so none outlives its reason")
     func allowListIsCurrent() throws {
         for entry in Self.allowList {
-            let text = try String(contentsOf: Self.sourcesDirectory.appendingPathComponent(entry.file), encoding: .utf8)
+            let file = try #require(try Self.viewFiles().first { $0.lastPathComponent == entry.file }, "no file \(entry.file)")
+            let text = try String(contentsOf: file, encoding: .utf8)
             #expect(text.contains(entry.fragment), "stale allow-list entry in \(entry.file): \(entry.fragment)")
             #expect(!entry.reason.isEmpty)
         }

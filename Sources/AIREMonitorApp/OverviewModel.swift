@@ -668,14 +668,7 @@ struct OverviewClusterStats {
     /// Storage tab's order on a tie. Spaces without figures never win over
     /// one with them.
     static func fullest(_ storage: [StorageSummary]) -> StorageSummary? {
-        var best: (item: StorageSummary, key: Double)?
-        for item in storage {
-            let key = item.overQuota == true ? Double.infinity : (item.pressurePercent ?? -1)
-            if best == nil || key > best!.key {
-                best = (item, key)
-            }
-        }
-        return best?.item
+        OverviewFormat.fullest(storage)
     }
 }
 
@@ -718,51 +711,3 @@ enum OverviewClusterAge {
     }
 }
 
-// MARK: - Formatting
-
-enum OverviewFormat {
-    static func usedPercent(_ item: StorageSummary) -> Double? {
-        if let percent = item.usedPercent {
-            return percent
-        }
-        guard let used = item.usedGB, let limit = item.limitGB ?? item.quotaGB, limit > 0 else {
-            return nil
-        }
-        return used / limit * 100
-    }
-
-    /// "12.3 GiB of 65.0 GiB", falling back gracefully when the limit or the
-    /// usage is unknown.
-    static func usageText(_ item: StorageSummary) -> String {
-        let limit = item.limitGB ?? item.quotaGB
-        switch (item.usedGB, limit) {
-        case let (used?, limit?):
-            return "\(formatGB(used)) of \(formatGB(limit))"
-        case let (used?, nil):
-            return "\(formatGB(used)) used"
-        default:
-            return missingValuePlaceholder
-        }
-    }
-
-    /// Which mechanism governs the space. Older caches carry no quota type.
-    static func quotaCaption(_ item: StorageSummary) -> String? {
-        if item.source == "unavailable" {
-            // The collector tags unreadable rows quota_type "df"; captioning
-            // them "Filesystem usage" would claim figures that do not exist.
-            return item.unavailableCaption
-        }
-        switch item.quotaType?.lowercased() {
-        case "nfs":
-            return "NFS quota"
-        case "lustre-project":
-            return "Lustre project quota"
-        case "lustre-user":
-            return "Lustre user quota"
-        case "df":
-            return "Filesystem usage, no quota"
-        default:
-            return nil
-        }
-    }
-}
