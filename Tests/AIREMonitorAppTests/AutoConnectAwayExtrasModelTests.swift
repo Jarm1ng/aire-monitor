@@ -354,6 +354,72 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(h.model.requestHint(now: h.clock.now) == "allow Keychain access in Leeds HPC Monitor")
     }
 
+    @Test("A request for two clusters stops after a sign-in that may have pushed without ending in a session: one request, at most one push that can go unanswered")
+    func requestStopsAfterFailedPush() async throws {
+        for duo in [DuoPush.unproven, .approved] {
+            let folder = try stateFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+            defer { h.stop() }
+            try await h.start()
+            try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+            try await h.drop(.aire)
+            try await h.drop(.calder)
+            h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .processFailed("ssh exited 255"), duo: duo)))
+            let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+            #expect(answer["result"] as? String == "accepted")
+            try await h.waitForChain()
+            #expect(h.backend(.aire).loginCalls.count == 1)
+            #expect(h.backend(.calder).loginCalls.isEmpty, "no second push for one request (\(duo))")
+            #expect(!h.session(.calder).isLoginQueued)
+            #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        }
+        // A push-free failure goes on to the next cluster.
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.aire)
+        try await h.drop(.calder)
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .processFailed("no route to host"), duo: DuoPush.none)))
+        let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+        #expect(answer["result"] as? String == "accepted")
+        try await waitUntil("Calder signed in") { h.session(.calder).isLoggedIn }
+        #expect(h.backend(.aire).loginCalls.count == 1)
+    }
+
+    @Test("Whether automatic sign-in was stopped is judged as each cluster's helper starts, not when the request was accepted")
+    func requestWhileStoppedPerCluster() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Paused after three unanswered pushes when the request comes.
+        var state = AutoConnectState()
+        for minutes in [0.0, 15, 60] {
+            state.budget.pushUnanswered(at: at(2026, 12, 2, 1, 0).addingTimeInterval(minutes * 60))
+        }
+        let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.aire)
+        try await h.drop(.calder)
+        // AIRE's push is approved: the count starts over. Calder's then goes
+        // unanswered with nothing stopped: a strike, requests not blocked.
+        h.backend(.calder).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("no answer"), duo: .unanswered)))
+        let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+        #expect(answer["result"] as? String == "accepted")
+        try await h.waitForChain()
+        #expect(h.session(.aire).isLoggedIn)
+        #expect(h.backend(.calder).loginCalls.count == 1)
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        #expect(!h.model.autoReconnect.budget.requestsBlocked)
+        h.clock.advance(180)
+        let next = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(next["result"] as? String == "accepted")
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()

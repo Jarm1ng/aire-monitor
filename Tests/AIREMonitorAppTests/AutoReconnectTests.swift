@@ -1429,10 +1429,16 @@ private struct Timeline {
             }
             acceptedRequests += 1
             let acceptedAt = now
-            let whileStopped = policy.requestAccepted(at: now)
+            policy.requestAccepted(at: now)
             // No names: every dropped cluster, as the app does.
             let targets = ids.isEmpty ? clusters.filter { policy.plan(of: $0) != nil } : ids
             for id in targets where !live.contains(id) {
+                // As the app does: asked again before every cluster, and
+                // "stopped" as of this cluster's helper.
+                guard policy.mayContinueRequest(in: context) == nil else {
+                    return
+                }
+                let whileStopped = policy.budget.stop != nil
                 var legs: [DuoPush] = []
                 if route == .rashJump, !jumpAlive {
                     let rash = push(kind: .requested(acceptedAt: acceptedAt))
@@ -1549,6 +1555,9 @@ private struct Timeline {
         var unansweredInARow = 0
         var requestFailedWhileStopped = false
         var lastAccepted: Date?
+        /// The request whose push did not end in a session: none of its
+        /// clusters may push again.
+        var failedRequest: Date?
         var resets = self.resets.sorted { $0.0 < $1.0 }
         var cancels = self.cancels.sorted()
         var returns = self.returns.sorted()
@@ -1621,6 +1630,12 @@ private struct Timeline {
                 }
                 if declined || cancelled {
                     problems.append("requested push at \(push.start) after a decline or a cancel, before the user signed in")
+                }
+                if failedRequest == acceptedAt {
+                    problems.append("requested push at \(push.start): a second push of one request after one that failed")
+                }
+                if push.answer != .approved {
+                    failedRequest = acceptedAt
                 }
                 if let lastAccepted, acceptedAt != lastAccepted, acceptedAt < lastAccepted.addingTimeInterval(AutoReconnectPolicy.requestSpacing) {
                     problems.append("request accepted at \(acceptedAt) only \(Int(acceptedAt.timeIntervalSince(lastAccepted))) s after the one before")
@@ -2040,7 +2055,7 @@ struct AutoReconnectAwayExtrasTests {
             #expect(AutoReconnectPolicy(budget: budget).mayAcceptRequest(in: away(at(2026, 12, 9, 10, 0))) == .stopped(stop), "not even days later")
         }
         // At most one every two minutes.
-        _ = policy.requestAccepted(at: t0)
+        policy.requestAccepted(at: t0)
         #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
         #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(120))) == nil)
     }
@@ -2059,7 +2074,8 @@ struct AutoReconnectAwayExtrasTests {
         // Push 4: a request, treated as Connect.
         now = now.addingTimeInterval(60)
         #expect(policy.mayAcceptRequest(in: away(now)) == nil)
-        let whileStopped = policy.requestAccepted(at: now)
+        policy.requestAccepted(at: now)
+        let whileStopped = policy.budget.stop != nil
         #expect(whileStopped)
         policy.recordRequested(.timedOut, for: .aire, at: now, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
         #expect(policy.budget.requestsBlocked)
@@ -2075,7 +2091,8 @@ struct AutoReconnectAwayExtrasTests {
     @Test("A requested push that fails while automatic sign-in still runs is just a strike")
     func requestStrike() {
         var policy = AutoReconnectPolicy()
-        let whileStopped = policy.requestAccepted(at: t0)
+        policy.requestAccepted(at: t0)
+        let whileStopped = policy.budget.stop != nil
         #expect(!whileStopped)
         policy.recordRequested(.timedOut, for: .aire, at: t0, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
         #expect(policy.budget.unansweredInARow == 1)
@@ -2115,9 +2132,35 @@ struct AutoReconnectAwayExtrasTests {
             unanswered(&paused, at: t0.addingTimeInterval(minutes * 60))
         }
         #expect(paused.budget.stop == .unanswered)
-        let whileStopped = paused.requestAccepted(at: t0.addingTimeInterval(7200))
-        paused.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0.addingTimeInterval(7200), duo: .approved, mode: .alsoWhileAway, whileStopped: whileStopped)
+        paused.requestAccepted(at: t0.addingTimeInterval(7200))
+        paused.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0.addingTimeInterval(7200), duo: .approved, mode: .alsoWhileAway, whileStopped: true)
         #expect(paused.budget == PushBudget())
+    }
+
+    @Test("Before every cluster of a request: a stop only the user lifts, a blocked request, a rejected password or an unsaved record end it")
+    func requestContinues() {
+        var policy = AutoReconnectPolicy()
+        #expect(policy.mayContinueRequest(in: away(t0)) == nil)
+        // What only holds acceptance does not end a request under way.
+        policy.requestAccepted(at: t0)
+        #expect(policy.mayContinueRequest(in: away(t0, busy: true)) == nil)
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0))) == nil)
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = PushBudget()
+            budget.stop(stop)
+            #expect(AutoReconnectPolicy(budget: budget).mayContinueRequest(in: away(t0)) == .stopped(stop))
+        }
+        var unanswered = PushBudget()
+        unanswered.stop(.unanswered)
+        #expect(AutoReconnectPolicy(budget: unanswered).mayContinueRequest(in: away(t0)) == nil)
+        unanswered.blockRequests()
+        #expect(AutoReconnectPolicy(budget: unanswered).mayContinueRequest(in: away(t0)) == .blocked)
+        var rejected = away(t0)
+        rejected.savedPassword = .rejected
+        #expect(policy.mayContinueRequest(in: rejected) == .passwordRejected)
+        var unsaved = away(t0)
+        unsaved.isStateUnsaved = true
+        #expect(policy.mayContinueRequest(in: unsaved) == .stateUnsaved)
     }
 
     @Test("Armed: the mode on, a usable saved password, the Keychain readable without a prompt, sharing on")

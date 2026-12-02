@@ -733,17 +733,16 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         /// only; the user is at the Mac.
         case savedPasswordOnly
         /// `hpc-session reconnect`: the saved password only, read without a
-        /// prompt (nobody may be there). `whileStopped`: automatic sign-in
-        /// was stopped when it was accepted.
-        case requested(whileStopped: Bool)
+        /// prompt (nobody may be there). Asked again before every cluster
+        /// (`AutoReconnectPolicy.mayContinueRequest`), and stopped after a
+        /// sign-in that may have pushed without ending in a session: one
+        /// request, at most one push that can go unanswered.
+        case requested
         /// The app by itself after a drop (`AutoReconnectPolicy`).
         case automatic
 
         var isRequested: Bool {
-            if case .requested = self {
-                return true
-            }
-            return false
+            self == .requested
         }
     }
 
@@ -1090,7 +1089,20 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     return
                 }
             }
+            // Whether automatic sign-in was stopped as this cluster's
+            // helper starts (`recordRequested`).
+            var requestedWhileStopped = false
             if origin.isRequested {
+                // An earlier cluster's push, a cancel or a record that
+                // stopped saving may have changed what the request may do.
+                if let refusal = autoReconnect.mayContinueRequest(in: reconnectContext(now: clock())) {
+                    Log.sharing.info("Requested sign-in of \(id.rawValue, privacy: .public) held back: \(String(describing: refusal), privacy: .public)")
+                    for remaining in ids[index...] {
+                        self.session(for: remaining)?.cancelQueuedLogin(reason: "Not signed in: \(requestRefusalText(refusal))")
+                    }
+                    return
+                }
+                requestedWhileStopped = autoReconnect.budget.stop != nil
                 // As for an automatic sign-in: recorded before the helper
                 // can push, or the helper does not run.
                 requestedSignInSince = clock()
@@ -1134,14 +1146,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                 sleptDuringAutomaticAttempt = false
             }
             switch origin {
-            case .requested(let whileStopped):
+            case .requested:
                 autoReconnect.recordRequested(
                     outcome,
                     for: id,
                     at: clock(),
                     duo: duo,
                     mode: reconnectMode,
-                    whileStopped: whileStopped
+                    whileStopped: requestedWhileStopped
                 )
             case .manual, .savedPasswordOnly, .automatic:
                 autoReconnect.record(
@@ -1258,6 +1270,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     self.session(for: remaining)?.cancelQueuedLogin(reason: "Waiting to sign in again")
                 }
                 notAttempted(ids[(index + 1)...], automatic: true, after: id)
+                return
+            case .failed where origin.isRequested && session.lastLoginDuo != .none:
+                // The same for a request: it may cost one push that goes
+                // unanswered, never a second.
+                for remaining in ids[(index + 1)...] {
+                    self.session(for: remaining)?.cancelQueuedLogin(reason: "Skipped — the sign-in to \(session.displayName) did not end in a session")
+                }
                 return
             case .failed, .skipped:
                 continue
@@ -2868,13 +2887,13 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         if let refusal = autoReconnect.mayAcceptRequest(in: reconnectContext(now: clock())) {
             return refused(requestRefusalText(refusal))
         }
-        let whileStopped = autoReconnect.requestAccepted(at: clock())
+        autoReconnect.requestAccepted(at: clock())
         // On record before anything starts (each sign-in's marker is saved
         // again right before its helper runs).
         guard persistAutoConnectState() else {
             return refused(requestRefusalText(.stateUnsaved))
         }
-        let queued = enqueueLogins(for: toSignIn, forceReplace: false, origin: .requested(whileStopped: whileStopped))
+        let queued = enqueueLogins(for: toSignIn, forceReplace: false, origin: .requested)
         guard !queued.isEmpty else {
             return refused("The sign-in could not start: check the username (and the jump host on the rash route) in Leeds HPC Monitor.")
         }

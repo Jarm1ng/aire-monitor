@@ -1134,19 +1134,39 @@ struct AutoReconnectPolicy: Equatable {
         return nil
     }
 
-    /// A request was accepted. Returns whether automatic sign-in was stopped
-    /// then (`recordRequested` needs it).
-    mutating func requestAccepted(at date: Date) -> Bool {
+    /// A request was accepted: the next one waits `requestSpacing`.
+    mutating func requestAccepted(at date: Date) {
         lastRequestAcceptedAt = date
-        return budget.stop != nil
+    }
+
+    /// Asked again before each cluster of an accepted request, right
+    /// before its helper runs: an earlier cluster's push, a cancel or a
+    /// record that stopped saving may have changed what the request may do
+    /// since it was accepted. nil: go on.
+    func mayContinueRequest(in context: Context) -> RequestRefusal? {
+        if let stop = budget.stop, stop.onlyTheUserLifts {
+            return .stopped(stop)
+        }
+        if case .rejected = context.savedPassword {
+            return .passwordRejected
+        }
+        if budget.requestsBlocked {
+            return .blocked
+        }
+        if context.isStateUnsaved {
+            return .stateUnsaved
+        }
+        return nil
     }
 
     /// How a sign-in asked for with `hpc-session reconnect` ended: a
     /// failure counts like the user's own, and a push of it that failed
     /// while automatic sign-in was already stopped blocks further requests
     /// (so at most one more push goes unanswered than automatic sign-in
-    /// alone allows). A success starts the count over, but never lifts a
-    /// stop only the user lifts (`PushBudget.requestSucceeded`).
+    /// alone allows). `whileStopped`: whether automatic sign-in was stopped
+    /// when this cluster's helper started (not when the request was
+    /// accepted). A success starts the count over, but never lifts a stop
+    /// only the user lifts (`PushBudget.requestSucceeded`).
     mutating func recordRequested(_ outcome: LoginOutcome, for id: ClusterID, at date: Date, duo: DuoPush, mode: Mode, whileStopped: Bool) {
         if case .succeeded = outcome {
             plans[id] = nil

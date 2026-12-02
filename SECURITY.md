@@ -145,6 +145,7 @@ On the rash route, every cluster's target master reaches its login host through 
   - **What it cannot do:** change a password, read anything, or run a remote command.
   - **Its limits:**
     - It is refused while another sign-in runs, more than once in 2 minutes (also across a relaunch), without a usable saved password, when the password cannot be read without a prompt, or while the app cannot save its record of pushes.
+    - One request costs at most one push that can go unanswered: for several clusters it stops after the first sign-in that may have pushed without ending in a session, and it is checked again before each cluster.
     - Its sign-in is on record before the helper runs (or the helper does not run). If the app quits or crashes during it, its push counts as unanswered, and requests are refused until a sign-in succeeds or you sign in yourself.
     - After one of its pushes fails while automatic sign-in is already paused, it is refused until a sign-in succeeds or you sign in yourself. At worst that is 4 unanswered pushes in a row: the 3 automatic sign-in allows, plus 1. The policy's request gate and the simulated timeline test check that bound.
   - A request older than 30 s (one written while the app was not running) is never acted on, and the command withdraws a request the app did not answer.
