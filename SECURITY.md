@@ -138,7 +138,7 @@ On the rash route, every cluster's target master reaches its login host through 
   - **What it can make the app do:** exactly what Connect does, with the saved password only, for clusters that dropped, signed in again as they were (the same account, host and route). It never signs in a cluster you signed out, paused or switched off:
     - It is allowed during a retry wait and while automatic sign-in is paused because pushes went unanswered.
     - It is refused in quiet hours, which hold in either mode (you may be asleep), and a request that reaches them while it runs stops there. `--now-in-quiet-hours` lets it through: it is for an explicit request by you, now, only, never for a script or an agent retrying because an `ssh` failed.
-    - It never overrides your "no": after a declined push (or one whose answer could not be told), a sign-in you cancelled, or a record of earlier pushes that could not be read, it is refused until you sign in at the Mac, and the refusal says why. Its own success never lifts any of these.
+    - It never overrides your "no": after a declined push (or one whose answer could not be told), a sign-in you cancelled, or a record of earlier pushes that could not be read, it is refused until you sign in at the Mac, and the refusal says why, also when that "no" came while automatic sign-in was already paused after unanswered pushes. Its own success never lifts any of these.
     - It sends no password over the channel; the command never sees one.
     - It starts no `ssh` itself and touches no socket.
     - A cluster that is live, or whose master still answers, is reported as already signed in and left alone.

@@ -348,10 +348,16 @@ struct PushBudget: Equatable, Codable, Sendable {
         }
     }
 
+    /// Stops automatic sign-in, or makes a stop stricter (`Stop.strictness`):
+    /// a Cancel or a decline that comes while paused after unanswered
+    /// pushes is the user's "no", and is kept as such, so neither a request
+    /// nor a late success can lift it. A milder reason never replaces a
+    /// stricter one.
     mutating func stop(_ reason: Stop) {
-        if stop == nil {
-            stop = reason
+        if let current = stop, current.strictness >= reason.strictness {
+            return
         }
+        stop = reason
     }
 
     /// See `requestsBlocked`.
@@ -379,15 +385,13 @@ struct PushBudget: Equatable, Codable, Sendable {
     }
 
     /// An automatic sign-in got its push approved: someone answers again,
-    /// so the count starts over. A cancel the user made meanwhile (of
-    /// another cluster's sign-in, queued behind this one) still stands: only
-    /// their own sign-in lifts it.
+    /// so the count starts over. A stop only the user lifts that came
+    /// meanwhile (a cancel of another cluster's sign-in, queued behind this
+    /// one, say) still stands: only their own sign-in lifts it.
     mutating func pushApproved() {
-        let cancelled = stop == .cancelled
+        let kept = stop.flatMap { $0.onlyTheUserLifts ? $0 : nil }
         self = PushBudget()
-        if cancelled {
-            stop = .cancelled
-        }
+        stop = kept
     }
 
     private enum CodingKeys: String, CodingKey {

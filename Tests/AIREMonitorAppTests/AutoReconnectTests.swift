@@ -2103,7 +2103,7 @@ struct AutoReconnectTimelineTests {
         var time = start
         for _ in 0..<rng.int(20...40) {
             time = time.addingTimeInterval(TimeInterval(rng.int(1...90) * 60))
-            switch rng.next() % 8 {
+            switch rng.next() % 10 {
             case 0:
                 events.append((time, .drop([.aire, .calder], jumpToo: rng.chance(50))))
             case 1, 2, 3:
@@ -2116,6 +2116,13 @@ struct AutoReconnectTimelineTests {
                 events.append((time, .awayMode(rng.chance(70))))
             case 6:
                 events.append((time, .relaunch))
+            case 7:
+                // The user's no, often while already paused: requests follow.
+                events.append((time, .cancel))
+                events.append((time.addingTimeInterval(TimeInterval(rng.int(130...600))), .request([])))
+            case 8:
+                events.append((time, .manualPushFails(rng.chance(50) ? .aire : .calder, rng.chance(50) ? .declined : .unanswered)))
+                events.append((time.addingTimeInterval(TimeInterval(rng.int(130...600))), .request([])))
             default:
                 events.append((time, .manualSignIn(rng.chance(50) ? .aire : .calder)))
             }
@@ -2447,6 +2454,63 @@ struct AutoReconnectAwayExtrasTests {
         // A success resets the count, as the user's own does.
         policy.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0, duo: .approved, mode: .alsoWhileAway, whileStopped: false)
         #expect(policy.budget == PushBudget())
+    }
+
+    @Test("A Cancel or a decline while paused after unanswered pushes is kept as the user's no: requests are refused, and no late success lifts it")
+    func usersNoReplacesAPause() {
+        // The stricter reason wins, whatever came first.
+        let reasons: [PushBudget.Stop] = [.unanswered, .stateUnreadable, .cancelled, .declined]
+        for first in reasons {
+            for second in reasons {
+                var budget = PushBudget()
+                budget.stop(first)
+                budget.stop(second)
+                #expect(budget.stop == (first.strictness >= second.strictness ? first : second), "\(first) then \(second)")
+            }
+        }
+        // At the Mac: one unanswered push pauses everything; a request is
+        // taken; the user cancels it: refused from then on.
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        policy.attemptStarted(.aire, at: t0)
+        policy.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .whilePresent)
+        #expect(policy.budget.stop == .unanswered)
+        #expect(policy.mayAcceptRequest(in: present(t0.addingTimeInterval(60))) == nil)
+        policy.requestAccepted(at: t0.addingTimeInterval(60))
+        policy.userCancelledEverything(at: t0.addingTimeInterval(70))
+        policy.recordRequested(.cancelled, for: .aire, at: t0.addingTimeInterval(70), duo: DuoPush.none, mode: .whilePresent, whileStopped: true)
+        #expect(policy.budget.stop == .cancelled)
+        #expect(policy.mayAcceptRequest(in: present(t0.addingTimeInterval(3600))) == .stopped(.cancelled))
+        // The user's own push declined while paused: the same.
+        var declined = AutoReconnectPolicy()
+        declined.sessionDropped(.aire, at: t0)
+        declined.attemptStarted(.aire, at: t0)
+        declined.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .whilePresent)
+        declined.record(.duoNotApproved, for: .calder, automatic: false, at: t0.addingTimeInterval(60), duo: .declined, mode: .whilePresent)
+        #expect(declined.budget.stop == .declined)
+        #expect(declined.mayAcceptRequest(in: present(t0.addingTimeInterval(3600))) == .stopped(.declined))
+        // A late success after such a no takes nothing back.
+        var late = AutoReconnectPolicy()
+        late.sessionDropped(.aire, at: t0)
+        late.attemptStarted(.aire, at: t0)
+        let before = late.budget
+        late.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .whilePresent)
+        let charge = AutoReconnectPolicy.ChargedAttempt(at: t0, identity: "aire-socket", budgetBefore: before, budgetAfter: late.budget)
+        late.userCancelledEverything(at: t0.addingTimeInterval(120))
+        let took = late.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(180))
+        #expect(!took)
+        #expect(late.budget.stop == .cancelled)
+        // An approved automatic push keeps any stop only the user lifts.
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = PushBudget()
+            budget.stop(stop)
+            budget.pushApproved()
+            #expect(budget.stop == stop)
+        }
+        var paused = PushBudget()
+        paused.stop(.unanswered)
+        paused.pushApproved()
+        #expect(paused.stop == nil)
     }
 
     @Test("A requested success starts the count over after unanswered pushes, but never lifts a decline, a cancel or an unreadable record")

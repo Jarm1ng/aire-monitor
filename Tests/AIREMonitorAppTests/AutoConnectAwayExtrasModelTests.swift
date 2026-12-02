@@ -602,6 +602,38 @@ struct AutoConnectAwayExtrasModelTests {
         }
     }
 
+    @Test("At the Mac, paused by an unanswered push: a request the user then cancels leaves requests refused (the Cancel is kept)")
+    func cancelWhilePausedIsKept() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 2, 10, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        h.presence.value = true
+        try await h.start()
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("no answer"), duo: .unanswered)))
+        try await h.drop(.aire)
+        try await waitUntil("paused") { h.model.autoReconnect.budget.stop == .unanswered }
+        try await h.waitForChain()
+        h.backend(.aire).holdLogins(true)
+        h.backend(.aire).setPromptsDuo(false)
+        // The old session stays gone at every look after the cancel.
+        h.backend(.aire).setFallback(.failure(MonitorError.processFailed("connection lost: SSH control master is not running (log in again from the app)")))
+        let accepted = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["aire"]])
+        #expect(accepted["result"] as? String == "accepted")
+        try await waitUntil("signing in") { h.backend(.aire).loginCalls.count == 2 }
+        h.model.cancelLogins()
+        h.backend(.aire).releaseLogins()
+        try await h.waitForChain()
+        #expect(h.model.autoReconnect.budget.stop == .cancelled)
+        h.clock.advance(180)
+        let refused = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["aire"]])
+        #expect(refused["result"] as? String == "refused")
+        #expect((refused["message"] as? String)?.contains("cancelled") == true)
+        let line = h.model.autoConnectStatus().clusters["aire"]?.cli ?? ""
+        #expect(line.hasSuffix("sign in at the Mac"), "\(line)")
+        #expect(h.backend(.aire).loginCalls.count == 2)
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()
