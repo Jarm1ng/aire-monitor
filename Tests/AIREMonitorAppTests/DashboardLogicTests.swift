@@ -463,6 +463,7 @@ struct NodesDashboardLogicTests {
     }
 
     @Test("GPUs in use take the in-use colour, never a status tone")
+    @MainActor
     func inUseColour() {
         // A busy GPU pool is not a fault, so its slots and node cells never
         // turn orange or red.
@@ -611,6 +612,7 @@ struct TrendsLogicTests {
     }
 
     @Test("A chart with no points in its window draws only its caption")
+    @MainActor
     func emptyWindowDrawsCaptionOnly() {
         let late = (0..<234).map { point(2_390 + Double($0) * 10, scratch: 1) }
         let timeline = TrendTimeline(history: late)
