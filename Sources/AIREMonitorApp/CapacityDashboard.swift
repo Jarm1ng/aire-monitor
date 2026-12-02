@@ -216,19 +216,27 @@ private struct CapacityStartRowView: View {
     private func cell(_ column: CapacityStartColumn) -> some View {
         switch column {
         case .partition:
-            HStack(spacing: Spacing.iconToLabel) {
-                Text(row.name)
-                    .font(AppFont.bodyEmphasised)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if row.isDefault {
-                    StatusCapsule(
-                        text: "Default",
-                        color: row.isDefaultTrap ? StatusTone.warning.color : AppColor.textSecondary,
-                        help: row.isDefaultTrap
-                            ? "Slurm's default partition, but nothing here can start: a job submitted without --partition waits. Name a partition with --partition."
-                            : "Slurm's default partition: a job submitted without --partition goes here."
-                    )
+            // The name wins over the Default tag: where both do not fit,
+            // the tag gives way to its dot (same tooltip) before the name
+            // is shortened.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.iconToLabel) {
+                    partitionName.fixedSize()
+                    if row.isDefault {
+                        StatusCapsule(text: "Default", color: defaultColor, help: defaultHelp)
+                    }
+                }
+                HStack(spacing: Spacing.iconToLabel) {
+                    partitionName.fixedSize()
+                    if row.isDefault {
+                        defaultDot
+                    }
+                }
+                HStack(spacing: Spacing.iconToLabel) {
+                    partitionName
+                    if row.isDefault {
+                        defaultDot
+                    }
                 }
             }
         case .state:
@@ -268,6 +276,32 @@ private struct CapacityStartRowView: View {
                 .font(AppFont.supporting.monospacedDigit())
                 .foregroundStyle(row.usableNodes == 0 ? AppColor.textSecondary : AppColor.textPrimary)
         }
+    }
+
+    private var partitionName: some View {
+        Text(row.name)
+            .font(AppFont.bodyEmphasised)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    private var defaultColor: Color {
+        row.isDefaultTrap ? StatusTone.warning.color : AppColor.textSecondary
+    }
+
+    private var defaultHelp: String {
+        row.isDefaultTrap
+            ? "Slurm's default partition, but nothing here can start: a job submitted without --partition waits. Name a partition with --partition."
+            : "Slurm's default partition: a job submitted without --partition goes here."
+    }
+
+    /// The Default tag where only its dot fits.
+    private var defaultDot: some View {
+        Circle()
+            .fill(defaultColor)
+            .frame(width: 6, height: 6)
+            .help(defaultHelp)
+            .accessibilityLabel("Default partition")
     }
 
     static let meterWidth: CGFloat = 40
