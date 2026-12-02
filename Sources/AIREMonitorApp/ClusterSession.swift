@@ -123,9 +123,15 @@ final class ClusterDashboardState: ObservableObject {
     /// The last cancel of each job (by Slurm id), until the job leaves the
     /// queue.
     @Published var cancelStatus: [String: JobCancelStatus] = [:]
-    @Published var partitionsShowDetails = false
-    @Published var nodesFilter: NodeFilter = .all
-    @Published var nodesShowDetails = false
+    /// The Capacity page: the node map's filters (class, name, the
+    /// partition picked in "What can start now"), the map shown as a list
+    /// and its order, the selected node (the inspector shows it), and
+    /// whether the unavailable nodes are listed.
+    @Published var nodeMapFilter = NodeMapFilter()
+    @Published var nodeListShown = false
+    @Published var nodeListSort: NodeListSort = .default
+    @Published var selectedNodeName: String?
+    @Published var unavailableExpanded = false
     /// The Files tab's New Folder sheet and Upload file importer, opened
     /// from the tab row's actions as well as from inside the page.
     @Published var filesNewFolderPresented = false

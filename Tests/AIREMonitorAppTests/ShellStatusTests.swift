@@ -311,10 +311,11 @@ struct EmptyStateTests {
 
     @Test("Before the first snapshot: the tab waits, and a shell works already")
     func firstSnapshot() {
-        let loading = ClusterEmptyState.firstSnapshot(clusterName: "Calder", tab: .nodes, isLoading: true)
+        let loading = ClusterEmptyState.firstSnapshot(clusterName: "Calder", tab: .capacity, isLoading: true)
         #expect(loading.showsProgress)
         #expect(loading.title == "Collecting the first Calder snapshot")
-        #expect(loading.line == "Nodes appear as soon as it lands; Terminal and Files work already.")
+        #expect(loading.line == "Capacity appears as soon as it lands; Terminal and Files work already.")
+        #expect(ClusterEmptyState.firstSnapshot(clusterName: "Calder", tab: .jobs, isLoading: false).line.hasPrefix("Jobs appear"))
         #expect(loading.action == .openShell)
         #expect(ClusterEmptyState.firstSnapshot(clusterName: "Calder", tab: .storage, isLoading: false).line.hasPrefix("Storage appears"))
     }

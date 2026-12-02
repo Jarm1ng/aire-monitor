@@ -1,0 +1,867 @@
+import HPCCore
+import SwiftUI
+
+// The Capacity page: what each partition can start now, the GPU pools with
+// the idle-GPU history beside them, every node on a map (or as a list) and
+// the nodes that accept no work, with why. It replaces the Nodes and
+// Partitions tabs; the Trends charts sit beside what they describe. The
+// rules live in CapacityModel.swift.
+
+struct CapacityDashboard: View {
+    let profile: ClusterProfile
+    let snapshot: ClusterSnapshot
+    let fleet: GPUFleet
+    let history: [TrendPoint]
+    let trendWindow: TrendWindow
+    @ObservedObject var dashboard: ClusterDashboardState
+    /// Show the selected node in the inspector.
+    var onOpenNode: () -> Void = {}
+
+    var body: some View {
+        let busy = busyNodeSet(for: snapshot.jobs)
+        let cells = snapshot.nodes.map { NodeCell(node: $0, profile: profile, busyNodes: busy) }
+        let rows = PartitionStartRow.rows(profile: profile, partitions: snapshot.partitions, nodes: snapshot.nodes)
+        let slice = TrendTimeline.cached(for: history).slice(trendWindow)
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.section) {
+                CapacityStartSection(rows: rows, selection: partitionSelection)
+                if !fleet.isEmpty {
+                    CapacityGPUSection(fleet: fleet, slice: slice, window: trendWindow)
+                }
+                CapacityNodeMapSection(
+                    cells: cells,
+                    filter: $dashboard.nodeMapFilter,
+                    showsList: $dashboard.nodeListShown,
+                    sort: $dashboard.nodeListSort,
+                    selection: nodeSelection
+                )
+                CapacityUnavailableSection(
+                    nodes: UnavailableNode.list(snapshot.nodes),
+                    total: snapshot.nodes.count,
+                    slice: slice,
+                    window: trendWindow,
+                    isExpanded: $dashboard.unavailableExpanded
+                )
+            }
+            .padding(.horizontal, Spacing.pageMargin)
+            .padding(.bottom, Spacing.pageMargin)
+        }
+    }
+
+    /// Selecting a partition filters the node map to it; selecting it again
+    /// clears the filter.
+    private var partitionSelection: Binding<String?> {
+        Binding(
+            get: { dashboard.nodeMapFilter.partition },
+            set: { dashboard.nodeMapFilter.partition = $0 }
+        )
+    }
+
+    private var nodeSelection: Binding<String?> {
+        Binding(
+            get: { dashboard.selectedNodeName },
+            set: { name in
+                dashboard.selectedNodeName = name
+                if name != nil {
+                    onOpenNode()
+                }
+            }
+        )
+    }
+}
+
+// MARK: - Section title
+
+/// A page section's title, with a caption beside it.
+struct CapacitySectionTitle: View {
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
+            Text(title)
+                .font(AppFont.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            if let detail {
+                Text(detail)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+struct CapacityWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private extension View {
+    /// Reports the view's width into `width`, for layouts computed from it.
+    func measuringWidth(_ width: Binding<CGFloat>) -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: CapacityWidthKey.self, value: geometry.size.width)
+            }
+        }
+        .onPreferenceChange(CapacityWidthKey.self) { value in
+            if abs(value - width.wrappedValue) >= 1 {
+                width.wrappedValue = value
+            }
+        }
+    }
+}
+
+// MARK: - What can start now
+
+/// One row per partition: name (the default marked), state, maximum
+/// walltime, idle GPUs per model with a meter, idle CPU cores, usable
+/// nodes. Selecting a row filters the node map to that partition.
+struct CapacityStartSection: View {
+    let rows: [PartitionStartRow]
+    @Binding var selection: String?
+
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let columns = CapacityStartColumn.visible(forWidth: width)
+        let partitionWidth = CapacityStartColumn.partitionWidth(columns, totalWidth: width)
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            CapacitySectionTitle(
+                title: "What can start now",
+                detail: selection.map { "node map shows \($0) only" }
+            )
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: JobListColumn.spacing) {
+                    ForEach(columns) { column in
+                        Text(column.title)
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
+                            .lineLimit(1)
+                            .frame(width: column == .partition ? partitionWidth : column.width, alignment: .leading)
+                    }
+                }
+                .jobListRowWidth()
+                .padding(.horizontal, JobListColumn.rowInset)
+                .padding(.vertical, Spacing.iconToLabel)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(AppColor.hairline)
+                        .frame(height: 1)
+                }
+                ForEach(rows) { row in
+                    CapacityStartRowView(
+                        row: row,
+                        columns: columns,
+                        partitionWidth: partitionWidth,
+                        isSelected: selection == row.name
+                    ) {
+                        withAnimation(AppMotion.ease) {
+                            selection = selection == row.name ? nil : row.name
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .measuringWidth($width)
+        }
+    }
+}
+
+private struct CapacityStartRowView: View {
+    let row: PartitionStartRow
+    let columns: [CapacityStartColumn]
+    let partitionWidth: CGFloat
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: JobListColumn.spacing) {
+            ForEach(columns) { column in
+                cell(column)
+                    .frame(width: column == .partition ? partitionWidth : column.width, alignment: .leading)
+            }
+        }
+        .jobListRowWidth()
+        .padding(.horizontal, JobListColumn.rowInset)
+        .padding(.vertical, Spacing.iconToLabel)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(AppColor.selectionFill)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(AppColor.hoverFill)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { isHovered = $0 }
+        .help(isSelected ? "Show every node on the map again" : "Show only \(row.name)'s nodes on the map")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: isSelected ? "Show every node" : "Show only these nodes", onSelect)
+    }
+
+    @ViewBuilder
+    private func cell(_ column: CapacityStartColumn) -> some View {
+        switch column {
+        case .partition:
+            HStack(spacing: Spacing.iconToLabel) {
+                Text(row.name)
+                    .font(AppFont.bodyEmphasised)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if row.isDefault {
+                    StatusCapsule(
+                        text: "Default",
+                        color: row.isDefaultTrap ? StatusTone.warning.color : AppColor.textSecondary,
+                        help: row.isDefaultTrap
+                            ? "Slurm's default partition, but nothing here can start: a job submitted without --partition waits. Name a partition with --partition."
+                            : "Slurm's default partition: a job submitted without --partition goes here."
+                    )
+                }
+            }
+        case .state:
+            StatusDotLabel(text: row.health.pillText, color: row.health.tone.color)
+                .help(row.health.help)
+        case .walltime:
+            Text(row.maxWalltime)
+                .font(AppFont.supporting.monospacedDigit())
+        case .gpus:
+            if row.gpuPools.isEmpty {
+                Text(missingValuePlaceholder)
+                    .font(AppFont.supporting)
+                    .foregroundStyle(AppColor.textSecondary)
+            } else {
+                VStack(alignment: .leading, spacing: Spacing.tight) {
+                    ForEach(row.gpuPools) { pool in
+                        HStack(spacing: Spacing.iconToLabel) {
+                            Text(pool.idleFigure)
+                                .font(AppFont.supporting.monospacedDigit().weight(.medium))
+                                .foregroundStyle(pool.idleTint.legibleText(in: colorScheme))
+                            Text("of \(pool.total) \(pool.label)")
+                                .font(AppFont.caption.monospacedDigit())
+                                .foregroundStyle(AppColor.textSecondary)
+                                .lineLimit(1)
+                            GPUPoolMeter(pool: pool, height: MeterSize.row)
+                                .frame(width: Self.meterWidth)
+                        }
+                        .help(pool.breakdownHelp)
+                    }
+                }
+            }
+        case .cores:
+            Text(row.idleCores.map(groupedNumber) ?? missingValuePlaceholder)
+                .font(AppFont.supporting.monospacedDigit())
+        case .nodes:
+            Text(row.nodesText)
+                .font(AppFont.supporting.monospacedDigit())
+                .foregroundStyle(row.usableNodes == 0 ? AppColor.textSecondary : AppColor.textPrimary)
+        }
+    }
+
+    static let meterWidth: CGFloat = 40
+}
+
+// MARK: - GPU pools
+
+/// Per GPU model one meter (in use, idle, stranded, unavailable with the
+/// hatch) with its figures, and beside them the idle-GPU history on the tab
+/// row's window. History points record idle GPUs for all models together.
+struct CapacityGPUSection: View {
+    let fleet: GPUFleet
+    let slice: TrendSlice
+    let window: TrendWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            CapacitySectionTitle(title: "GPU pools", detail: GPUFleetSummary.summaryText(fleet))
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: Spacing.section) {
+                    pools
+                        .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
+                    history
+                        .frame(width: 320)
+                }
+                VStack(alignment: .leading, spacing: Spacing.groupLarge) {
+                    pools
+                    history
+                }
+            }
+        }
+    }
+
+    private var pools: some View {
+        VStack(alignment: .leading, spacing: Spacing.group) {
+            ForEach(fleet.pools) { pool in
+                GPUPoolRow(pool: pool, showsHeader: true)
+            }
+            if fleet.hasUnknownAllocation {
+                Text("Allocation unknown for \(pluralized(fleet.unknown, "GPU")): node details are missing from this snapshot, so they are not counted as idle.")
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var history: some View {
+        let series = slice.series(gpuIdleCount)
+        return CaptionedTrendChart(
+            series: series,
+            color: AppColor.idle,
+            isCount: true,
+            caption: "Idle GPUs, all models · \(slice.coverageCaption(window, of: series))",
+            captionLineLimit: 2,
+            help: "Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.",
+            accessibilityLabel: "Idle GPU history"
+        )
+    }
+}
+
+// MARK: - Node map
+
+/// Every node as a cell, grouped by class and coloured by what it offers,
+/// with the accent ring where one of my jobs runs; or the same nodes as a
+/// sortable list. Hover a cell for its figures, click it for the inspector.
+struct CapacityNodeMapSection: View {
+    let cells: [NodeCell]
+    @Binding var filter: NodeMapFilter
+    @Binding var showsList: Bool
+    @Binding var sort: NodeListSort
+    @Binding var selection: String?
+
+    var body: some View {
+        let shown = cells.filter(filter.matches)
+        let unavailable = cells.filter { $0.state == .unavailable }.count
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            CapacitySectionTitle(
+                title: "Nodes",
+                detail: "\(pluralized(cells.count, "node")) · \(groupedNumber(unavailable)) unavailable"
+                    + (filter.isActive ? " · \(groupedNumber(shown.count)) shown" : "")
+            )
+            controls(classes: Set(cells.map(\.role)))
+            if shown.isEmpty {
+                Text(cells.isEmpty ? "No nodes in this snapshot." : "No node matches the filter.")
+                    .font(AppFont.body)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .padding(.vertical, Spacing.group)
+            } else if showsList {
+                CapacityNodeList(cells: shown, sort: $sort, selection: $selection)
+            } else {
+                VStack(alignment: .leading, spacing: Spacing.groupLarge) {
+                    ForEach(NodeCell.groups(shown), id: \.role) { group in
+                        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+                            HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
+                                Text(NodeClass.title(for: group.role))
+                                    .font(AppFont.bodyEmphasised)
+                                Text(groupedNumber(group.cells.count))
+                                    .font(AppFont.caption.monospacedDigit())
+                                    .foregroundStyle(AppColor.textSecondary)
+                            }
+                            NodeCellGrid(cells: group.cells, selection: $selection)
+                        }
+                    }
+                    NodeMapLegend(cells: shown)
+                }
+            }
+        }
+    }
+
+    /// The class switch, the name filter and Map / List. Where the row does
+    /// not fit (AIRE's four classes at the minimum window, or beside the
+    /// inspector) the classes become a pop-up, then Map / List icons.
+    private func controls(classes: Set<PartitionRole>) -> some View {
+        let present = NodeClass.displayOrder.filter(classes.contains)
+        return ViewThatFits(in: .horizontal) {
+            controlsRow(present: present, classesAsMenu: false, viewIconsOnly: false)
+            controlsRow(present: present, classesAsMenu: true, viewIconsOnly: false)
+            controlsRow(present: present, classesAsMenu: true, viewIconsOnly: true)
+        }
+    }
+
+    private func controlsRow(present: [PartitionRole], classesAsMenu: Bool, viewIconsOnly: Bool) -> some View {
+        HStack(spacing: Spacing.item) {
+            if present.count > 1 {
+                if classesAsMenu {
+                    classPicker(present, allTitle: "All classes")
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                } else {
+                    classPicker(present, allTitle: "All")
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                }
+            }
+            TextField("Node name", text: $filter.name, prompt: Text("Filter nodes"))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 150)
+                .onExitCommand {
+                    filter.name = ""
+                }
+                .accessibilityLabel("Filter nodes by name")
+            if let partition = filter.partition {
+                Button {
+                    filter.partition = nil
+                } label: {
+                    Label("\(partition) only", systemImage: "xmark.circle.fill")
+                }
+                .buttonStyle(.borderless)
+                .help("Show every partition's nodes")
+            }
+            Spacer(minLength: 0)
+            Group {
+                if viewIconsOnly {
+                    viewPicker.labelStyle(.iconOnly)
+                } else {
+                    viewPicker
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func classPicker(_ present: [PartitionRole], allTitle: String) -> some View {
+        Picker("Class", selection: $filter.role) {
+            Text(allTitle).tag(PartitionRole?.none)
+            ForEach(present, id: \.self) { role in
+                Text(NodeClass.shortTitle(for: role)).tag(PartitionRole?.some(role))
+            }
+        }
+        .labelsHidden()
+        .help("Show one class of nodes")
+    }
+
+    private var viewPicker: some View {
+        Picker("View", selection: $showsList) {
+            Label("Map", systemImage: "square.grid.3x3").tag(false)
+            Label("List", systemImage: "list.bullet").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .help("The nodes as a map or as a sortable list")
+    }
+}
+
+/// The cells of one class.
+private struct NodeCellGrid: View {
+    let cells: [NodeCell]
+    @Binding var selection: String?
+
+    static let cellSize: CGFloat = 20
+
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: Self.cellSize, maximum: Self.cellSize), spacing: Spacing.tight)],
+            alignment: .leading,
+            spacing: Spacing.tight
+        ) {
+            ForEach(cells) { cell in
+                NodeCellView(cell: cell, isSelected: selection == cell.id)
+                    .onTapGesture {
+                        selection = cell.id
+                    }
+                    .accessibilityAction {
+                        selection = cell.id
+                    }
+            }
+        }
+    }
+}
+
+/// One node: its fill says what it offers (idle green, partly used pale
+/// cyan, full cyan, unavailable grey with a slash, unknown outlined); the
+/// accent ring says one of my jobs runs there.
+struct NodeCellView: View {
+    let cell: NodeCell
+    var isSelected = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.cell, style: .continuous)
+        shape
+            .fill(Self.fill(cell.state))
+            .overlay {
+                if cell.state == .unavailable {
+                    HatchMark()
+                        .stroke(Color.primary.opacity(Opacity.dimmed), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    Color.primary.opacity(cell.state == .unknown ? Opacity.partial : Opacity.track),
+                    style: StrokeStyle(lineWidth: 1, dash: cell.state == .unknown ? [2, 2] : [])
+                )
+            }
+            .overlay {
+                if cell.hasMyJob {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(AppColor.yours, lineWidth: 2)
+                        .padding(-Spacing.hairline)
+                }
+            }
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(AppColor.textPrimary, lineWidth: 2)
+                        .padding(-Spacing.tight)
+                }
+            }
+            .frame(width: NodeCellGrid.cellSize, height: NodeCellGrid.cellSize)
+            .contentShape(Rectangle())
+            .help(cell.summary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(cell.node.node)
+            .accessibilityValue("\(cell.state.title). \(cell.summary)")
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// The capacity roles: idle, in use (paler when partly), out of service.
+    static func fill(_ state: NodeCellState) -> Color {
+        switch state {
+        case .idle: return GPUSlotPalette.idle
+        case .partlyUsed: return GPUSlotPalette.partlyUsed
+        case .full: return GPUSlotPalette.allocated
+        case .unavailable: return GPUSlotPalette.unavailable
+        case .unknown: return GPUSlotPalette.unknown
+        }
+    }
+}
+
+/// What the cell colours mean, with how many nodes each has, and the ring.
+private struct NodeMapLegend: View {
+    let cells: [NodeCell]
+
+    var body: some View {
+        let counts = Dictionary(grouping: cells, by: \.state).mapValues(\.count)
+        let shown = NodeCellState.allCases.filter { $0 != .unknown || (counts[$0] ?? 0) > 0 }
+        let mine = cells.filter(\.hasMyJob).count
+        OverviewFlowLegend {
+            ForEach(shown, id: \.self) { state in
+                HStack(spacing: Spacing.tight) {
+                    NodeCellView(cell: Self.sample(state))
+                        .scaleEffect(0.5)
+                        .frame(width: 10, height: 10)
+                    Text("\(state.title) \(groupedNumber(counts[state] ?? 0))")
+                        .fixedSize()
+                }
+                .help(state.help)
+            }
+            if mine > 0 {
+                HStack(spacing: Spacing.tight) {
+                    RoundedRectangle(cornerRadius: Radius.cell, style: .continuous)
+                        .strokeBorder(AppColor.yours, lineWidth: 1.5)
+                        .frame(width: 10, height: 10)
+                    Text("Your jobs \(groupedNumber(mine))")
+                        .fixedSize()
+                }
+                .help("Nodes where one of your jobs runs")
+            }
+        }
+        .font(AppFont.caption)
+        .foregroundStyle(AppColor.textSecondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Node map legend")
+    }
+
+    private static func sample(_ state: NodeCellState) -> NodeCell {
+        NodeCell(sampleState: state)
+    }
+}
+
+extension NodeCell {
+    /// A stand-in cell for the legend.
+    init(sampleState: NodeCellState) {
+        self.init(node: NodeSummary(node: "sample"), role: .cpu, state: sampleState, hasMyJob: false)
+    }
+
+    init(node: NodeSummary, role: PartitionRole, state: NodeCellState, hasMyJob: Bool) {
+        self.node = node
+        self.role = role
+        self.state = state
+        self.hasMyJob = hasMyJob
+    }
+}
+
+/// A left-aligned row that wraps, for legends.
+struct OverviewFlowLegend<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        LegendFlowLayout(spacing: Spacing.group, lineSpacing: Spacing.tight) {
+            content
+        }
+    }
+}
+
+private struct LegendFlowLayout: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
+        let frames = arrange(maxWidth: maxWidth, subviews: subviews)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, frame) in arrange(maxWidth: bounds.width, subviews: subviews).enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [CGRect] {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return frames
+    }
+}
+
+// MARK: - Node list
+
+/// The map's nodes as a table: a click on a column header sorts, a click on
+/// a row shows the node in the inspector.
+private struct CapacityNodeList: View {
+    let cells: [NodeCell]
+    @Binding var sort: NodeListSort
+    @Binding var selection: String?
+
+    var body: some View {
+        let sorted = sort.sorted(cells)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: JobListColumn.spacing) {
+                ForEach(NodeListColumn.allCases) { column in
+                    Button {
+                        withAnimation(AppMotion.ease) {
+                            sort = sort.toggled(column)
+                        }
+                    } label: {
+                        HStack(spacing: Spacing.tight) {
+                            Text(column.title)
+                            if sort.column == column {
+                                Image(systemName: sort.ascending ? "chevron.up" : "chevron.down")
+                                    .font(AppSymbol.control)
+                            }
+                        }
+                        .font(AppFont.caption.weight(sort.column == column ? .semibold : .regular))
+                        .foregroundStyle(sort.column == column ? AppColor.textPrimary : AppColor.textSecondary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: Self.width(column), alignment: .leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .jobListRowWidth()
+            .padding(.horizontal, JobListColumn.rowInset)
+            .padding(.vertical, Spacing.iconToLabel)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(AppColor.hairline)
+                    .frame(height: 1)
+            }
+            ForEach(sorted) { cell in
+                CapacityNodeListRow(cell: cell, isSelected: selection == cell.id)
+                    .onTapGesture {
+                        selection = cell.id
+                    }
+            }
+        }
+    }
+
+    static func width(_ column: NodeListColumn) -> CGFloat {
+        switch column {
+        case .name: return 150
+        case .nodeClass: return 92
+        case .state: return 120
+        case .gpus: return 92
+        case .cpus: return 100
+        case .memory: return 84
+        }
+    }
+}
+
+private struct CapacityNodeListRow: View {
+    let cell: NodeCell
+    let isSelected: Bool
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let node = cell.node
+        HStack(spacing: JobListColumn.spacing) {
+            HStack(spacing: Spacing.iconToLabel) {
+                NodeCellView(cell: cell)
+                    .scaleEffect(0.6)
+                    .frame(width: 12, height: 12)
+                Text(node.node)
+                    .font(AppFont.identifier)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(width: CapacityNodeList.width(.name), alignment: .leading)
+            Text(NodeClass.shortTitle(for: cell.role))
+                .frame(width: CapacityNodeList.width(.nodeClass), alignment: .leading)
+            Text(node.stateInfo.legendText)
+                .lineLimit(1)
+                .frame(width: CapacityNodeList.width(.state), alignment: .leading)
+                .help(node.stateInfo.helpText)
+            Text(node.gpuCount > 0 ? (node.knownGPUAllocated.map { "\(min($0, node.gpuCount)) of \(node.gpuCount)" } ?? "? of \(node.gpuCount)") : missingValuePlaceholder)
+                .frame(width: CapacityNodeList.width(.gpus), alignment: .leading)
+            Text(cpuText)
+                .frame(width: CapacityNodeList.width(.cpus), alignment: .leading)
+            Text(node.memoryMB.map { formatMemoryGB(Double($0) / 1024) } ?? missingValuePlaceholder)
+                .frame(width: CapacityNodeList.width(.memory), alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .jobListRowWidth()
+        .font(AppFont.supporting.monospacedDigit())
+        .foregroundStyle(AppColor.textPrimary)
+        .padding(.horizontal, JobListColumn.rowInset)
+        .padding(.vertical, Spacing.tight)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(AppColor.selectionFill)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(AppColor.hoverFill)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .help(cell.summary)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var cpuText: String {
+        guard let total = cell.node.cpuTotal else {
+            return missingValuePlaceholder
+        }
+        let idle = cell.node.cpuIdle ?? max(total - (cell.node.cpuAllocated ?? 0) - (cell.node.cpuOther ?? 0), 0)
+        return "\(groupedNumber(idle)) of \(groupedNumber(total))"
+    }
+}
+
+// MARK: - Unavailable nodes
+
+/// The nodes that accept no work, each with Slurm's reason, in a
+/// collapsible list; beside the count, the history of unavailable GPU
+/// nodes (the only kind history points record).
+struct CapacityUnavailableSection: View {
+    let nodes: [UnavailableNode]
+    let total: Int
+    let slice: TrendSlice
+    let window: TrendWindow
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: Spacing.section) {
+                    heading
+                    Spacer(minLength: 0)
+                    history
+                        .frame(width: 320)
+                }
+                VStack(alignment: .leading, spacing: Spacing.item) {
+                    heading
+                    history
+                }
+            }
+            if isExpanded {
+                if nodes.isEmpty {
+                    Text("Every node accepts work.")
+                        .font(AppFont.body)
+                        .foregroundStyle(AppColor.textSecondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(nodes) { node in
+                            HStack(alignment: .firstTextBaseline, spacing: JobListColumn.spacing) {
+                                Text(node.name)
+                                    .font(AppFont.identifier)
+                                    .frame(width: 150, alignment: .leading)
+                                StatusDotLabel(text: node.state, color: AppColor.unavailable)
+                                    .frame(width: 180, alignment: .leading)
+                                Text(node.reason ?? "no reason given")
+                                    .font(AppFont.supporting)
+                                    .foregroundStyle(node.reason == nil ? AppColor.textSecondary : AppColor.textPrimary)
+                                    .lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                            .jobListRowWidth()
+                            .padding(.horizontal, JobListColumn.rowInset)
+                            .padding(.vertical, Spacing.tight)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+        }
+        .animation(AppMotion.ease, value: isExpanded)
+    }
+
+    private var heading: some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
+                Image(systemName: "chevron.right")
+                    .font(AppSymbol.control)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .foregroundStyle(AppColor.textSecondary)
+                Text("Unavailable nodes")
+                    .font(AppFont.sectionTitle)
+                Text(groupedNumber(nodes.count))
+                    .font(AppFont.figure)
+                    .foregroundStyle(nodes.isEmpty ? AppColor.textPrimary : StatusTone.unavailable.color)
+                Text("of \(groupedNumber(total))")
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isExpanded ? "Hide the list" : "List each node that accepts no work, with Slurm's reason")
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var history: some View {
+        let series = slice.series { Double($0.unavailableGpuNodes) }
+        return CaptionedTrendChart(
+            series: series,
+            color: StatusTone.unavailable.color,
+            isCount: true,
+            height: 64,
+            caption: "Unavailable GPU nodes · \(slice.coverageCaption(window, of: series))",
+            captionLineLimit: 2,
+            help: "History points record unavailable GPU nodes only, so the line leaves other nodes out.",
+            accessibilityLabel: "Unavailable GPU node history"
+        )
+    }
+}

@@ -31,6 +31,33 @@ final class SocketSandbox {
     func listen(_ name: String) throws -> String {
         let socketPath = file(name)
         try FileManager.default.createDirectory(atPath: (socketPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let descriptor = bindSocket(at: socketPath)
+        #expect(Darwin.listen(descriptor, 8) == 0)
+        listeners[socketPath] = descriptor
+        return socketPath
+    }
+
+    /// Stops listening but leaves a socket file: a master that died without
+    /// cleaning up.
+    ///
+    /// Closing the listener alone is not enough to prove that nothing
+    /// listens: while any test in this process is starting a child (Process
+    /// uses posix_spawn), the child briefly holds a copy of every open
+    /// descriptor, so a listener closed in that window still accepts for a
+    /// few milliseconds (about one close in ten with two threads spawning).
+    /// The path therefore gets a fresh socket that is bound and closed and
+    /// never listened on: nothing can answer through it, however the old
+    /// listener's last copy goes.
+    func kill(_ name: String) {
+        let socketPath = file(name)
+        if let descriptor = listeners.removeValue(forKey: socketPath) {
+            close(descriptor)
+        }
+        unlink(socketPath)
+        close(bindSocket(at: socketPath))
+    }
+
+    private func bindSocket(at socketPath: String) -> Int32 {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -43,17 +70,7 @@ final class SocketSandbox {
             }
         }
         #expect(bound == 0)
-        #expect(Darwin.listen(descriptor, 8) == 0)
-        listeners[socketPath] = descriptor
-        return socketPath
-    }
-
-    /// Stops listening but leaves the socket file: a master that died
-    /// without cleaning up.
-    func kill(_ name: String) {
-        if let descriptor = listeners.removeValue(forKey: file(name)) {
-            close(descriptor)
-        }
+        return descriptor
     }
 
     /// A master that exited cleanly (OpenSSH unlinks its socket).

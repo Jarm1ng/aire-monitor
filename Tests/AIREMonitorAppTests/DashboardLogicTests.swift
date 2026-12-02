@@ -323,35 +323,6 @@ struct PartitionHealthTests {
         #expect(PartitionHealth(rows: [row("p", "idle$", 2)]) == .noUsableNodes(total: 2))
     }
 
-    @Test("Totals count unique nodes and maintenance reservations")
-    func totals() {
-        let nodes = [
-            NodeSummary(node: "node001", partitions: ["nodes", "teachingnodes"], state: "mix"),
-            NodeSummary(node: "node002", partitions: ["nodes"], state: "down$"),
-            NodeSummary(node: "node003", partitions: ["nodes"], state: "drain*"),
-            gpu018
-        ]
-        let partitions = [row("nodes", "mix", 1), row("nodes", "down$", 1), row("nodes", "drain*", 1), row("teachingnodes", "mix", 1)]
-        let totals = PartitionTotals(partitions: partitions, nodes: nodes)
-        #expect(totals.nodeCount == 4)
-        #expect(totals.nodeSubtitle == "1 in 2+ partitions")
-        #expect(totals.nodeHelp == "4 nodes, each counted once; 1 node is in more than one partition.")
-        #expect(totals.unavailableNodes == 2)
-        #expect(totals.unavailableSubtitle == "1 in maintenance")
-        #expect(totals.gpuTotal == 3)
-        #expect(totals.gpuSubtitle == "3 L40S configured")
-        // Without node rows the sums say what they are.
-        #expect(PartitionTotals(partitions: partitions, nodes: []).nodeSubtitle == "summed across partitions")
-    }
-
-    @Test("Several GPU models are each named, short enough for a quarter of the narrowest column")
-    func mixedModelSubtitle() {
-        let totals = PartitionTotals(partitions: [], nodes: CoreFixtures.calderNodes)
-        #expect(totals.gpuSubtitle.contains("H200"))
-        #expect(totals.gpuSubtitle.contains(" + "))
-        #expect(!totals.gpuSubtitle.contains("configured"))
-    }
-
     @Test("State rows sort busy, idle, then unavailable — not alphabetically")
     func rowOrder() {
         let group = PartitionGroup(
@@ -412,19 +383,19 @@ struct NodesDashboardLogicTests {
     func ringWithUnknownAllocation() throws {
         let unknown = try #require(GPUFleet(nodes: (1...7).map { h200Node("calder-h200-0\($0)", state: "mix", allocated: nil) }).primary)
         #expect(unknown.unknown == 56 && unknown.allocated == 0)
-        #expect(GPUFleetPanel.utilization(unknown) == nil)
+        #expect(GPUFleetSummary.utilization(unknown) == nil)
 
         let partial = try #require(GPUFleet(nodes: [
             h200Node("calder-h200-01", state: "mix", allocated: 8),
             h200Node("calder-h200-02", state: "mix", allocated: nil)
         ]).primary)
-        #expect(GPUFleetPanel.utilization(partial) == nil)
+        #expect(GPUFleetSummary.utilization(partial) == nil)
 
         let known = try #require(GPUFleet(nodes: [
             h200Node("calder-h200-01", state: "mix", allocated: 8),
             h200Node("calder-h200-02", state: "mix", allocated: 0)
         ]).primary)
-        #expect(GPUFleetPanel.utilization(known) == 0.5)
+        #expect(GPUFleetSummary.utilization(known) == 0.5)
     }
 
     @Test("An idle count of 0 that only means 'allocation unknown' reads '?' in grey, not a full pool's orange 0")
@@ -467,12 +438,12 @@ struct NodesDashboardLogicTests {
         #expect(spoken.contains("idle GPUs unknown"))
         #expect(!spoken.contains("0 idle"))
         // Unknown GPUs are named beside their own model, not after the last one.
-        #expect(GPUFleetPanel.summaryText(fleet) == "0 of 59 GPUs allocated · H200 0 of 56 (40 unknown) · L40 0 of 3")
+        #expect(GPUFleetSummary.summaryText(fleet) == "0 of 59 GPUs allocated · H200 0 of 56 (40 unknown) · L40 0 of 3")
 
         let known = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 3)]).primary)
         #expect(GPUPoolRow.allocationText(known) == "3 of 8 allocated")
         #expect(GPUFleetBar.accessibilityValue(known).hasPrefix("3 allocated, 5 idle and startable"))
-        #expect(GPUFleetPanel.summaryText(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)])) == "0 of 8 H200 allocated · 8 unknown")
+        #expect(GPUFleetSummary.summaryText(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)])) == "0 of 8 H200 allocated · 8 unknown")
     }
 
     @Test("Every meter hatches the share that accepts no work, and only that share")
@@ -488,25 +459,18 @@ struct NodesDashboardLogicTests {
             #expect(hatched.first?.value == pool.unavailable)
             #expect(hatched.first.map { $0.id.lowercased() } == "unavailable")
         }
-        let rows = [
-            PartitionSummary(partition: "gpu", nodeCount: 19, state: "mix"),
-            PartitionSummary(partition: "gpu", nodeCount: 7, state: "alloc"),
-            PartitionSummary(partition: "gpu", nodeCount: 2, state: "down$"),
-            PartitionSummary(partition: "gpu", nodeCount: 1, state: "drain"),
-            PartitionSummary(partition: "gpu", nodeCount: 3, state: "idle")
-        ]
-        #expect(PartitionStateBar.segments(rows).map(\.isHatched) == [false, false, true, true, false])
         #expect(MeterSegment.unavailable(value: 4).color == AppColor.unavailable)
     }
 
-    @Test("The GPU ring is the in-use colour of the bar beside it, at any load")
-    func ringColour() {
-        // Only a quota's ring (Storage) follows a status tone; a busy GPU
-        // pool is not a fault, so its ring never turns orange or red.
-        #expect(GPUFleetPanel.ringColor == GPUSlotPalette.allocated)
+    @Test("GPUs in use take the in-use colour, never a status tone")
+    @MainActor
+    func inUseColour() {
+        // A busy GPU pool is not a fault, so its slots and node cells never
+        // turn orange or red.
         #expect(GPUSlotPalette.allocated == AppColor.inUse.opacity(Opacity.solid))
-        #expect(GPUFleetPanel.ringColor != StatusTone.warning.color)
-        #expect(GPUFleetPanel.ringColor != StatusTone.critical.color)
+        #expect(NodeCellView.fill(.full) == GPUSlotPalette.allocated)
+        #expect(NodeCellView.fill(.full) != StatusTone.warning.color)
+        #expect(NodeCellView.fill(.full) != StatusTone.critical.color)
     }
 
     @Test("A drained node's free GPUs are unavailable; its allocated ones stay allocated")
@@ -518,25 +482,6 @@ struct NodesDashboardLogicTests {
         #expect(GPUSlotKind.slots(for: draining) == [.allocated, .allocated, .unavailable])
         #expect(GPUNodeCategory(node: draining) == .unavailable)
         #expect(GPUSlotKind.slots(for: lovelaceDrained) == [.unavailable, .unavailable, .unavailable])
-    }
-
-    @Test("Mixed models get one shape each, never a range across models")
-    func mixedShape() {
-        let nodes = [h200Node("calder-h200-01", state: "mix", allocated: 4), lovelaceDrained]
-        #expect(gpuShapeText(nodes) == "8 × H200, 3 × L40 per node")
-        #expect(gpuShapeText([gpu018]) == "3 × L40S per node")
-        #expect(gpuUnitText(5, model: "H200", adjective: "idle") == "5 idle H200")
-        #expect(gpuUnitText(1, model: nil, adjective: "idle") == "1 idle GPU")
-    }
-
-    @Test("Core totals use available nodes and name the rest")
-    func coreTotals() {
-        let nodes = [
-            NodeSummary(node: "c1", state: "mix", cpuAllocated: 64, cpuTotal: 128),
-            NodeSummary(node: "c2", state: "idle", cpuAllocated: 0, cpuTotal: 128),
-            NodeSummary(node: "c3", state: "drain", cpuAllocated: 0, cpuTotal: 1_600)
-        ]
-        #expect(coreUsageText(nodes) == ["64 of 256 cores allocated", "+\(groupedNumber(1_600)) on unavailable nodes"])
     }
 
     @Test("Calder's zero AllocMem and CurrentWatts mean untracked, not zero")
@@ -664,6 +609,26 @@ struct TrendsLogicTests {
         // Paused for hours: nothing in the window, and no "no gaps".
         let stale = timeline.slice(.hour, now: start.addingTimeInterval(4_720 + 5 * 3600))
         #expect(stale.coverageCaption(.hour) == "no points in the last hour")
+    }
+
+    @Test("A chart with no points in its window draws only its caption")
+    @MainActor
+    func emptyWindowDrawsCaptionOnly() {
+        let late = (0..<234).map { point(2_390 + Double($0) * 10, scratch: 1) }
+        let timeline = TrendTimeline(history: late)
+        let slice = timeline.slice(.hour, now: start.addingTimeInterval(4_720))
+        let jobs = QueueHistoryChart.series(slice)
+        #expect(CaptionedTrendChart.drawsPlot(jobs))
+        #expect(slice.coverageCaption(.hour, of: jobs) == slice.coverageCaption(.hour))
+        // Points in the window, but none carries this figure: no plot, and
+        // the caption says so rather than "no gaps".
+        let missing = slice.series { _ in nil }
+        #expect(!CaptionedTrendChart.drawsPlot(missing))
+        #expect(slice.coverageCaption(.hour, of: missing) == "no points in the last hour")
+        // A window after the points stopped.
+        let stale = timeline.slice(.hour, now: start.addingTimeInterval(4_720 + 5 * 3600))
+        #expect(!CaptionedTrendChart.drawsPlot(QueueHistoryChart.series(stale)))
+        #expect(stale.coverageCaption(.hour, of: QueueHistoryChart.series(stale)) == "no points in the last hour")
     }
 
     @Test("Missing values are gaps, never zero or bridged")
@@ -799,31 +764,6 @@ struct TrendsLogicTests {
         #expect(series.nearest(to: start.addingTimeInterval(7_001))?.value == 99)
     }
 
-    @Test("The capacity signal judges each GPU model and ignores the user's queue")
-    func capacitySignal() {
-        // Calder: H200 with 17 idle of 56, the L40 node drained.
-        let nodes = (1...7).map { h200Node("calder-h200-0\($0)", state: "mix", allocated: $0 <= 4 ? 8 : ($0 == 5 ? 3 : 2)) } + [lovelaceDrained]
-        let signal = CapacitySignal(fleet: GPUFleet(nodes: nodes))
-        #expect(signal.verdict == .room)
-        #expect(signal.poolLabel == "H200")
-        #expect(signal.explanation.contains("L40: 0 of 3 idle and startable — no node accepting work"))
-
-        let full = CapacitySignal(fleet: GPUFleet(nodes: [gpu018]))
-        #expect(full.verdict == .full) // the stranded GPU is no room
-        // A known-full pool is the shared orange "full", never red.
-        #expect(full.tone == .warning)
-
-        // Many of the user's jobs pending says nothing about GPU capacity.
-        let point = TrendPoint(snapshot: ClusterSnapshot(
-            collectedAt: "2026-10-13T11:51:34.591558+00:00",
-            jobs: (0..<9).map { Job(jobId: "\($0)", state: "PENDING", reasonOrNodeList: "(Dependency)") },
-            nodes: [NodeSummary(node: "g", state: "mix", cpuAllocated: 1, cpuIdle: 7, cpuTotal: 8, gres: "gpu:l40s:84", gpuTotal: 84, gpuAllocated: 83, gpuIdle: 1)]
-        ))
-        #expect(CapacitySignal(latest: point).verdict == .tight)
-    }
-
-    /// An L40S node as it arrives when the collector's `scontrol show node`
-    /// section failed or was cut: no allocation figures at all.
     private func l40sWithoutDetails(_ name: String, state: String = "mix") -> NodeSummary {
         NodeSummary(
             node: name, partitions: ["gpu"], state: state,
@@ -832,74 +772,7 @@ struct TrendsLogicTests {
         )
     }
 
-    @Test("Unknown GPU allocation is never 'GPU full': it reads as unknown, in the unavailable tone")
-    func capacitySignalUnknownAllocation() {
-        let nodes = (1...28).map { l40sWithoutDetails(String(format: "gpu%03d", $0)) }
-        let fleet = GPUFleet(nodes: nodes)
-        #expect(fleet.unknown == 84 && fleet.idle == 0)
-        let signal = CapacitySignal(fleet: fleet)
-        #expect(signal.verdict == .unknown)
-        #expect(signal.verdict != .full)
-        #expect(signal.title == "Allocation unknown")
-        #expect(signal.tone == .unavailable)
-        #expect(signal.explanation.contains("L40S: 0 of 84 idle and startable — cannot be judged"))
-        #expect(signal.explanation.contains("84 with unknown allocation"))
-
-        // The history fallback reads the same from the stored unknown count.
-        let point = TrendPoint(snapshot: ClusterSnapshot(collectedAt: "2026-10-13T11:51:34+00:00", nodes: nodes))
-        #expect(point.gpuUnknown == 84)
-        let fallback = CapacitySignal(latest: point)
-        #expect(fallback.verdict == .unknown)
-        #expect(fallback.explanation.contains("Allocation unknown for 84 GPUs"))
-    }
-
-    @Test("A verdict stands only when the unknown GPUs cannot change it", arguments: [
-        (0, 0, CapacitySignal.Verdict.full),
-        (0, 4, .unknown),      // could be full, could be tight
-        (1, 3, .tight),        // tight either way (room needs 9 of 84)
-        (1, 20, .unknown),     // tight or room
-        (10, 50, .room),       // room either way
-        (9, 0, .room)
-    ] as [(Int, Int, CapacitySignal.Verdict)])
-    func verdictBounds(idle: Int, unknown: Int, expected: CapacitySignal.Verdict) {
-        #expect(CapacitySignal.verdict(idle: idle, total: 84, unknown: unknown, allNodesUnavailable: false) == expected)
-    }
-
-    @Test("No capacity verdict is red: full is a warning, unknown and unavailable are grey")
-    func verdictTones() {
-        #expect(CapacitySignal.Verdict.room.tone == .normal)
-        #expect(CapacitySignal.Verdict.tight.tone == .warning)
-        #expect(CapacitySignal.Verdict.full.tone == .warning)
-        for verdict in [CapacitySignal.Verdict.unknown, .unavailable, .noData] {
-            #expect(verdict.tone == .unavailable)
-        }
-    }
-
-    /// The capacity card and the header chip colour the same pool alike
-    /// wherever HPCCore's shared `GPUPool.idleTone` has a say: a known-full
-    /// pool orange, a wholly unavailable one or one of unknown allocation
-    /// grey, room green. ("Tight" is the card's own headroom grade.)
-    @Test("The capacity signal's tone agrees with the shared pool tone")
-    func agreesWithIdleTone() throws {
-        let fleets: [GPUFleet] = [
-            GPUFleet(nodes: [h200Node("calder-h200-01", state: "alloc", allocated: 8)]),   // full
-            GPUFleet(nodes: [lovelaceDrained]),                                            // wholly unavailable
-            GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)]),   // unknown
-            GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 2)])      // room
-        ]
-        for fleet in fleets {
-            let pool = try #require(fleet.primary)
-            #expect(CapacitySignal(fleet: fleet).tone == pool.idleTone, "\(pool.breakdownSummary)")
-        }
-    }
-
-    @Test("A pool of unknown allocation ranks above a full one and below a tight one")
-    func unknownRanking() {
-        #expect(CapacitySignal.Verdict.full < .unknown)
-        #expect(CapacitySignal.Verdict.unknown < .tight)
-    }
-
-    @Test("Points with unknown GPUs are gaps in the GPU charts, never a dip to 0 %")
+    @Test("Points with unknown GPUs are gaps in the idle-GPU chart, never a dip")
     func unknownGPUPointsAreGaps() {
         let formatter = ISO8601DateFormatter()
         func point(_ offset: TimeInterval, known: Bool) -> TrendPoint {
@@ -911,26 +784,12 @@ struct TrendsLogicTests {
         let history = [point(0, known: true), point(10, known: false), point(20, known: true)]
         let slice = TrendTimeline(history: history).slice(.hour, now: start.addingTimeInterval(20))
 
-        let allocation = slice.series(gpuPercent)
-        #expect(allocation.samples.map(\.segment) == [0, 1])
-        #expect(!allocation.samples.contains { $0.value == 0 })
         let idle = slice.series(gpuIdleCount)
         #expect(idle.samples.map(\.value) == [1, 1])
         #expect(idle.samples.map(\.segment) == [0, 1])
 
-        let unknown = history[1]
-        #expect(gpuPercent(unknown) == nil)
-        #expect(gpuIdleCount(unknown) == nil)
-        #expect(TrendGPUText.allocationValue(unknown) == "unknown")
-        #expect(TrendGPUText.allocationHelp(unknown, noun: "L40S GPUs")?.contains("Allocation unknown for 3 of 3 L40S GPUs") == true)
-        #expect(TrendGPUText.idleValue(unknown) == "unknown")
-        #expect(TrendGPUText.idleHelp(unknown).contains("Allocation unknown for 3 GPUs"))
-
-        let known = history[2]
-        #expect(gpuPercent(known).map { Int($0.rounded()) } == 67)
-        #expect(TrendGPUText.allocationValue(known) == "2 of 3")
-        #expect(TrendGPUText.idleValue(known) == "1 idle")
-        #expect(TrendGPUText.idleValue(nil) == missingValuePlaceholder)
+        #expect(gpuIdleCount(history[1]) == nil)
+        #expect(gpuIdleCount(history[2]) == 1)
 
         // History written before the field existed still charts.
         let legacy = TrendPoint(
@@ -939,19 +798,7 @@ struct TrendsLogicTests {
             homeUsedPercent: nil, scratchUsedPercent: nil, homeAvailableGB: nil, scratchAvailableGB: nil,
             flashUsedPercent: nil, flashAvailableGB: nil
         )
-        #expect(gpuPercent(legacy) == 50)
-    }
-
-    @Test("Some GPUs known idle, the rest unknown: the idle card gives a lower bound")
-    func partiallyUnknownIdle() {
-        let nodes = [
-            NodeSummary(node: "g1", partitions: ["gpu"], state: "mix", cpuAllocated: 8, cpuIdle: 16, cpuTotal: 24, gres: "gpu:l40s:3", gpuTotal: 3, gpuAllocated: 1, gpuIdle: 2),
-            l40sWithoutDetails("g2")
-        ]
-        let point = TrendPoint(snapshot: ClusterSnapshot(collectedAt: "2026-10-13T11:51:34+00:00", nodes: nodes))
-        #expect(point.gpuUnknown == 3)
-        #expect(TrendGPUText.idleValue(point) == "at least 2 idle")
-        #expect(TrendGPUText.allocationValue(point) == "unknown")
+        #expect(gpuIdleCount(legacy) == 40)
     }
 
     @Test("Collector timestamps with microseconds parse")

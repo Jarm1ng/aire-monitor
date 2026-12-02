@@ -537,41 +537,6 @@ struct DiagonalStripes: Shape {
     }
 }
 
-struct RingMeter: View {
-    /// Fraction 0…1, or nil when it is not known: the ring then shows only
-    /// its track and the missing-value placeholder, never an empty "0%"
-    /// that would read as nothing in use.
-    let value: Double?
-    let color: Color
-    let label: String
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(AppColor.track, lineWidth: 9)
-            if let value {
-                Circle()
-                    .trim(from: 0, to: min(max(value, 0), 1))
-                    .stroke(color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(AppMotion.spring, value: value)
-            }
-            VStack(spacing: Spacing.hairline) {
-                Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? missingValuePlaceholder)
-                    .font(AppFont.sectionTitle.monospacedDigit())
-                Text(label)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(value.map { "\(Int(($0 * 100).rounded())) percent" } ?? "unknown")
-    }
-}
-
-// MARK: - Empty state
-
 struct EmptyVisual: View {
     let title: String
     let subtitle: String

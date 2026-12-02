@@ -52,10 +52,46 @@ func value(after flag: String, in arguments: [String]) -> String? {
     return arguments[arguments.index(after: index)]
 }
 
+/// Folders the tests make under the temp directory, removed once more when
+/// the test process exits. A model under test can still be writing after
+/// its harness removed its folder (a cluster's app_state.json or
+/// job_state.json, auto_connect.json, preferences.json, the push budget),
+/// and such a late write recreates the path: runs of the suite left
+/// hundreds of these behind a day.
+enum TemporaryFolders {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var folders: [URL] = []
+    nonisolated(unsafe) private static var sweepsAtExit = false
+
+    /// Removes `url` again at exit, whatever wrote to it after its test.
+    static func track(_ url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        folders.append(url)
+        guard !sweepsAtExit else {
+            return
+        }
+        sweepsAtExit = true
+        atexit {
+            TemporaryFolders.removeAll()
+        }
+    }
+
+    static func removeAll() {
+        lock.lock()
+        let all = folders
+        lock.unlock()
+        for url in all {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}
+
 /// A private, empty project root under the system temp directory. Every test
 /// that touches the filesystem gets its own, so swift-testing's parallel
 /// execution never shares state and nothing is written to the real
-/// `.runtime/` or `~/.ssh`.
+/// `.runtime/` or `~/.ssh`. `remove()` deletes it at once; the process
+/// sweeps it again at exit (`TemporaryFolders`).
 struct TemporaryProjectRoot {
     let url: URL
 
@@ -63,6 +99,7 @@ struct TemporaryProjectRoot {
         url = FileManager.default.temporaryDirectory
             .appendingPathComponent("hpc-monitor-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        TemporaryFolders.track(url)
     }
 
     var path: String { url.path }

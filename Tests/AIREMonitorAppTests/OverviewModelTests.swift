@@ -419,7 +419,7 @@ struct OverviewDigestTests {
             "L40 GPUs unavailable"
         ])
         #expect(items.first?.help == "Slurm query failed")
-        #expect(items.first { $0.text == "L40 GPUs unavailable" }?.tab == .nodes)
+        #expect(items.first { $0.text == "L40 GPUs unavailable" }?.tab == .capacity)
         #expect(items.first { $0.text.hasPrefix("Scratch") }?.tone == .critical)
         #expect(items.first { $0.text.hasSuffix("held") }?.tone == .warning)
     }
@@ -444,7 +444,7 @@ struct OverviewDigestTests {
         #expect(rows[1].item.fix == .open(.storage))
         #expect(rows[2].item.sentence == "1 job is held and will not start until released.")
         #expect(rows[2].item.fix == .open(.jobs))
-        #expect(rows[3].item.fix == .open(.nodes))
+        #expect(rows[3].item.fix == .open(.capacity))
         #expect(OverviewFix.open(.storage).title(clusterName: "Calder") == "Open Storage")
         #expect(OverviewFix.openCluster.title(clusterName: "Calder") == "Open Calder")
         #expect(OverviewFix.checkSettings.title(clusterName: "Calder") == "Check Settings…")

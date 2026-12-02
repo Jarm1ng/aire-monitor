@@ -50,15 +50,15 @@ struct ReadmeScreenshotTests {
                 continue
             }
 
-            calder.dashboard.selectedTab = .nodes
-            try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: 1100, height: 830), name: "nodes-\(suffix)") {
+            calder.dashboard.selectedTab = .capacity
+            try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: 1100, height: 830), name: "capacity-\(suffix)") {
                 ClusterDashboardView(model: model, session: calder).background(DashboardBackdrop())
             }
 
             let aire = try #require(model.session(for: .aire))
             model.selection = .cluster(.aire)
-            aire.dashboard.selectedTab = .trends
-            try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: 1100, height: 760), name: "trends-\(suffix)") {
+            aire.dashboard.selectedTab = .storage
+            try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: 1100, height: 760), name: "storage-\(suffix)") {
                 ClusterDashboardView(model: model, session: aire).background(DashboardBackdrop())
             }
 

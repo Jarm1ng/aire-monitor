@@ -144,7 +144,7 @@ enum ClusterEmptyState {
     /// A tab that needs a snapshot, while the session is up but none has
     /// landed yet: Terminal and Files already work.
     static func firstSnapshot(clusterName: String, tab: DashboardTab, isLoading: Bool) -> EmptyStateContent {
-        let verb = tab == .storage || tab == .trends ? "appears" : "appear"
+        let verb = tab == .jobs ? "appear" : "appears"
         return EmptyStateContent(
             systemImage: tab.systemImage,
             showsProgress: isLoading,

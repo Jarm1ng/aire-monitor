@@ -125,7 +125,9 @@ enum AxisTicks {
     /// Values 1, 2 or 5 × 10ⁿ apart across `domain`, as many as come
     /// closest to `desiredCount`, the more of them on a tie: 0, 50, 100 for
     /// a percentage, 0, 10, 20, 30 up to 34.5 (as Swift Charts chose).
-    static func values(in domain: ClosedRange<Double>, desiredCount: Int) -> [Double] {
+    /// A count (`wholeNumbers`) never steps by less than 1: 0 and 1, not
+    /// 0, 0.5 and 1.0 jobs.
+    static func values(in domain: ClosedRange<Double>, desiredCount: Int, wholeNumbers: Bool = false) -> [Double] {
         let span = domain.upperBound - domain.lowerBound
         guard span > 0, span.isFinite, desiredCount > 0 else {
             return [domain.lowerBound]
@@ -134,7 +136,8 @@ enum AxisTicks {
         var best: [Double] = []
         for power in [exponent - 1, exponent, exponent + 1] {
             for base in [1.0, 2.0, 5.0] {
-                let ticks = values(in: domain, step: base * pow(10, power))
+                let step = base * pow(10, power)
+                let ticks = values(in: domain, step: wholeNumbers ? max(step, 1) : step)
                 let miss = abs(ticks.count - desiredCount)
                 let bestMiss = abs(best.count - desiredCount)
                 if best.isEmpty || miss < bestMiss || (miss == bestMiss && ticks.count > best.count) {

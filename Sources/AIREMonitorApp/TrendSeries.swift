@@ -1,16 +1,16 @@
 import HPCCore
 import SwiftUI
 
-// Time-based trend charts for the Trends and Storage tabs. History points
-// are plotted against their collection time — never their index — so a
-// sleep or VPN outage shows as a gap instead of one straight segment, and
-// both tabs chart the same window of the same series.
+// Time-based trend charts for the Jobs, Capacity and Storage pages. History
+// points are plotted against their collection time — never their index — so
+// a sleep or VPN outage shows as a gap instead of one straight segment, and
+// every page charts the same window of the same series.
 
 // MARK: - Window
 
-/// How much history the Trends and Storage charts show. One app-wide
-/// preference (`@AppStorage(TrendWindow.storageKey)`), so both tabs always
-/// cover the same period.
+/// How much history the charts show. One app-wide preference
+/// (`@AppStorage(TrendWindow.storageKey)`), so every page covers the same
+/// period.
 enum TrendWindow: String, CaseIterable, Identifiable {
     case hour = "1h"
     case sixHours = "6h"
@@ -311,6 +311,13 @@ extension TrendSlice {
         let gapText = gaps == 0 ? "no gaps" : pluralized(gaps, "gap")
         return "\(spanText(coveredSpan)) of \(window.phrase) · \(gapText)"
     }
+
+    /// The caption for one chart's `series`: as `coverageCaption`, and
+    /// "no points in the last hour" also when the window has points but
+    /// none of them carries this figure.
+    func coverageCaption(_ window: TrendWindow, of series: TrendSeries) -> String {
+        series.isEmpty ? "no points in \(window.phrase)" : coverageCaption(window)
+    }
 }
 
 struct TrendSample: Identifiable, Equatable {
@@ -376,11 +383,15 @@ struct TrendSeries: Equatable {
 /// A time-axis trend chart: area + line per continuous segment, a visible
 /// time axis, optional threshold rules, and a hover readout (time and
 /// value) drawn in a separate layer, so moving the mouse never rebuilds the
-/// marks. Equatable on its data so unchanged charts are skipped.
+/// marks. Equatable on its data so unchanged charts are skipped. Pages draw
+/// it through `CaptionedTrendChart`, which leaves it out when the window
+/// has no points.
 struct TimeTrendChart: View, Equatable {
     let series: TrendSeries
     let color: Color
     var isPercentage = false
+    /// A count (jobs, GPUs, nodes): the value axis shows whole numbers only.
+    var isCount = false
     /// Dashed rules, e.g. the 75 % and 90 % storage thresholds.
     var thresholds: [Threshold] = []
     var compact = false
@@ -392,7 +403,7 @@ struct TimeTrendChart: View, Equatable {
 
     nonisolated static func == (lhs: TimeTrendChart, rhs: TimeTrendChart) -> Bool {
         lhs.series == rhs.series && lhs.color == rhs.color && lhs.isPercentage == rhs.isPercentage
-            && lhs.thresholds == rhs.thresholds && lhs.compact == rhs.compact
+            && lhs.isCount == rhs.isCount && lhs.thresholds == rhs.thresholds && lhs.compact == rhs.compact
     }
 
     private var yDomain: ClosedRange<Double> {
@@ -406,7 +417,7 @@ struct TimeTrendChart: View, Equatable {
     var body: some View {
         GeometryReader { geometry in
             let domain = yDomain
-            let valueTicks = AxisTicks.values(in: domain, desiredCount: 3)
+            let valueTicks = AxisTicks.values(in: domain, desiredCount: 3, wholeNumbers: isCount)
             let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: AxisTicks.label($0, among: valueTicks)) }.max() ?? 0
             let mapping = PlotMapping(
                 plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),
@@ -434,13 +445,6 @@ struct TimeTrendChart: View, Equatable {
                     .stroke(threshold.color.opacity(Opacity.partial), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 }
                 TrendHoverLayer(mapping: mapping, series: series, color: color, isPercentage: isPercentage)
-            }
-        }
-        .overlay {
-            if series.isEmpty {
-                Text("No data in this window")
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
             }
         }
         .accessibilityHidden(true)
@@ -483,6 +487,46 @@ struct TimeTrendChart: View, Equatable {
             ))
             line.stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }
+    }
+}
+
+/// A page's history chart with its caption line under it. With no points
+/// in the window it draws no plot, only the caption, which then says so
+/// ("… · no points in the last hour"): an empty box took a third of the
+/// smallest window and said less than the line does.
+struct CaptionedTrendChart: View {
+    let series: TrendSeries
+    let color: Color
+    var isPercentage = false
+    var isCount = false
+    var thresholds: [TimeTrendChart.Threshold] = []
+    var height: CGFloat = 84
+    let caption: String
+    var captionLineLimit = 1
+    let help: String
+    let accessibilityLabel: String
+
+    /// Whether the plot is drawn: only with a point in the window.
+    static func drawsPlot(_ series: TrendSeries) -> Bool {
+        !series.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            if Self.drawsPlot(series) {
+                TimeTrendChart(series: series, color: color, isPercentage: isPercentage, isCount: isCount, thresholds: thresholds, compact: true)
+                    .equatable()
+                    .frame(height: height)
+            }
+            Text(caption)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(captionLineLimit)
+                .help(help)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(caption)
     }
 }
 
@@ -563,70 +607,6 @@ func trendValueText(_ value: Double, isPercentage: Bool) -> String {
     return String(format: "%.1f", value)
 }
 
-/// A titled trend card for the Trends tab.
-struct TimeTrendCard: View {
-    let title: String
-    let subtitle: String
-    let value: String
-    let systemImage: String
-    let color: Color
-    let series: TrendSeries
-    var isPercentage = false
-    var thresholds: [TimeTrendChart.Threshold] = []
-    /// Colour of the headline value (a status colour for storage).
-    var valueColor: Color = .primary
-    var help: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.group) {
-            // Title and value side by side when they fit; stacked in a
-            // narrow card ("Queue pressure" / "2 running · 61 pending")
-            // rather than both truncating.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) {
-                    titleLabel
-                    Spacer(minLength: Spacing.item)
-                    valueText
-                }
-                VStack(alignment: .leading, spacing: Spacing.tight) {
-                    titleLabel
-                    valueText
-                }
-            }
-
-            TimeTrendChart(series: series, color: color, isPercentage: isPercentage, thresholds: thresholds)
-                .equatable()
-                .frame(height: 128)
-
-            Text(subtitle)
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(2)
-        }
-        .groupSurface()
-        .help(help ?? "")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(value), \(subtitle)")
-    }
-
-    private var titleLabel: some View {
-        Label(title, systemImage: systemImage)
-            .font(AppFont.sectionTitle)
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .fixedSize()
-    }
-
-    private var valueText: some View {
-        Text(value)
-            .font(AppFont.sectionTitle.monospacedDigit())
-            .foregroundStyle(valueColor)
-            .lineLimit(1)
-            .fixedSize()
-    }
-}
-
 /// "39 min", "3 h 58 min" for a covered span (minute precision; seconds
 /// only below a minute).
 func spanText(_ seconds: TimeInterval) -> String {
@@ -642,3 +622,15 @@ let storageThresholds: [TimeTrendChart.Threshold] = [
     .init(value: 75, color: StatusTone.warning.color),
     .init(value: 90, color: StatusTone.critical.color)
 ]
+
+// MARK: - GPU history values
+
+/// Startable idle GPUs at one point, for the idle chart; nil (a gap) when
+/// any GPU's allocation was unknown: `gpuIdle` then counts only the GPUs
+/// known to be idle, and a line through it would read as GPUs filling up.
+func gpuIdleCount(_ point: TrendPoint) -> Double? {
+    guard (point.gpuUnknown ?? 0) == 0 else {
+        return nil
+    }
+    return Double(point.gpuIdle)
+}

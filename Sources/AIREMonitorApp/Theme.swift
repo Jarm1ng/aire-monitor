@@ -131,6 +131,9 @@ struct StatusDotLabel: View {
     var glyph: String?
     /// A spinner in place of the dot while the state is in progress.
     var showsProgress = false
+    /// The word's colour when it should not take the tone (a word that
+    /// only repeats its section's header); nil draws it in the tone.
+    var textColor: Color?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -150,7 +153,7 @@ struct StatusDotLabel: View {
                     .accessibilityHidden(true)
             }
             Text(text)
-                .foregroundStyle(color.legibleText(in: colorScheme))
+                .foregroundStyle(textColor ?? color.legibleText(in: colorScheme))
         }
         .font(AppFont.caption)
         .lineLimit(1)

@@ -148,12 +148,16 @@ struct JobListRowView: View, Equatable {
     let cancelStatus: JobCancelStatus?
     /// The minute the row's ages are measured against.
     let now: Date
+    /// The section the row is listed under, nil on a list without headers:
+    /// a state word that only repeats the header is not toned.
+    let section: JobListSection.Kind?
 
     @Environment(\.colorScheme) private var colorScheme
 
     nonisolated static func == (lhs: JobListRowView, rhs: JobListRowView) -> Bool {
         lhs.item == rhs.item && lhs.layout == rhs.layout && lhs.isSelected == rhs.isSelected
             && lhs.isFocused == rhs.isFocused && lhs.cancelStatus == rhs.cancelStatus && lhs.now == rhs.now
+            && lhs.section == rhs.section
     }
 
     var body: some View {
@@ -239,8 +243,12 @@ struct JobListRowView: View, Equatable {
             StatusDotLabel(text: "Cancel failed", color: StatusTone.critical.color)
                 .help(message)
         case nil:
-            StatusDotLabel(text: item.stateWord, color: item.row.statusColor)
-                .help(item.row.statusHelp)
+            StatusDotLabel(
+                text: item.stateWord,
+                color: item.row.statusColor,
+                textColor: item.stateWordRepeatsHeader(in: section) ? AppColor.textSecondary : nil
+            )
+            .help(item.row.statusHelp)
         }
     }
 
@@ -413,7 +421,7 @@ struct JobListRows<Menu: View>: View {
                         JobListSectionHeader(section: section)
                     }
                     ForEach(section.items) { item in
-                        row(item, now: context.date)
+                        row(item, now: context.date, section: showsSectionHeaders ? section.kind : nil)
                     }
                 }
             }
@@ -442,14 +450,15 @@ struct JobListRows<Menu: View>: View {
         }
     }
 
-    private func row(_ item: JobListItem, now: Date) -> some View {
+    private func row(_ item: JobListItem, now: Date, section: JobListSection.Kind?) -> some View {
         JobListRowView(
             item: item,
             layout: layout,
             isSelected: selection == item.id,
             isFocused: isFocused,
             cancelStatus: cancelStatus(item),
-            now: now
+            now: now,
+            section: section
         )
         .equatable()
         .id(item.id)
@@ -470,14 +479,18 @@ struct JobListRows<Menu: View>: View {
 
 // MARK: - Context menu
 
-/// The row's menu: copy the id, tail the output, browse the working
-/// directory, cancel. Disabled the way the inspector's buttons are.
+/// The row's menu: first the job it acts on ("name · id"), then copy the
+/// id, tail the output, browse the working directory, cancel. Disabled the
+/// way the inspector's buttons are.
 struct JobRowMenu: View {
     let item: JobListItem
     let actions: JobActions
 
     var body: some View {
         let job = item.job
+        // What the menu acts on: a menu's text line is shown, not chosen.
+        Text(JobListFormat.menuTitle(for: job))
+        Divider()
         Button("Copy Job ID") {
             JobActions.copy(job.jobId)
         }

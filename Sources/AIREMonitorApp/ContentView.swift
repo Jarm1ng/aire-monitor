@@ -146,9 +146,7 @@ private struct WindowWidthKey: PreferenceKey {
 
 enum DashboardTab: String, CaseIterable, Identifiable {
     case jobs
-    case partitions
-    case nodes
-    case trends
+    case capacity
     case storage
     case files
     case terminal
@@ -159,12 +157,8 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         switch self {
         case .jobs:
             return "Jobs"
-        case .partitions:
-            return "Partitions"
-        case .nodes:
-            return "Nodes"
-        case .trends:
-            return "Trends"
+        case .capacity:
+            return "Capacity"
         case .storage:
             return "Storage"
         case .files:
@@ -178,12 +172,8 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         switch self {
         case .jobs:
             return "list.bullet.rectangle"
-        case .partitions:
-            return "square.grid.2x2"
-        case .nodes:
+        case .capacity:
             return "server.rack"
-        case .trends:
-            return "chart.xyaxis.line"
         case .storage:
             return "internaldrive"
         case .files:
@@ -193,7 +183,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The Go menu's ⌥⌘1…⌥⌘7 select tabs in `allCases` order.
+    /// The Go menu's ⌥⌘1…⌥⌘5 select tabs in `allCases` order.
     var shortcutHint: String {
         let index = (Self.allCases.firstIndex(of: self) ?? 0) + 1
         return "⌥⌘\(index)"
@@ -299,13 +289,21 @@ struct ClusterDashboardView: View {
             ClusterToolbarSubtitle(session: session)
         }
         .dashboardInspector(isPresented: inspectorPresented) {
-            JobInspector(
-                session: session,
-                dashboard: dashboard,
-                jobID: dashboard.selectedJobID,
-                actions: jobActions,
-                isSampling: samplingBinding
-            )
+            if dashboard.selectedTab == .capacity {
+                NodeInspector(
+                    session: session,
+                    nodeName: dashboard.selectedNodeName,
+                    onOpenJob: openJob
+                )
+            } else {
+                JobInspector(
+                    session: session,
+                    dashboard: dashboard,
+                    jobID: dashboard.selectedJobID,
+                    actions: jobActions,
+                    isSampling: samplingBinding
+                )
+            }
         }
         .toolbar {
             clusterToolbar(presentation)
@@ -322,10 +320,11 @@ struct ClusterDashboardView: View {
 
     // MARK: Inspector and job actions
 
-    /// The inspector belongs to the Jobs page; elsewhere it is hidden, and
-    /// the user's choice waits for the next visit.
+    /// The inspector belongs to the Jobs page (a job) and Capacity (a
+    /// node); elsewhere it is hidden, and the user's choice waits for the
+    /// next visit.
     private var hostsInspector: Bool {
-        showsTabs && dashboard.selectedTab == .jobs && session.snapshot != nil
+        showsTabs && (dashboard.selectedTab == .jobs || dashboard.selectedTab == .capacity) && session.snapshot != nil
     }
 
     private var inspectorPresented: Binding<Bool> {
@@ -363,11 +362,7 @@ struct ClusterDashboardView: View {
         switch dashboard.selectedTab {
         case .jobs:
             JobsTabActions(filter: $dashboard.jobFilter, window: $trendWindow, compact: compact)
-        case .partitions:
-            DetailsToggleButton(showDetails: $dashboard.partitionsShowDetails)
-        case .nodes:
-            DetailsToggleButton(showDetails: $dashboard.nodesShowDetails)
-        case .trends, .storage:
+        case .capacity, .storage:
             TrendWindowPicker(window: $trendWindow, isMenu: compact)
         case .files:
             FilesTabActions(
@@ -426,6 +421,23 @@ struct ClusterDashboardView: View {
                     }
                 }
             )
+        case .capacity where session.snapshot != nil:
+            // Capacity scrolls itself, like Jobs.
+            if let snapshot = session.snapshot {
+                CapacityDashboard(
+                    profile: session.profile,
+                    snapshot: snapshot,
+                    fleet: session.gpuFleet,
+                    history: session.history,
+                    trendWindow: trendWindow,
+                    dashboard: dashboard,
+                    onOpenNode: {
+                        withAnimation(AppMotion.ease) {
+                            inspector.isPresented = true
+                        }
+                    }
+                )
+            }
         default:
             if session.snapshot == nil {
                 EmptyStateView(
@@ -455,35 +467,9 @@ struct ClusterDashboardView: View {
         case .jobs:
             // Rendered by `tabArea` (outside the shared ScrollView).
             EmptyView()
-        case .partitions:
-            PartitionsDashboard(
-                profile: session.profile,
-                partitions: session.snapshot?.partitions ?? [],
-                // Counts by unique node: AIRE's teaching nodes also sit in
-                // `nodes`, so summed sinfo rows would count them twice.
-                nodes: session.snapshot?.nodes ?? [],
-                showDetails: $dashboard.partitionsShowDetails
-            )
-        case .nodes:
-            NodesDashboard(
-                profile: session.profile,
-                nodes: session.snapshot?.nodes ?? [],
-                jobs: session.snapshot?.jobs ?? [],
-                filter: $dashboard.nodesFilter,
-                showDetails: $dashboard.nodesShowDetails,
-                onOpenShell: openShell
-            )
-        case .trends:
-            TrendsDashboard(
-                profile: session.profile,
-                history: session.history,
-                // Per-model capacity signal (an idle L40 is no help to an
-                // H200 job) and the model names on the GPU cards.
-                gpuFleet: session.gpuFleet,
-                // The Storage tab's tone: space, file count, over quota.
-                storage: session.snapshot?.sortedStorage ?? [],
-                isPaused: session.isPaused
-            )
+        case .capacity:
+            // Rendered by `tabArea` (outside the shared ScrollView).
+            EmptyView()
         case .storage:
             StorageDashboard(
                 profile: session.profile,
@@ -513,7 +499,7 @@ struct ClusterDashboardView: View {
             }
             let unavailable = snapshot.nodes.filter { !$0.stateInfo.isAvailable }.count
             if unavailable > 0 {
-                badges[.nodes] = DashboardTabBadge(
+                badges[.capacity] = DashboardTabBadge(
                     text: "\(unavailable)",
                     systemImage: "exclamationmark.triangle",
                     tone: .unavailable,
@@ -546,6 +532,16 @@ struct ClusterDashboardView: View {
     }
 
     // MARK: Cross-tab actions
+
+    /// A job of mine on a node (the node inspector): the Jobs page with
+    /// the job selected, the inspector staying open on it.
+    private func openJob(_ jobID: String) {
+        dashboard.selectJob(jobID, in: session.snapshot?.jobs ?? [])
+        withAnimation(AppMotion.spring) {
+            dashboard.selectedTab = .jobs
+        }
+        inspector.isPresented = true
+    }
 
     private func openShell() {
         withAnimation(AppMotion.spring) {
