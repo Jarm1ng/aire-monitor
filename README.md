@@ -68,17 +68,17 @@ Sampling is on by default. The **Sample usage** switch in the inspector's Usage 
 
 Every job also has a live `tail -F` of its output, a shortcut to its working directory in **Files**, and **Cancel job**, which always asks first.
 
-### Nodes and trends
+### Capacity
 
 <img src="docs/images/nodes-dark.png" alt="Calder's nodes: the GPU fleet by model and a card per node with its GPUs, CPU and memory">
 
-**Nodes** shows the GPU fleet per model, a heatmap, and every node's GPUs, CPUs and memory. Nodes running your jobs are marked. Down, drained and unresponsive nodes are counted apart, never as idle.
+**Capacity** says what can start now on each partition (its state, walltime limit, idle GPUs per model and idle cores, and whether it is Slurm's default, flagged when it cannot start jobs), shows the GPU pools with their recent idle history, every node on a map (or as a list) with the ones running your jobs ringed, and the nodes that accept no work with Slurm's reason. Click a node for its GPUs, CPUs, memory and your jobs there. Down, drained and unresponsive nodes are counted apart, never as idle.
 
 <img src="docs/images/trends-dark.png" alt="AIRE's trends: idle GPUs, GPU allocation, queue pressure, unavailable nodes and storage">
 
-**Trends** charts idle GPUs, GPU allocation, unavailable GPU nodes and storage in a 1, 6 or 24-hour window; the queue's own history is on the Jobs page. The app keeps the last hour at the 10-second cadence and one point a minute before that, back 24 hours: about 1,740 points per cluster.
+The charts sit beside what they describe, on a 1, 6 or 24-hour window: the queue on Jobs, idle GPUs and unavailable GPU nodes on Capacity, each space's usage on Storage. The app keeps the last hour at the 10-second cadence and one point a minute before that, back 24 hours: about 1,740 points per cluster.
 
-Also per cluster: **Partitions** (capacity, walltime limits, and which partition is Slurm's default, flagged when it cannot start jobs), **Storage** (home, scratch and flash against your quotas, file counts included), **Files** (preview, upload, download, rename, folder sizes, and delete to a Trash you can restore from) and **Terminal**.
+Also per cluster: **Storage** (home, scratch and flash against your quotas, file counts included), **Files** (preview, upload, download, rename, folder sizes, and delete to a Trash you can restore from) and **Terminal**.
 
 ### Sessions that keep up with a laptop
 
@@ -126,13 +126,12 @@ The **desktop widget** is a compact always-on-desktop panel with one row per clu
 | View | What it shows |
 |---|---|
 | **Overview** | What needs attention first, one row each with the button that fixes it: storage over quota or 90 % full, held jobs or jobs that can never start, a GPU model with no usable node, a cluster that is not refreshing. Then your jobs from every cluster in one list, running jobs that end soonest first. Then one block per cluster: its state, your jobs, idle GPUs per model, idle CPU cores, unavailable nodes and the fullest storage space, each opening its page |
-| **Toolbar and tabs** | The cluster's name, its login node and how fresh the data is; idle GPUs per model (`6 of 84 L40S idle`), connection state, **Refresh**, and a **⋯** menu: Pause Monitoring, Reconnect…, Disconnect…, Turn Off. One row of tabs under it, with counts on them (jobs, unavailable nodes, storage at 75 % or more, open terminals) and the page's own buttons at its end |
+| **Toolbar and tabs** | The cluster's name, its login node and how fresh the data is; idle GPUs per model (`6 of 84 L40S idle`), connection state, **Refresh**, and a **⋯** menu: Pause Monitoring, Reconnect…, Disconnect…, Turn Off. One row of tabs under it, with counts on them (jobs, unavailable nodes on Capacity, storage at 75 % or more, open terminals) and the page's own buttons at its end |
 | **Banner** | One line under the tabs when a cluster is not updating, worded by what fixes it: a setup problem on this Mac, Slurm trouble over a live session, or no connection, with the one action that helps. **Details** says what it means and shows the raw output and how many refreshes in a row failed |
 | **Jobs** | A summary line, the queue's recent history and one sortable, filterable list of your jobs (running, then pending); the inspector shows a job's details and usage, a live `tail -F`, the working directory, and a confirmed **Cancel job** |
 | **Session bar** | At the bottom of the sidebar: the account, each session's age, what happened when a session dropped, automatic sign-in, **Connect**; its menu has **Renew All Sessions…**. Sharing and automatic sign-in are set in Settings > Sessions |
-| **Partitions / Nodes** | Partition capacity and walltime limits, Slurm's default partition (a warning when none of its nodes accepts work, so a job without `--partition` would wait), the GPU fleet and heatmap, node health (down, drained, not responding) |
-| **Trends** | Idle GPUs, GPU allocation, unavailable GPU nodes and storage in a 1, 6 or 24-hour window (24 hours kept, one point a minute beyond the last hour) |
-| **Storage** | Home, scratch and flash against your quota, including file-count limits |
+| **Capacity** | What each partition can start now (state, walltime limit, idle GPUs per model, idle cores, usable nodes; Slurm's default partition flagged when none of its nodes accepts work), the GPU pools with their idle history, every node on a map or in a list (yours ringed), and the unavailable nodes with their reasons |
+| **Storage** | Home, scratch and flash against your quota with their usage history, including file-count limits |
 | **Files** | Remote file browser: preview, upload, download, rename, folder size, delete to a restorable Trash |
 | **Terminal** | Up to six shells per cluster on its login node, with quick commands (`squeue --me`, `sinfo`, quota, GPU nodes). Terminal and Files work as soon as the session is up, before the first snapshot |
 | **Menu bar** | "7 running" (or idle GPUs, or the icon alone), a "!" only when something needs you, and a native menu with every cluster's jobs, GPUs and warnings |
