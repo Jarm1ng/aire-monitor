@@ -142,7 +142,7 @@ struct JobUsageCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard()
+        .groupSurface()
         .accessibilityElement(children: .combine)
     }
 

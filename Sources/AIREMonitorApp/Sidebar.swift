@@ -139,7 +139,7 @@ struct ConnectionSidebar: View {
                     ClusterTitle(profile: session.profile, font: .callout.weight(.semibold))
                     ErrorBox(message: session.errorMessage ?? "")
                 }
-                .dashboardCard(accent: .red)
+                .groupSurface()
             }
         }
     }
@@ -183,7 +183,7 @@ struct ConnectionSidebar: View {
             .controlSize(.small)
             .help("Show the sign-in form: route, account, Duo option and hosts")
         }
-        .dashboardCard()
+        .groupSurface()
         .accessibilityElement(children: .contain)
     }
 
@@ -305,7 +305,7 @@ struct ConnectionSidebar: View {
             }
         }
         .font(.callout)
-        .dashboardCard()
+        .groupSurface()
     }
 
     /// The picker never writes the route straight to the model: switching
@@ -520,7 +520,7 @@ struct ConnectionSidebar: View {
             }
         }
         .font(.callout)
-        .dashboardCard()
+        .groupSurface()
     }
 
     // MARK: Saved password
@@ -543,9 +543,8 @@ struct ConnectionSidebar: View {
             }
             .controlSize(.small)
         }
-        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .groupSurface(padding: 10)
     }
 
     /// What an empty password field will do: use the saved password, or
@@ -828,7 +827,7 @@ private struct LoginProgressBanner: View {
             .accessibilityLabel("Cancel \(session.displayName) sign-in")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard(padding: 12, accent: .orange)
+        .groupSurface(padding: 12)
     }
 
     private var hint: String {
@@ -925,7 +924,7 @@ private struct ClusterSessionPanel: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .dashboardCard(accent: presentation.tint)
+        .groupSurface()
         .animation(AppTheme.smoothEase, value: session.errorMessage)
     }
 }
@@ -947,12 +946,7 @@ private struct ErrorBox: View {
                 .padding(.trailing, onDismiss == nil ? 0 : 18)
         }
         .frame(minHeight: 60, maxHeight: 180)
-        .padding(8)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.red.opacity(0.18), lineWidth: 1)
-        )
+        .groupSurface(padding: 8)
         .overlay(alignment: .topTrailing) {
             if let onDismiss {
                 Button(action: onDismiss) {

@@ -461,22 +461,14 @@ struct StatusStripView: View {
                 }
                 .frame(maxHeight: 160)
                 .fixedSize(horizontal: false, vertical: true)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(content.tone.color.opacity(0.18), lineWidth: 1)
-                )
+                .groupSurface(padding: 0)
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .accessibilityLabel("\(clusterName) status details")
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(content.tone.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(content.tone.color.opacity(0.28), lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(clusterName) status")
     }

@@ -575,7 +575,7 @@ struct TimeTrendCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         }
-        .dashboardCard(accent: color)
+        .groupSurface()
         .help(help ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)

@@ -430,7 +430,7 @@ struct FilesDashboard: View {
                 beginTrash(files.selectedEntries)
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .dashboardCard(padding: 8, accent: .orange)
+            .groupSurface(padding: 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1246,11 +1246,7 @@ private struct FilesBanner: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(color.opacity(0.25), lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .transition(.opacity.combined(with: .move(edge: .top)))
         .accessibilityElement(children: .contain)
     }
@@ -1336,6 +1332,7 @@ private struct NameEntrySheet: View {
         .padding(18)
         .frame(width: 380)
         .background(DashboardBackdrop())
+        .pageRoot()
     }
 
     private func submit() {
@@ -1412,7 +1409,7 @@ private struct FilesHero: View {
             }
             .padding(28)
             .frame(maxWidth: 520)
-            .dashboardCard(padding: 24, accent: .orange)
+            .groupSurface(padding: 24)
 
             Spacer(minLength: 16)
         }

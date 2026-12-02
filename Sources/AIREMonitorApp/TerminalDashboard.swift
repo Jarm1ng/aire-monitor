@@ -228,8 +228,8 @@ private struct TerminalSessionPane: View {
                 statusBar(bar)
             }
         }
-        // Terminals want space: minimal padding, but still glass chrome.
-        .dashboardCard(padding: 8, accent: accent)
+        // Terminals want space: minimal padding around the terminal.
+        .groupSurface(padding: 8)
         .animation(AppTheme.smoothEase, value: session.status)
         .animation(AppTheme.smoothEase, value: session.isConnectionStalled)
     }
@@ -289,8 +289,7 @@ private struct TerminalSessionPane: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(presentation.tone.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(AppTheme.border, lineWidth: 1))
+        .groupSurface(padding: 0)
         .help(presentation.help)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
         // .contain (not .combine) keeps the button its own element, so
@@ -436,12 +435,7 @@ private struct SessionLimitBanner: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("Dismiss")
         }
-        .padding(10)
-        .background(StatusTone.warning.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(StatusTone.warning.color.opacity(0.25), lineWidth: 1)
-        )
+        .groupSurface(padding: 10)
         .accessibilityElement(children: .contain)
     }
 }
@@ -602,7 +596,7 @@ private struct TerminalHero: View {
             }
             .padding(28)
             .frame(maxWidth: 520)
-            .dashboardCard(padding: 24, accent: accent)
+            .groupSurface(padding: 24)
 
             Spacer(minLength: 16)
         }

@@ -613,7 +613,7 @@ private struct FirstSnapshotPlaceholder: View {
         }
         .padding(28)
         .frame(maxWidth: 520)
-        .dashboardCard(padding: 20, accent: session.profile.accent.color)
+        .groupSurface(padding: 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -831,7 +831,7 @@ struct ConnectHeroView: View {
             }
             .padding(28)
             .frame(maxWidth: 560)
-            .dashboardCard(padding: 24, accent: session.profile.accent.color)
+            .groupSurface(padding: 24)
 
             Spacer(minLength: 24)
         }

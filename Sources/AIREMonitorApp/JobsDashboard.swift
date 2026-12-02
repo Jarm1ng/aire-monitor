@@ -573,11 +573,7 @@ struct JobPulsePanel: View {
                         .font(.caption)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(AppTheme.border, lineWidth: 1)
-                        )
+                        .groupSurface(padding: 0)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Partition \(item.name)\(item.isGPU ? ", GPU" : "")")
                         .accessibilityValue(pluralized(item.count, "job"))
@@ -586,7 +582,7 @@ struct JobPulsePanel: View {
             }
             .frame(maxWidth: 330)
         }
-        .dashboardCard(accent: .blue)
+        .groupSurface()
     }
 
     private func partitionIcon(name: String, isGPU: Bool) -> String {
@@ -606,7 +602,6 @@ struct JobPulsePanel: View {
 /// that opens the sheet.
 struct JobCard: View, Equatable {
     let row: JobRow
-    @State private var isHovered = false
 
     nonisolated static func == (lhs: JobCard, rhs: JobCard) -> Bool {
         lhs.row == rhs.row
@@ -693,36 +688,11 @@ struct JobCard: View, Equatable {
         // GPU jobs carry an extra "GPUs" row; filling the grid row keeps
         // CPU-job cards beside them the same height instead of centred.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(12)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(.regularMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(accent.opacity(isHovered ? 0.11 : 0.08))
-                }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(accent.opacity(isHovered ? 0.34 : 0.22), lineWidth: 1)
-        )
-        .overlay(alignment: .top) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(accent.opacity(0.70))
-                .frame(height: isHovered ? 4 : 3)
-                .padding(.horizontal, 10)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .shadow(color: Color.black.opacity(isHovered ? 0.10 : 0.04), radius: isHovered ? 12 : 6, x: 0, y: isHovered ? 6 : 2)
-        .scaleEffect(isHovered ? 1.01 : 1)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { hovering in
-            // Visual hover state only: pushing NSCursor here leaks a stuck
-            // pointing hand when the hovered card is removed by a refresh,
-            // because SwiftUI never delivers the terminal onHover(false).
-            isHovered = hovering
-        }
-        .animation(AppTheme.softSpring, value: isHovered)
+        // Hover is the group's 5 % fill only. No NSCursor push: it leaks a
+        // stuck pointing hand when the hovered card is removed by a
+        // refresh, because SwiftUI never delivers the terminal
+        // onHover(false).
+        .groupSurface(isInteractive: true)
         .animation(AppTheme.smoothEase, value: job.state)
     }
 
@@ -922,6 +892,7 @@ struct JobDetailView: View {
         }
         .padding(18)
         .background(DashboardBackdrop())
+        .pageRoot()
         .frame(
             minWidth: 620,
             idealWidth: 720,
@@ -993,12 +964,7 @@ struct JobDetailView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 10)
         .accessibilityElement(children: .combine)
     }
 
@@ -1238,7 +1204,7 @@ struct DetailMetric: View {
                 .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard(accent: accent)
+        .groupSurface()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(value.isEmpty ? "not available" : value)
@@ -1266,7 +1232,7 @@ struct DetailSection<Content: View>: View {
             }
             content
         }
-        .dashboardCard(accent: AppTheme.gpu)
+        .groupSurface()
     }
 }
 

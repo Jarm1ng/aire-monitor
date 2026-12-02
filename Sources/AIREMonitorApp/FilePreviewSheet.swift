@@ -51,6 +51,7 @@ struct FilePreviewSheet: View {
         }
         .padding(18)
         .background(DashboardBackdrop())
+        .pageRoot()
         .frame(minWidth: 640, idealWidth: 780, minHeight: 440, idealHeight: 600)
     }
 
@@ -166,12 +167,8 @@ struct FilePreviewSheet: View {
                     PlainTextPreview(text: preview.text, scrollToEnd: preview.fromEnd)
                 }
             }
-            .background(AppTheme.mutedFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(AppTheme.border, lineWidth: 1)
-            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .groupSurface(padding: 0)
 
         case .binary(let mimeType):
             previewCard(
@@ -204,7 +201,7 @@ struct FilePreviewSheet: View {
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .dashboardCard(padding: 20, accent: .secondary)
+        .groupSurface(padding: 20)
         .accessibilityElement(children: .combine)
     }
 

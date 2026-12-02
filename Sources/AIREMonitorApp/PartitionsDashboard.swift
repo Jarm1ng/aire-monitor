@@ -517,7 +517,7 @@ struct PartitionPortfolioPanel: View {
             }
             .frame(width: 190, alignment: .leading)
         }
-        .dashboardCard(accent: .purple)
+        .groupSurface()
     }
 
     private func classChip(_ label: String, names: [String], role: PartitionRole) -> some View {
@@ -580,12 +580,7 @@ struct PartitionPortfolioRow: View {
                 PartitionStateBar(rows: group.sortedRows)
             }
         }
-        .padding(8)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(group.accent.opacity(0.16), lineWidth: 1)
-        )
+        .groupSurface(padding: 8)
         .animation(AppTheme.smoothEase, value: group.totalNodes)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Partition \(group.name), \(group.role.title)")
@@ -718,7 +713,7 @@ struct PartitionCard: View {
         // Fill the grid row so cards beside a taller one keep a common top
         // and bottom edge.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dashboardCard(accent: group.accent)
+        .groupSurface()
         .overlay(alignment: .top) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(group.accent.opacity(0.70))

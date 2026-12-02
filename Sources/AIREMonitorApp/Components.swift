@@ -95,7 +95,7 @@ struct PageHeader<Trailing: View>: View {
             trailing
                 .fixedSize()
         }
-        .dashboardCard(padding: 12, accent: accent)
+        .groupSurface(padding: 12)
     }
 }
 
@@ -449,7 +449,7 @@ struct MetricView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard(accent: accent)
+        .groupSurface()
         .help(help ?? subtitle ?? "")
         .animation(AppTheme.softSpring, value: value)
         .accessibilityElement(children: .ignore)
@@ -486,7 +486,7 @@ struct InsightCard: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard(accent: color)
+        .groupSurface()
         .help(helpText ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
@@ -619,7 +619,7 @@ struct EmptyVisual: View {
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, minHeight: 150)
-        .dashboardCard(padding: 20, accent: .secondary)
+        .groupSurface(padding: 20)
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
         .accessibilityElement(children: .combine)
     }

@@ -149,7 +149,7 @@ struct OverviewDashboard: View {
                             : "")
                     }
                 }
-                .dashboardCard(padding: 6, accent: .blue)
+                .groupSurface(padding: 6)
             }
         }
     }
@@ -192,7 +192,7 @@ private struct OverviewNotice: View {
             }
             Spacer(minLength: 0)
         }
-        .dashboardCard(padding: 14, accent: .secondary)
+        .groupSurface(padding: 14)
         .accessibilityElement(children: .combine)
     }
 }
@@ -227,7 +227,7 @@ private struct OverviewAttentionPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCard(accent: .orange)
+        .groupSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Needs attention")
     }
@@ -311,7 +311,7 @@ struct ClusterOverviewCard: View {
             footer(presentation, showsFigures: snapshot != nil, accent: accent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dashboardCard(padding: 16, accent: accent)
+        .groupSurface(padding: 16)
         .animation(AppTheme.smoothEase, value: presentation.phase)
         .animation(AppTheme.smoothEase, value: session.snapshot == nil)
         .accessibilityElement(children: .contain)
@@ -581,11 +581,7 @@ private struct OverviewCardPlaceholder<Action: View>: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
     }
 }
@@ -762,12 +758,7 @@ private struct OverviewClusterFigures: View {
                 }
             }
         }
-        .padding(10)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 10)
     }
 }
 
@@ -862,11 +853,7 @@ private struct OverviewGPUPoolsTile: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Idle GPUs by model")
     }
@@ -938,9 +925,8 @@ struct GPUPoolMeter: View {
     }
 }
 
-/// Compact metric used inside a cluster card. MetricView carries its own
-/// glass card, which would nest card-in-card here, so this uses the lighter
-/// thin-material tile the job pulse panel uses.
+/// Compact metric inside a cluster card: a group, so inside the card it
+/// draws no chrome of its own.
 private struct OverviewStatTile<Accessory: View>: View {
     let title: String
     let systemImage: String
@@ -1009,11 +995,7 @@ private struct OverviewStatTile<Accessory: View>: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
+        .groupSurface(padding: 0)
         .animation(AppTheme.softSpring, value: value)
         .help(help ?? "")
         .accessibilityElement(children: .ignore)
@@ -1434,8 +1416,8 @@ private struct OverviewJobCompactRow: View {
     }
 }
 
-/// Clickable wrapper shared by both row layouts: hover tint in the job's
-/// cluster color, a context menu, and one combined accessibility element.
+/// Clickable wrapper shared by both row layouts: the hover fill, a context
+/// menu, and one combined accessibility element.
 private struct OverviewJobRowButton<Content: View>: View {
     let entry: OverviewJobEntry
     let onOpen: @MainActor (OverviewJobEntry) -> Void
@@ -1449,8 +1431,8 @@ private struct OverviewJobRowButton<Content: View>: View {
         } label: {
             content
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(entry.profile.accent.color.opacity(isHovered ? 0.10 : 0))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? AppColor.hoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
         }

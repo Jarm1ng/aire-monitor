@@ -26,6 +26,7 @@ struct TrashSheet: View {
         .padding(18)
         .frame(minWidth: 680, idealWidth: 760, minHeight: 480, idealHeight: 620)
         .background(DashboardBackdrop())
+        .pageRoot()
         .onAppear {
             trash.load()
         }
@@ -109,11 +110,7 @@ struct TrashSheet: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("Dismiss message")
         }
-        .padding(10)
-        .background(
-            (trash.messageIsError ? Color.red : Color.green).opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
+        .groupSurface(padding: 10)
     }
 
     // MARK: Content
@@ -355,7 +352,7 @@ private struct TrashRunCard: View {
             }
             .padding(.leading, 24)
         }
-        .dashboardCard(padding: 12, accent: run.location == .home ? .orange : .red)
+        .groupSurface(padding: 12)
         .accessibilityElement(children: .contain)
     }
 

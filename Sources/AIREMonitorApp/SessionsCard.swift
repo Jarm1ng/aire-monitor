@@ -100,7 +100,7 @@ struct SessionsCard: View {
             }
         }
         .font(.callout)
-        .dashboardCard()
+        .groupSurface()
     }
 
     @Environment(\.colorScheme) private var colorScheme

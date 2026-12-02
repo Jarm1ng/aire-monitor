@@ -703,7 +703,7 @@ struct GPUFleetPanel: View {
             }
             .frame(minWidth: 200, idealWidth: 310, maxWidth: 310)
         }
-        .dashboardCard(accent: AppTheme.gpu)
+        .groupSurface()
         .animation(AppTheme.smoothEase, value: fleet)
     }
 
@@ -1234,7 +1234,7 @@ struct GPUNodeCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .nodeCardChrome(highlighted: hasUserJob, tint: cardTint(slots))
+        .nodeCardChrome(highlighted: hasUserJob)
         .animation(AppTheme.smoothEase, value: node)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(model) node \(node.node)")
@@ -1272,16 +1272,6 @@ struct GPUNodeCard: View {
             }
             .help("Free memory as the operating system reports it (scontrol FreeMem). This cluster does not track allocated memory, so this is not a guarantee of what a job can request.")
         }
-    }
-
-    private func cardTint(_ slots: [GPUSlotKind]) -> Color {
-        if !node.stateInfo.isAvailable {
-            return Color.gray.opacity(0.12)
-        }
-        if slots.contains(.idle) {
-            return AppTheme.panelBackground
-        }
-        return AppTheme.gpu.opacity(0.08)
     }
 }
 
@@ -1346,7 +1336,7 @@ struct GeneralNodeCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .nodeCardChrome(highlighted: hasUserJob, tint: cardTint)
+        .nodeCardChrome(highlighted: hasUserJob)
         .animation(AppTheme.smoothEase, value: cpuRatio)
         .animation(AppTheme.smoothEase, value: node.state)
         .accessibilityElement(children: .combine)
@@ -1395,43 +1385,27 @@ struct GeneralNodeCard: View {
     private var accentColor: Color {
         partitionRoleAccent(style)
     }
-
-    private var cardTint: Color {
-        if !node.stateInfo.isAvailable {
-            return Color.gray.opacity(0.12)
-        }
-        return accentColor.opacity(0.08)
-    }
 }
 
-/// Shared chrome for node cards: material fill, tint, and the purple
-/// "your job" highlight ring. Node cards are informational, so they do
-/// not lift or scale on hover.
+/// Node cards are groups; a node running one of your jobs carries the
+/// "yours" ring in the system accent colour. Informational: no hover.
 private struct NodeCardChrome: ViewModifier {
     let highlighted: Bool
-    let tint: Color
 
     func body(content: Content) -> some View {
         content
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(.regularMaterial)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(tint)
-                    }
+            .groupSurface(padding: 0)
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(AppColor.yours, lineWidth: 1.5)
+                }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(highlighted ? Color.purple.opacity(0.55) : AppTheme.border, lineWidth: highlighted ? 1.5 : 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
     }
 }
 
 private extension View {
-    func nodeCardChrome(highlighted: Bool, tint: Color) -> some View {
-        modifier(NodeCardChrome(highlighted: highlighted, tint: tint))
+    func nodeCardChrome(highlighted: Bool) -> some View {
+        modifier(NodeCardChrome(highlighted: highlighted))
     }
 }

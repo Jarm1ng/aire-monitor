@@ -191,7 +191,7 @@ struct StorageCard: View {
         // Fill the row height StorageColumnsLayout offers, so neighbouring
         // cards line up even when only some have a trend chart or file bar.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dashboardCard(accent: tone == .warning || tone == .critical ? statusColor : .primary)
+        .groupSurface()
         .animation(AppTheme.smoothEase, value: percent)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.label) storage")
@@ -425,12 +425,7 @@ struct StorageStat: View {
                 .minimumScaleFactor(0.72)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(color.opacity(0.14), lineWidth: 1)
-        )
+        .groupSurface(padding: 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(value)
@@ -510,7 +505,7 @@ struct StorageComparison: View {
                 }
             }
         }
-        .dashboardCard(accent: .teal)
+        .groupSurface()
     }
 
     /// "63%", or "95% files" when the file count is the closer limit, so
