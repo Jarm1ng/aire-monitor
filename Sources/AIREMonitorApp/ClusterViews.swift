@@ -520,15 +520,39 @@ struct ClusterSessionMenu: View {
 
 @MainActor
 extension AppModel {
-    /// Selects `jobId` on `id`'s Jobs tab, with its sheet open while the job
-    /// is still in the queue (otherwise just the tab).
+    /// Selects `jobId` on `id`'s Jobs tab and shows it in the inspector
+    /// (the notifications' and the menu bar's job rows). A job that left
+    /// the queue opens the tab with nothing selected.
     func selectJob(_ jobId: String, on id: ClusterID) {
         guard let session = session(for: id) else {
             return
         }
         session.dashboard.selectedTab = .jobs
-        session.dashboard.selectedJob = session.snapshot?.jobs.first { $0.jobId == jobId }
+        let jobs = session.snapshot?.jobs ?? []
+        if jobs.contains(where: { $0.jobId == jobId }) {
+            session.dashboard.selectJob(jobId, in: jobs)
+            inspector.isPresented = true
+        }
         selection = .cluster(id)
+    }
+
+    /// The job's cluster on its Terminal tab, tailing the job's stdout
+    /// over that cluster's session (the overview's job actions).
+    func tailOutput(of job: Job, on id: ClusterID) {
+        guard let session = session(for: id) else {
+            return
+        }
+        selectCluster(id, tab: .terminal)
+        session.terminals.openTail(job: job, settings: session.settings)
+    }
+
+    /// The job's cluster on its Files tab, at the job's working directory.
+    func browseWorkDir(of job: Job, on id: ClusterID) {
+        guard let session = session(for: id), let workDir = job.workDir, !workDir.isEmpty else {
+            return
+        }
+        selectCluster(id, tab: .files)
+        session.files.navigate(to: workDir)
     }
 
     /// Selects `id`, on `tab` when given.
@@ -540,9 +564,14 @@ extension AppModel {
     }
 
     /// `selectJob` and bring the dashboard forward (the menu bar's job rows).
+    /// The window comes first and the job a moment later: an inspector that
+    /// opens on a laid-out window grows a narrow window to fit, one that
+    /// is open from the first layout would squeeze the page instead.
     func showJob(_ jobId: String, on id: ClusterID) {
-        selectJob(jobId, on: id)
         DashboardWindowPresenter.shared.show()
+        DispatchQueue.main.async {
+            self.selectJob(jobId, on: id)
+        }
     }
 
     func showCluster(_ id: ClusterID, tab: DashboardTab? = nil) {

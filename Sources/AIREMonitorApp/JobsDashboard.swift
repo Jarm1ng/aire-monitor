@@ -1,161 +1,105 @@
 import HPCCore
 import SwiftUI
 
-/// One cluster's Jobs tab. Everything here is scoped to `profile`: Slurm job
-/// ids are only unique within one cluster, so the cards, the table and the
-/// cancel action must never mix or mislabel clusters.
+/// One cluster's Jobs page: a summary line, the queue's recent history,
+/// and one list of the jobs (Running, then Pending) with a column header
+/// that sorts. Selecting a job shows it in the inspector. Everything is
+/// scoped to `profile`: Slurm ids are only unique within one cluster.
 struct JobsDashboard: View {
     let profile: ClusterProfile
     let jobs: [Job]
-    // Hoisted into DashboardView so both survive tab switches.
-    @Binding var showDetails: Bool
-    /// The job whose sheet is open. A copy taken when the sheet opened; the
-    /// sheet itself always shows the CURRENT snapshot's version of that job
-    /// (looked up by id), and this copy is only the fallback once the job
-    /// has left the queue.
-    @Binding var selectedJob: Job?
-    /// Wired by DashboardView: switches to the terminal tab and tails stdout.
-    var onTailOutput: (@MainActor (Job) -> Void)? = nil
-    /// Wired by DashboardView: runs `scancel` remotely, throwing on failure.
-    var onCancelJob: (@MainActor (Job) async throws -> Void)? = nil
-    /// Wired by DashboardView: closes the sheet, switches to the Files tab,
-    /// and opens the job's working directory.
-    var onBrowseWorkDir: (@MainActor (Job) -> Void)? = nil
-    /// What running jobs use on their nodes (`ClusterSession.jobUsage`),
-    /// with the recent trend, and the "Sample" switch.
+    /// When the snapshot was taken: a running job's end without Slurm's
+    /// end time is the limit left then.
+    let collectedAt: Date?
+    @ObservedObject var dashboard: ClusterDashboardState
+    /// The cluster's history, for the queue chart.
+    let history: [TrendPoint]
+    let trendWindow: TrendWindow
+    /// The last usage sample per job, and whether sampling is on (the
+    /// Usage column shows only then).
     var usage: [String: JobUsageSummary] = [:]
-    var usageHistory = JobUsageHistory()
-    var isSamplingUsage: Binding<Bool> = .constant(false)
+    var isSampling = false
+    let actions: JobActions
+    /// Show the selected job in the inspector.
+    var onOpen: () -> Void = {}
 
-    /// When the selected job was last present in a snapshot, for the
-    /// "no longer in the queue" banner.
-    @State private var selectedLastSeen: (id: String, at: Date)?
+    @State private var listWidth: CGFloat = 0
 
     var body: some View {
-        // Parsed once per render: state, GPU request and GPU classification
-        // are read many times by the cards, the table and the metrics.
-        let rows = JobRow.rows(for: jobs, profile: profile)
-        let summary = JobQueueSummary(rows: rows)
+        // Built once per render: states, GPU requests and dates are read
+        // many times by the rows, the sort and the summary.
+        let items = JobListItem.items(for: jobs, profile: profile, usage: usage, collectedAt: collectedAt)
+        let sections = JobListSection.sections(items, sort: dashboard.jobSort, filter: dashboard.jobFilter)
+        let layout = JobListLayout(width: listWidth, showsUsage: isSampling, showsCluster: false)
 
-        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            HStack(alignment: .top, spacing: Spacing.group) {
-                MetricView(title: "Running", value: "\(summary.running)", subtitle: summary.runningSubtitle, systemImage: "play.fill", tone: StatusTone.normal.color)
-                MetricView(title: "Pending", value: "\(summary.pending)", subtitle: summary.pendingSubtitle, systemImage: "clock.fill", tone: StatusTone.warning.color, help: summary.pendingHelp)
-                MetricView(title: "GPU jobs", value: "\(summary.gpuJobs)", subtitle: summary.gpuSubtitle, systemImage: "memorychip")
-                MetricView(title: "Total", value: "\(summary.total)", subtitle: summary.totalSubtitle, systemImage: "sum")
-            }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    JobsSummaryLineView(line: JobsSummaryLine(items: items))
+                        .padding(.bottom, Spacing.groupLarge)
+                    QueueHistoryChart(history: history, window: trendWindow)
+                        .padding(.bottom, Spacing.groupLarge)
 
-            if rows.isEmpty {
-                EmptyVisual(
-                    title: "No jobs in the queue",
-                    subtitle: "Jobs you submit on \(profile.displayName) will appear here after the next refresh.",
-                    systemImage: "checkmark.circle"
-                )
-            } else {
-                if summary.running > 0 {
-                    JobUsagePanel(
-                        rows: rows,
-                        usage: usage,
-                        history: usageHistory,
-                        isSampling: isSamplingUsage,
-                        onSelect: { selectedJob = $0 }
-                    )
-                    .transition(.opacity)
-                }
-
-                JobPulsePanel(profile: profile, rows: rows, summary: summary)
-                    .transition(AppMotion.slide(.top))
-
-                // Running first, then waiting, then held: the order every
-                // surface shares (HPCCore `jobDisplayOrder`), with headers so
-                // a long pending queue never buries the running jobs.
-                ForEach(JobGroup.allCases) { group in
-                    let members = rows.filter { $0.group == group }
-                    if !members.isEmpty {
-                        VStack(alignment: .leading, spacing: Spacing.item) {
-                            SectionHeader(title: group.title, subtitle: group.countText(members))
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 340), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
-                                ForEach(members) { row in
-                                    // The card is plain data (Equatable), so
-                                    // SwiftUI skips unchanged cards; the action
-                                    // lives on this wrapper, not in the card.
-                                    Button {
-                                        selectedJob = row.job
-                                    } label: {
-                                        JobCard(row: row)
-                                            .equatable()
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel("Job \(row.job.name), \(row.job.displayJobID)")
-                                    .accessibilityValue(row.accessibilitySummary)
-                                    .accessibilityAddTraits(.isButton)
-                                    .accessibilityHint("Opens job details")
-                                }
+                    if items.isEmpty {
+                        EmptyStateView(content: EmptyStateContent(
+                            systemImage: "checkmark.circle",
+                            title: "No jobs in the queue",
+                            line: "Jobs you submit on \(profile.displayName) appear here after the next refresh."
+                        )) { _ in }
+                        .frame(minHeight: 200)
+                    } else {
+                        Section {
+                            if sections.isEmpty {
+                                Text("No job matches \u{201C}\(dashboard.jobFilter)\u{201D}.")
+                                    .font(AppFont.body)
+                                    .foregroundStyle(AppColor.textSecondary)
+                                    .padding(.horizontal, JobListColumn.rowInset)
+                                    .padding(.vertical, Spacing.group)
                             }
+                            JobListRows(
+                                sections: sections,
+                                layout: layout,
+                                selection: selection,
+                                cancelStatus: { dashboard.cancelStatus[$0.job.jobId] },
+                                onOpen: { _ in onOpen() },
+                                onKeyboardMove: { id in
+                                    withAnimation(AppMotion.ease) {
+                                        proxy.scrollTo(id)
+                                    }
+                                },
+                                menu: { item in
+                                    JobRowMenu(item: item, actions: actions)
+                                }
+                            )
+                        } header: {
+                            JobListHeaderRow(layout: layout, sort: $dashboard.jobSort)
+                                .background(AppColor.windowBackground)
                         }
                     }
                 }
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: JobListWidthKey.self, value: geometry.size.width)
+                    }
+                }
+                .padding(.horizontal, Spacing.pageMargin)
+                .padding(.bottom, Spacing.pageMargin)
             }
-
-            if showDetails {
-                SectionHeader(title: "Job details", subtitle: pluralized(rows.count, "row"))
-                JobsTable(rows: rows)
-                    .frame(height: 300)
-                    .transition(AppMotion.slide(.bottom))
+            .onPreferenceChange(JobListWidthKey.self) { width in
+                if abs(width - listWidth) >= 1 {
+                    listWidth = width
+                }
             }
-        }
-        .animation(AppMotion.ease, value: showDetails)
-        .sheet(item: $selectedJob) { selected in
-            // Always the current snapshot's version of the job, so a job that
-            // started or finished while the sheet is open is shown as such.
-            let live = jobs.first { $0.jobId == selected.jobId }
-            let job = live ?? selected
-            JobDetailView(
-                profile: profile,
-                job: job,
-                isGone: live == nil,
-                lastSeen: selectedLastSeen?.id == selected.jobId ? selectedLastSeen?.at : nil,
-                runningSiblings: Self.runningSiblings(of: job, in: jobs),
-                usage: usage[job.jobId],
-                usageSeries: usageHistory.series(for: job.jobId),
-                isSamplingUsage: isSamplingUsage.wrappedValue,
-                onTailOutput: onTailOutput,
-                onCancelJob: onCancelJob,
-                onBrowseWorkDir: onBrowseWorkDir
-            )
-        }
-        .onAppear {
-            noteSelectionSeen(in: jobs)
-        }
-        .onChange(of: selectedJob?.jobId) {
-            noteSelectionSeen(in: jobs)
-        }
-        .onChange(of: jobs) { _, newJobs in
-            syncSelection(with: newJobs)
         }
     }
 
-    /// Keeps the stored copy in step with the queue while the job is still
-    /// listed (same id, so the sheet updates in place rather than
-    /// re-presenting); once it vanishes the copy is the last-seen state.
-    private func syncSelection(with newJobs: [Job]) {
-        guard let selected = selectedJob else {
-            return
-        }
-        if let live = newJobs.first(where: { $0.jobId == selected.jobId }) {
-            if live != selected {
-                selectedJob = live
-            }
-            selectedLastSeen = (selected.jobId, Date())
-        }
-    }
-
-    private func noteSelectionSeen(in jobs: [Job]) {
-        guard let selected = selectedJob, jobs.contains(where: { $0.jobId == selected.jobId }) else {
-            return
-        }
-        selectedLastSeen = (selected.jobId, Date())
+    /// The list's selection as the dashboard keeps it (a Slurm id), as the
+    /// rows tag it (cluster and id).
+    private var selection: Binding<JobReference?> {
+        Binding(
+            get: { dashboard.selectedJobID.map { JobReference(clusterID: profile.id, jobID: $0) } },
+            set: { dashboard.selectJob($0?.jobID, in: jobs) }
+        )
     }
 
     /// Running tasks of the same job array, named in the cancel dialog of
@@ -179,35 +123,122 @@ struct JobsDashboard: View {
     }
 }
 
-// MARK: - Row model
-
-/// Sections of the Jobs grid, in display order.
-enum JobGroup: Int, CaseIterable, Identifiable {
-    case running
-    case waiting
-    case held
-    case other
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .running: return "Running"
-        case .waiting: return "Waiting"
-        case .held: return "Held"
-        case .other: return "Other"
-        }
-    }
-
-    /// "3 jobs", or "2 rows · 61 jobs" when array remainders stand for many.
-    func countText(_ rows: [JobRow]) -> String {
-        let jobs = rows.reduce(0) { $0 + $1.multiplicity }
-        if jobs == rows.count {
-            return pluralized(jobs, "job")
-        }
-        return "\(pluralized(rows.count, "row")) · \(pluralized(jobs, "job"))"
+private struct JobListWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
+
+// MARK: - Summary line
+
+/// Running, Pending (and Held when any), the GPUs the running jobs hold,
+/// and the soonest end: figures in the figure style, labels in caption,
+/// hairlines between. Ticks each 30 s so "in 37 min" keeps moving.
+struct JobsSummaryLineView: View {
+    let line: JobsSummaryLine
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let figures = figures(now: context.date)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: Spacing.groupLarge) {
+                    figureRow(figures)
+                }
+                VStack(alignment: .leading, spacing: Spacing.group) {
+                    HStack(alignment: .top, spacing: Spacing.groupLarge) {
+                        figureRow(Array(figures.prefix(figures.count - 2)))
+                    }
+                    HStack(alignment: .top, spacing: Spacing.groupLarge) {
+                        figureRow(Array(figures.suffix(2)))
+                    }
+                }
+            }
+        }
+    }
+
+    struct Figure: Identifiable {
+        let label: String
+        let value: String
+        var help: String?
+        var id: String { label }
+    }
+
+    private func figures(now: Date) -> [Figure] {
+        var figures = [
+            Figure(label: "Running", value: groupedNumber(line.counts.running), help: "Jobs on nodes now (array tasks counted individually)"),
+            Figure(label: "Pending", value: groupedNumber(line.counts.pending), help: "Waiting for resources, priority or a dependency; held jobs are counted apart")
+        ]
+        if line.counts.held > 0 {
+            figures.append(Figure(label: "Held", value: groupedNumber(line.counts.held), help: "Will not start until released"))
+        }
+        figures.append(Figure(label: line.gpuLabel, value: line.gpuFigure, help: "GPUs your running jobs hold, per model"))
+        figures.append(Figure(
+            label: "Soonest end",
+            value: line.soonestEndFigure(now: now),
+            help: line.soonestEndJobName.map { "\($0) reaches its time limit first" } ?? "No running job with a time limit"
+        ))
+        return figures
+    }
+
+    @ViewBuilder
+    private func figureRow(_ figures: [Figure]) -> some View {
+        ForEach(Array(figures.enumerated()), id: \.element.id) { index, figure in
+            if index > 0 {
+                Divider()
+                    .frame(height: 36)
+            }
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
+                Text(figure.value)
+                    .font(AppFont.figure)
+                    .lineLimit(1)
+                Text(figure.label)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .lineLimit(1)
+            }
+            .fixedSize()
+            .help(figure.help ?? "")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(figure.label)
+            .accessibilityValue(figure.value)
+        }
+    }
+}
+
+// MARK: - Queue history
+
+/// Running and queued jobs over the tab row's window, with its coverage as
+/// a caption. History points record running and queued (pending and held
+/// together).
+struct QueueHistoryChart: View {
+    let history: [TrendPoint]
+    let window: TrendWindow
+
+    var body: some View {
+        let timeline = TrendTimeline.cached(for: history)
+        let slice = timeline.slice(window)
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            TimeTrendChart(
+                series: slice.series { Double($0.runningJobs + $0.pendingJobs) },
+                color: AppColor.yours,
+                compact: true
+            )
+            .equatable()
+            .frame(height: 84)
+            Text("Running and queued jobs · \(slice.coverageCaption(window))")
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(1)
+                .help("Your running and queued jobs on this cluster, held ones included (array tasks counted individually), one point per refresh.")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Queue history")
+        .accessibilityValue(slice.coverageCaption(window))
+    }
+}
+
+// MARK: - Row model
 
 /// One job prepared for display. Built once per render of the Jobs tab, so
 /// cards and the table never re-parse TRES strings or states, and Equatable
@@ -242,16 +273,6 @@ struct JobRow: Identifiable, Equatable, Sendable {
 
     /// GPUs this row holds or asks for (per task × tasks for a remainder).
     var gpuCount: Int { (gpu?.count ?? 0) * multiplicity }
-
-    var group: JobGroup {
-        if state.occupiesNodes {
-            return .running
-        }
-        if state.isPending {
-            return isHeld ? .held : .waiting
-        }
-        return .other
-    }
 
     /// Pill text and colour: Slurm's state, except that a held job reads
     /// "Held" in grey — it will not start however much capacity frees up,
@@ -308,951 +329,6 @@ struct JobRow: Identifiable, Equatable, Sendable {
             parts.append(gpuText)
         }
         return parts.joined(separator: ", ")
-    }
-}
-
-/// Queue totals for the metric row. Array remainders count as the tasks
-/// they stand for, so 59 queued tasks never read as one pending job.
-///
-/// Pending never includes held jobs (HPCCore `JobQueueCounts`, which the
-/// overview, sidebar and menu bar use): a held job will not start however
-/// much capacity frees up, so it is counted and named on its own.
-struct JobQueueSummary: Equatable {
-    var running = 0
-    /// Waiting for capacity, priority or a dependency; held jobs excluded.
-    var pending = 0
-    var held = 0
-    var onDependency = 0
-    var other = 0
-    var total = 0
-    var gpuJobs = 0
-    var queuedArrayTasks = 0
-    /// GPUs held or requested, per GPU model ("H200", or "" for untyped
-    /// requests). Models are never added together.
-    var gpusByModel: [String: Int] = [:]
-
-    init(rows: [JobRow]) {
-        for row in rows {
-            let count = row.multiplicity
-            total += count
-            if row.job.isArrayRemainder {
-                queuedArrayTasks += count
-            }
-            if row.state.occupiesNodes {
-                running += count
-            } else if row.state.isPending {
-                if row.isHeld {
-                    held += count
-                } else {
-                    pending += count
-                    if row.reason?.isDependency == true {
-                        onDependency += count
-                    }
-                }
-            } else {
-                other += count
-            }
-            if row.isGPU {
-                gpuJobs += count
-                if row.gpuCount > 0 {
-                    gpusByModel[row.gpu?.modelDisplayName ?? "", default: 0] += row.gpuCount
-                }
-            }
-        }
-    }
-
-    var runningSubtitle: String {
-        other > 0 ? "\(other) suspended or ending" : "on nodes now"
-    }
-
-    /// "9 on dependency · +2 held": the dependency count is part of the
-    /// pending figure; held jobs are not, hence the "+", so queued work that
-    /// cannot start yet is told apart from jobs waiting for capacity
-    /// without reading as a subset of pending.
-    var pendingSubtitle: String {
-        var parts: [String] = []
-        if onDependency > 0 {
-            parts.append("\(onDependency) on dependency")
-        }
-        if held > 0 {
-            parts.append("+\(held) held")
-        }
-        return parts.isEmpty ? "waiting for a start" : parts.joined(separator: " · ")
-    }
-
-    /// The Pending tile's tooltip: what the figure counts and leaves out.
-    var pendingHelp: String {
-        var text = "\(pluralized(pending, "job")) waiting for resources, priority or a dependency"
-        if held > 0 {
-            text += "; \(pluralized(held, "held job")) on top, which will not start until released"
-        }
-        return text + "."
-    }
-
-    /// "8 GPUs requested", "6 × H200 + 2 × L40 requested".
-    var gpuSubtitle: String {
-        guard !gpusByModel.isEmpty else {
-            return gpuJobs > 0 ? "GPU count not reported" : "none in the queue"
-        }
-        let parts = gpusByModel
-            .sorted { lhs, rhs in lhs.value != rhs.value ? lhs.value > rhs.value : lhs.key < rhs.key }
-            .map { model, count in
-                model.isEmpty ? pluralized(count, "GPU") : "\(count) × \(model)"
-            }
-        return parts.joined(separator: " + ") + " requested"
-    }
-
-    /// Short enough for a quarter of the narrowest detail column; the
-    /// Pending tile beside it already says these tasks are queued.
-    var totalSubtitle: String {
-        queuedArrayTasks > 0 ? "incl. \(pluralized(queuedArrayTasks, "array task"))" : "in the queue"
-    }
-}
-
-// MARK: - Table
-
-struct JobsTable: View {
-    let rows: [JobRow]
-
-    var body: some View {
-        // Row identity is the bare job id, which is only unique because this
-        // table always shows a single cluster's jobs. Rows arrive in the
-        // shared display order (running first).
-        Table(rows) {
-            TableColumn("Job ID") { row in
-                Text(row.job.displayJobID)
-                    .monospacedDigit()
-                    .help(row.job.isArrayRemainder ? "\(pluralized(row.multiplicity, "queued task")) of array \(row.job.jobId)" : row.job.jobId)
-            }
-            TableColumn("Partition") { row in
-                Text(row.job.partition)
-            }
-            TableColumn("Name") { row in
-                Text(row.job.name)
-            }
-            TableColumn("GPUs") { row in
-                Text(row.gpuText ?? missingValuePlaceholder)
-                    .monospacedDigit()
-                    .foregroundStyle(row.isGPU ? Color.primary : AppColor.textSecondary)
-            }
-            TableColumn("State") { row in
-                Text(row.statusText)
-                    .foregroundStyle(row.statusColor)
-                    .help(row.statusHelp)
-            }
-            TableColumn("Elapsed") { row in
-                Text(row.state.occupiesNodes ? elapsedText(row.job.elapsed) : missingValuePlaceholder)
-                    .monospacedDigit()
-                    .help(row.job.elapsed)
-            }
-            TableColumn("Limit") { row in
-                Text(formatSlurmTimeLimit(row.job.timeLimit))
-                    .monospacedDigit()
-                    .help(row.job.timeLimit)
-            }
-            TableColumn("Nodes") { row in
-                Text(row.job.nodes)
-                    .monospacedDigit()
-            }
-            TableColumn("Reason / Nodes") { row in
-                Text(row.reason?.explanation ?? row.nodeListText ?? missingValuePlaceholder)
-                    .help(row.job.reasonOrNodeList)
-            }
-        }
-    }
-}
-
-// MARK: - Queue mix
-
-/// Proportions of the queue and where it runs. Counts live in the metric
-/// row above; this panel only shows the shape (no repeated numbers).
-struct JobPulsePanel: View {
-    let profile: ClusterProfile
-    let rows: [JobRow]
-    let summary: JobQueueSummary
-
-    private var stateSegments: [MeterSegment] {
-        [
-            MeterSegment(id: "Running", value: summary.running, color: .green),
-            MeterSegment(id: "Waiting", value: summary.pending, color: .orange),
-            MeterSegment(id: "Held", value: summary.held, color: .gray),
-            MeterSegment(id: "Other", value: summary.other, color: Color.secondary.opacity(Opacity.dimmed))
-        ]
-    }
-
-    /// Partitions ranked by job count (array tasks counted individually). A
-    /// partition reads as GPU when any of its jobs is a GPU job, so the mix
-    /// agrees with the cards and the GPU tile; other partitions take their
-    /// role icon from the profile.
-    private var topPartitions: [(name: String, count: Int, isGPU: Bool)] {
-        Dictionary(grouping: rows, by: \.job.partition)
-            .map { entry in
-                (
-                    name: entry.key,
-                    count: entry.value.reduce(0) { $0 + $1.multiplicity },
-                    isGPU: entry.value.contains { $0.isGPU }
-                )
-            }
-            .sorted {
-                if $0.count == $1.count {
-                    return $0.name < $1.name
-                }
-                return $0.count > $1.count
-            }
-    }
-
-    var body: some View {
-        let partitions = topPartitions
-        HStack(alignment: .top, spacing: Spacing.groupLarge) {
-            VStack(alignment: .leading, spacing: Spacing.group) {
-                SectionHeader(title: "Queue mix", subtitle: "share of your \(pluralized(summary.total, "job"))")
-                SegmentedMeter(segments: stateSegments, height: MeterSize.primary)
-                    .accessibilityLabel("Queue mix")
-                HStack(spacing: Spacing.group) {
-                    ForEach(stateSegments.filter { $0.value > 0 }) { segment in
-                        HStack(spacing: Spacing.iconToLabel) {
-                            Circle()
-                                .fill(segment.color)
-                                .frame(width: 7, height: 7)
-                            Text(segment.id)
-                        }
-                    }
-                }
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .accessibilityHidden(true)
-            }
-
-            Divider()
-                .frame(height: 76)
-
-            VStack(alignment: .leading, spacing: Spacing.group) {
-                SectionHeader(title: "Partition mix", subtitle: pluralized(partitions.count, "queue"))
-                VStack(spacing: Spacing.item) {
-                    ForEach(Array(partitions.prefix(5)), id: \.name) { item in
-                        HStack(spacing: Spacing.item) {
-                            Image(systemName: partitionIcon(name: item.name, isGPU: item.isGPU))
-                                .foregroundStyle(AppColor.textSecondary)
-                                .accessibilityHidden(true)
-                            Text(item.name)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
-                            Text("\(item.count)")
-                                .monospacedDigit()
-                                .fontWeight(.semibold)
-                        }
-                        .font(AppFont.caption)
-                        .padding(.horizontal, Spacing.group)
-                        .padding(.vertical, Spacing.iconToLabel)
-                        .groupSurface(padding: 0)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Partition \(item.name)\(item.isGPU ? ", GPU" : "")")
-                        .accessibilityValue(pluralized(item.count, "job"))
-                    }
-                }
-            }
-            .frame(maxWidth: 330)
-        }
-        .groupSurface()
-    }
-
-    private func partitionIcon(name: String, isGPU: Bool) -> String {
-        if isGPU {
-            return PartitionRole.gpu.systemImage
-        }
-        // A pending job may list several candidate partitions ("a,b"); the
-        // profile only knows single names, so unknown combos read as CPU.
-        return profile.role(forPartition: name)?.systemImage ?? PartitionRole.cpu.systemImage
-    }
-}
-
-// MARK: - Card
-
-/// A job card. Pure data — no closures — so it is Equatable and SwiftUI
-/// skips it when its row is unchanged; the Jobs grid wraps it in the Button
-/// that opens the sheet.
-struct JobCard: View, Equatable {
-    let row: JobRow
-
-    nonisolated static func == (lhs: JobCard, rhs: JobCard) -> Bool {
-        lhs.row == rhs.row
-    }
-
-    var body: some View {
-        let job = row.job
-        VStack(alignment: .leading, spacing: Spacing.group) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: Spacing.tight) {
-                    HStack(spacing: Spacing.iconToLabel) {
-                        Image(systemName: row.isGPU ? "memorychip" : "terminal")
-                            .font(AppFont.caption.weight(.semibold))
-                            .foregroundStyle(AppColor.textSecondary)
-                        // Middle truncation keeps the end of the name, which
-                        // is what tells pipeline stages apart
-                        // ("sweep-baseli…-fwd" / "…-score").
-                        Text(job.name)
-                            .font(AppFont.bodyEmphasised)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(job.name)
-                    }
-                    HStack(spacing: Spacing.tight) {
-                        Text(job.displayJobID)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if job.isArrayRemainder {
-                            Text("· \(pluralized(row.multiplicity, "task"))")
-                                .fixedSize()
-                        }
-                    }
-                    .font(AppFont.caption.monospacedDigit())
-                    .foregroundStyle(AppColor.textSecondary)
-                }
-                Spacer()
-                StatusCapsule(text: row.statusText, color: row.statusColor, help: row.statusHelp)
-            }
-
-            HStack(spacing: Spacing.group) {
-                Label(job.partition, systemImage: row.isGPU ? "memorychip" : "cpu")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .chipSurface()
-                Label(nodesText, systemImage: "server.rack")
-                    .lineLimit(1)
-                    .chipSurface()
-            }
-            .font(AppFont.caption)
-            .foregroundStyle(AppColor.textSecondary)
-
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                if row.state.occupiesNodes {
-                    valueRow("Elapsed", elapsedText(job.elapsed), help: job.elapsed)
-                } else if row.state.isPending {
-                    // A queued job has no elapsed time; how long it has
-                    // waited, or when backfill expects it to start, says more.
-                    JobWaitRows(job: job)
-                }
-                valueRow("Limit", formatSlurmTimeLimit(job.timeLimit), help: job.timeLimit)
-                if let gpuText = row.gpuText {
-                    HStack {
-                        Text("GPUs")
-                        Spacer()
-                        Text(gpuText)
-                            .monospacedDigit()
-                    }
-                }
-            }
-            .font(AppFont.caption)
-
-            footer
-        }
-        // GPU jobs carry an extra "GPUs" row; filling the grid row keeps
-        // CPU-job cards beside them the same height instead of centred.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Hover is the group's 5 % fill only. No NSCursor push: it leaks a
-        // stuck pointing hand when the hovered card is removed by a
-        // refresh, because SwiftUI never delivers the terminal
-        // onHover(false).
-        .groupSurface(isInteractive: true)
-        .animation(AppMotion.ease, value: job.state)
-    }
-
-    /// "1 node", or "1 node per task" for an array remainder.
-    private var nodesText: String {
-        let count = Int(row.job.nodes.trimmingCharacters(in: .whitespaces))
-        let base = count.map { pluralized($0, "node") } ?? "\(row.job.nodes) nodes"
-        return row.job.isArrayRemainder ? "\(base) per task" : base
-    }
-
-    /// Where it runs, or why it waits — labelled, never a bare "(Priority)".
-    @ViewBuilder
-    private var footer: some View {
-        if let nodes = row.nodeListText {
-            Label(nodes, systemImage: "server.rack")
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help("Running on \(nodes)")
-        } else if let reason = row.reason {
-            Text("Reason: \(reason.explanation)")
-                .font(AppFont.caption)
-                .foregroundStyle(row.isHeld ? Color.primary : AppColor.textSecondary)
-                .lineLimit(2)
-                .help("Slurm reason: \(reason.raw)")
-        }
-    }
-
-    private func valueRow(_ title: String, _ value: String, help: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(value)
-                .monospacedDigit()
-                .help(help)
-        }
-    }
-}
-
-/// "Waiting 2 h 5 min" (since submission) and, when backfill has an
-/// estimate, "Expected start in 40 min". Ticks once a minute on its own so
-/// the age never freezes while monitoring is paused.
-private struct JobWaitRows: View {
-    let job: Job
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                if let submitted = job.submitTime.flatMap(SlurmTimestamp.parse) {
-                    HStack {
-                        Text("Waiting")
-                        Spacer()
-                        Text(slurmDurationText(seconds: max(Int(context.date.timeIntervalSince(submitted)), 0)))
-                            .monospacedDigit()
-                            .help("Submitted \(submitted.formatted(date: .abbreviated, time: .standard))")
-                    }
-                }
-                if let expected = job.startTime.flatMap(SlurmTimestamp.parse), expected > context.date {
-                    HStack {
-                        Text("Expected start")
-                        Spacer()
-                        Text(SlurmTimestamp.distanceText(to: expected, now: context.date))
-                            .monospacedDigit()
-                            .help("Slurm's backfill estimate: \(expected.formatted(date: .abbreviated, time: .standard)). Estimates move as other jobs finish early or new ones arrive.")
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Detail sheet
-
-struct JobDetailView: View {
-    @Environment(\.dismiss) private var dismiss
-    /// The cluster the job lives on. Named on every remote action because the
-    /// same job id can exist on another cluster as a different job.
-    let profile: ClusterProfile
-    /// The current snapshot's version of the job, or its last-seen copy when
-    /// `isGone`.
-    let job: Job
-    /// The job is no longer in the queue (finished, cancelled, or removed):
-    /// show the last-seen state and disable remote actions.
-    var isGone: Bool = false
-    /// When the job was last present in a snapshot.
-    var lastSeen: Date? = nil
-    /// Running tasks of the same array, for a pending remainder's cancel
-    /// dialog; nil when the caller does not know the rest of the queue.
-    var runningSiblings: [Job]? = nil
-    /// The job's latest usage sample and recent trend (running jobs only).
-    var usage: JobUsageSummary? = nil
-    var usageSeries: [JobUsagePoint] = []
-    var isSamplingUsage = false
-    var onTailOutput: (@MainActor (Job) -> Void)? = nil
-    var onCancelJob: (@MainActor (Job) async throws -> Void)? = nil
-    var onBrowseWorkDir: (@MainActor (Job) -> Void)? = nil
-
-    @State private var showCancelConfirmation = false
-    @State private var isCancelling = false
-    @State private var cancelStatus: String?
-    @State private var cancelFailed = false
-
-    /// The job parsed once, with the same state, reason and colour rules as
-    /// its card.
-    private var row: JobRow { JobRow(job: job, profile: profile) }
-
-    var body: some View {
-        let row = self.row
-        let state = row.state
-        VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            header(row)
-
-            if isGone {
-                goneBanner
-            }
-
-            HStack(spacing: Spacing.group) {
-                if state.occupiesNodes {
-                    DetailMetric(title: "Elapsed", value: elapsedText(job.elapsed), systemImage: "timer")
-                } else if job.isArrayRemainder {
-                    DetailMetric(title: "Queued tasks", value: "\(job.taskMultiplicity)", systemImage: "square.stack.3d.down.right")
-                }
-                DetailMetric(title: "Limit", value: formatSlurmTimeLimit(job.timeLimit), systemImage: "hourglass")
-                DetailMetric(title: job.isArrayRemainder ? "Nodes per task" : "Nodes", value: job.nodes, systemImage: "server.rack")
-                DetailMetric(title: job.isArrayRemainder ? "CPUs per task" : "CPUs", value: number(job.numCpus), systemImage: "cpu")
-                if let gpuRequest = row.gpu {
-                    DetailMetric(title: job.isArrayRemainder ? "GPUs per task" : "GPUs", value: gpuRequest.summary, systemImage: "memorychip")
-                }
-            }
-
-            actionsRow(state: state)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.group) {
-                    DetailSection(title: "Timeline", systemImage: "calendar.badge.clock") {
-                        TimestampRow(label: "Submitted", raw: job.submitTime)
-                        if state.isPending {
-                            // For a queued job Slurm's StartTime/EndTime are
-                            // backfill estimates, not facts; hide them when
-                            // Slurm has none.
-                            if job.startTime != nil {
-                                TimestampRow(label: "Expected start", raw: job.startTime, isEstimate: true)
-                            }
-                            if job.endTime != nil {
-                                TimestampRow(label: "Expected end", raw: job.endTime, isEstimate: true)
-                            }
-                        } else {
-                            TimestampRow(label: "Started", raw: job.startTime)
-                            TimestampRow(label: state.occupiesNodes ? "Ends by" : "Ended", raw: job.endTime)
-                        }
-                        DetailRow(label: "Batch host", value: job.batchHost)
-                    }
-
-                    if job.arrayJobID != nil || job.isArrayRemainder {
-                        DetailSection(title: "Job array", systemImage: "square.stack.3d.down.right") {
-                            DetailRow(label: "Array", value: job.arrayJobID.map(String.init) ?? job.jobId)
-                            if job.isArrayRemainder {
-                                DetailRow(label: "Queued tasks", value: queuedTasksText, monospaced: false)
-                                if let runningSiblings {
-                                    DetailRow(
-                                        label: "Running tasks",
-                                        value: runningSiblings.isEmpty ? "none right now" : siblingList(runningSiblings, limit: 8),
-                                        monospaced: false
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if state.occupiesNodes && !isGone && !job.isArrayRemainder {
-                        JobUsageDetailSection(summary: usage, series: usageSeries, isSampling: isSamplingUsage)
-                    }
-
-                    DetailSection(title: "Resources", systemImage: "square.stack.3d.up") {
-                        if let reason = row.reason {
-                            DetailRow(label: "Reason", value: reason.explanation, help: "Slurm reason: \(reason.raw)", monospaced: false)
-                        }
-                        // %R is a node list only for jobs on nodes; for a
-                        // queued job it is the reason shown above.
-                        DetailRow(label: "Node list", value: row.nodeListText)
-                        DetailRow(label: Self.slurmTasksLabel(for: job), value: number(job.numTasks), help: Self.slurmTasksHelp(for: job))
-                        DetailRow(label: "Requested TRES", value: job.reqTres)
-                        DetailRow(label: "Allocated TRES", value: job.allocTres)
-                        DetailRow(label: "TRES per node", value: job.tresPerNode)
-                    }
-
-                    DetailSection(title: "Paths", systemImage: "folder") {
-                        DetailRow(label: "Work directory", value: job.workDir)
-                        DetailRow(label: "Command", value: job.command)
-                        DetailRow(label: outputLabel("Stdout"), value: outputPath(job.stdoutPath), help: outputHelp)
-                        DetailRow(label: outputLabel("Stderr"), value: outputPath(job.stderrPath), help: outputHelp)
-                    }
-                }
-                .padding(.bottom, Spacing.tight)
-            }
-        }
-        .padding(Spacing.pageMargin)
-        .background(DashboardBackdrop())
-        .pageRoot()
-        .frame(
-            minWidth: 620,
-            idealWidth: 720,
-            maxWidth: .infinity,
-            minHeight: 480,
-            idealHeight: 620,
-            maxHeight: .infinity
-        )
-        // Keep the sheet up while scancel is in flight (at most the 30s
-        // command timeout) so its outcome is never silently swallowed.
-        .interactiveDismissDisabled(isCancelling)
-    }
-
-    private func header(_ row: JobRow) -> some View {
-        return HStack(alignment: .top, spacing: Spacing.group) {
-            Image(systemName: row.isGPU ? "memorychip" : "terminal")
-                .font(AppSymbol.placeholder)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(AppColor.textSecondary)
-                .frame(width: 52, height: 52)
-
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(job.name)
-                    .font(AppFont.sectionTitle)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(job.name)
-                HStack(spacing: Spacing.iconToLabel) {
-                    ClusterBadge(profile: profile, size: 16)
-                    Text("\(profile.displayName) • \(job.displayJobID) • \(job.partition)")
-                        .font(AppFont.caption.monospacedDigit())
-                        .foregroundStyle(AppColor.textSecondary)
-                        .textSelection(.enabled)
-                }
-            }
-
-            Spacer()
-            StatusCapsule(
-                text: isGone ? "Gone" : row.statusText,
-                color: isGone ? .gray : row.statusColor,
-                help: isGone ? "No longer in the queue; last state \(job.state)" : row.statusHelp
-            )
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.bordered)
-            .keyboardShortcut(.cancelAction)
-            .disabled(isCancelling)
-            .accessibilityLabel("Close job details")
-        }
-    }
-
-    private var goneBanner: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
-            Image(systemName: "tray")
-                .foregroundStyle(AppColor.textSecondary)
-            VStack(alignment: .leading, spacing: Spacing.hairline) {
-                Text("No longer in the queue")
-                    .font(AppFont.bodyEmphasised)
-                Text(goneDetail)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .groupSurface(padding: Spacing.group)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var goneDetail: String {
-        let seen = lastSeen.map { "Last seen \($0.formatted(date: .omitted, time: .shortened)), " } ?? ""
-        return "\(seen)shown as it was then. It finished, was cancelled, or was removed; use sacct for its final state."
-    }
-
-    /// Terminal-backed actions: tail the job's stdout, or scancel it after a
-    /// confirmation. Status of the last cancel attempt shows inline.
-    private func actionsRow(state: JobState) -> some View {
-        HStack(spacing: Spacing.item) {
-            // The pending remainder of an array has no output file of its
-            // own (each task writes its own once it starts), so there is
-            // nothing to tail.
-            if !job.isArrayRemainder {
-                Button {
-                    onTailOutput?(job)
-                } label: {
-                    Label("Tail output", systemImage: "text.alignleft")
-                }
-                .buttonStyle(.bordered)
-                .disabled(onTailOutput == nil || (job.stdoutPath ?? "").isEmpty || state.isPending || isGone)
-                .help(tailHelp(state: state))
-            }
-
-            Button {
-                // The callback closes this sheet (clearing selectedJob),
-                // switches to the Files tab, and navigates to the workdir.
-                onBrowseWorkDir?(job)
-            } label: {
-                Label("Browse workdir", systemImage: "folder")
-            }
-            .buttonStyle(.bordered)
-            .disabled(onBrowseWorkDir == nil || (job.workDir ?? "").isEmpty)
-            .help(
-                (job.workDir ?? "").isEmpty
-                    ? "This job has no working directory"
-                    : "Open \(job.workDir ?? "") in the Files tab"
-            )
-
-            Button(role: .destructive) {
-                showCancelConfirmation = true
-            } label: {
-                Label(cancelButtonTitle, systemImage: "xmark.octagon")
-            }
-            .buttonStyle(.bordered)
-            .tint(.red)
-            .disabled(onCancelJob == nil || isCancelling || isGone)
-            .help(cancelHelp)
-            .accessibilityHint(cancelAccessibilityHint)
-
-            if isCancelling {
-                ProgressView()
-                    .controlSize(.small)
-            }
-
-            if let cancelStatus {
-                Text(cancelStatus)
-                    .font(AppFont.caption)
-                    .foregroundStyle(cancelFailed ? Color.red : AppColor.textSecondary)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .transition(.opacity)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .animation(AppMotion.ease, value: cancelStatus)
-        .alert(cancelAlertTitle, isPresented: $showCancelConfirmation) {
-            Button(job.isArrayRemainder ? "Keep tasks" : "Keep job", role: .cancel) {}
-            Button(cancelButtonTitle, role: .destructive) {
-                performCancel()
-            }
-        } message: {
-            Text(cancelAlertMessage)
-        }
-    }
-
-    // MARK: Cancel wording
-
-    /// The array id `scancel --state=PENDING` targets for a remainder.
-    private var arrayID: String {
-        job.arrayJobID.map(String.init) ?? job.jobId
-    }
-
-    private var cancelButtonTitle: String {
-        if isCancelling {
-            return "Cancelling…"
-        }
-        return job.isArrayRemainder ? "Cancel queued tasks" : "Cancel job"
-    }
-
-    private var cancelAlertTitle: String {
-        if job.isArrayRemainder {
-            return "Cancel the queued tasks of \(profile.displayName) array \(arrayID)?"
-        }
-        return "Cancel \(profile.displayName) job \(job.jobId)?"
-    }
-
-    /// A remainder's cancel says exactly what happens to the running tasks:
-    /// `scancel <array id>` would kill them too, so the session runs
-    /// `scancel --state=PENDING <array id>`, which leaves them alone.
-    private var cancelAlertMessage: String {
-        if job.isArrayRemainder {
-            let tasks = pluralized(job.taskMultiplicity, "pending task")
-            let running: String
-            if let runningSiblings, !runningSiblings.isEmpty {
-                running = "Running tasks (\(siblingList(runningSiblings, limit: 4))) keep running."
-            } else {
-                running = "Tasks that are already running keep running."
-            }
-            return "Cancels the \(tasks) of array \(arrayID) (\(job.displayJobID)). \(running) This runs scancel --state=PENDING \(arrayID) on \(profile.displayName) only."
-        }
-        return "Cancel job \(job.jobId) \(job.name)? This runs scancel on \(profile.displayName) only."
-    }
-
-    private var cancelHelp: String {
-        if isGone {
-            return "This job is no longer in the queue"
-        }
-        if job.isArrayRemainder {
-            return "Run scancel --state=PENDING \(arrayID) on \(profile.displayName): cancels only the tasks still queued"
-        }
-        return "Run scancel \(job.jobId) on \(profile.displayName)"
-    }
-
-    private var cancelAccessibilityHint: String {
-        job.isArrayRemainder
-            ? "Cancels the queued tasks of this array on \(profile.displayName) after confirmation; running tasks keep running"
-            : "Cancels this job on \(profile.displayName) after confirmation"
-    }
-
-    private func siblingList(_ siblings: [Job], limit: Int) -> String {
-        let names = siblings.prefix(limit).map(\.jobId)
-        let extra = siblings.count - names.count
-        return names.joined(separator: ", ") + (extra > 0 ? " and \(extra) more" : "")
-    }
-
-    private func performCancel() {
-        guard let onCancelJob, !isCancelling, !isGone else {
-            return
-        }
-        isCancelling = true
-        cancelStatus = nil
-        cancelFailed = false
-        Task { @MainActor in
-            do {
-                try await onCancelJob(job)
-                cancelStatus = "scancel sent to \(profile.displayName) — the job list refreshes shortly"
-                cancelFailed = false
-            } catch {
-                cancelStatus = error.localizedDescription
-                cancelFailed = true
-            }
-            isCancelling = false
-        }
-    }
-
-    // MARK: Presentation
-
-    private var queuedTasksText: String {
-        var text = "\(job.arrayPendingTasks ?? missingValuePlaceholder) (\(pluralized(job.taskMultiplicity, "task")))"
-        if let throttle = job.arrayThrottle {
-            text += " · at most \(throttle) at once"
-        }
-        return text
-    }
-
-    /// Slurm expands `%a` in a pending remainder's output path to NO_VAL
-    /// (4294967294); show the per-task template instead of a path that will
-    /// never exist.
-    private func outputPath(_ path: String?) -> String? {
-        guard job.isArrayRemainder, let path else {
-            return path
-        }
-        return path.replacingOccurrences(of: "4294967294", with: "%a")
-    }
-
-    /// Slurm's ntasks. For an array remainder it is per array task, so the
-    /// bare word "Tasks" beside "Queued tasks 6" would contradict it.
-    nonisolated static func slurmTasksLabel(for job: Job) -> String {
-        job.isArrayRemainder ? "ntasks (per task)" : "Tasks"
-    }
-
-    nonisolated static func slurmTasksHelp(for job: Job) -> String? {
-        guard job.isArrayRemainder else {
-            return nil
-        }
-        return "Slurm's --ntasks for each array task; the array itself has \(pluralized(job.taskMultiplicity, "queued task"))."
-    }
-
-    private func outputLabel(_ base: String) -> String {
-        job.isArrayRemainder ? "\(base) (per task)" : base
-    }
-
-    private var outputHelp: String? {
-        job.isArrayRemainder ? "Each task writes its own file; %a is the task id." : nil
-    }
-
-    /// Slurm resolves the stdout path at submit time, but slurmstepd only
-    /// creates the file once the job starts — tailing a pending job would
-    /// just watch a path that does not exist yet.
-    private func tailHelp(state: JobState) -> String {
-        if isGone {
-            return "This job is no longer in the queue"
-        }
-        if (job.stdoutPath ?? "").isEmpty {
-            return "This job has no stdout path"
-        }
-        if state.isPending {
-            return "Output file is created when the job starts"
-        }
-        return "Follow the job's stdout in the Terminal tab"
-    }
-}
-
-struct DetailMetric: View {
-    let title: String
-    let value: String
-    let systemImage: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            HStack(spacing: Spacing.iconToLabel) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(AppColor.textSecondary)
-                Text(title)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .lineLimit(1)
-            }
-            .font(AppFont.caption)
-            Text(value.isEmpty ? missingValuePlaceholder : value)
-                .font(AppFont.sectionTitle.monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .groupSurface()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(value.isEmpty ? "not available" : value)
-    }
-}
-
-struct DetailSection<Content: View>: View {
-    let title: String
-    let systemImage: String
-    let content: Content
-
-    init(title: String, systemImage: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.systemImage = systemImage
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.group) {
-            HStack(spacing: Spacing.item) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(AppColor.textSecondary)
-                Text(title)
-                    .font(AppFont.sectionTitle)
-            }
-            content
-        }
-        .groupSurface()
-    }
-}
-
-struct DetailRow: View {
-    let label: String
-    let value: String?
-    var help: String? = nil
-    var monospaced = true
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.group) {
-            Text(label)
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .frame(width: 108, alignment: .leading)
-            Text(displayValue)
-                .font(monospaced ? AppFont.identifier : AppFont.body)
-                .textSelection(.enabled)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(help ?? "")
-        }
-    }
-
-    private var displayValue: String {
-        guard let value, !value.isEmpty else {
-            return missingValuePlaceholder
-        }
-        return value
-    }
-}
-
-/// A timestamp as a relative time ("41 min ago", "in 2 h") beside the
-/// absolute local time, instead of Slurm's raw ISO string. Ticks on its own
-/// so the relative part never freezes.
-struct TimestampRow: View {
-    let label: String
-    let raw: String?
-    /// A backfill estimate rather than a recorded time.
-    var isEstimate = false
-
-    var body: some View {
-        if let raw, let date = SlurmTimestamp.parse(raw) {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                HStack(alignment: .firstTextBaseline, spacing: Spacing.group) {
-                    Text(label)
-                        .font(AppFont.caption)
-                        .foregroundStyle(AppColor.textSecondary)
-                        .frame(width: 108, alignment: .leading)
-                    Text(SlurmTimestamp.distanceText(to: date, now: context.date))
-                        .font(AppFont.supporting)
-                    Text(date.formatted(date: .abbreviated, time: .standard))
-                        .font(AppFont.caption.monospacedDigit())
-                        .foregroundStyle(AppColor.textSecondary)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 0)
-                }
-                .help(isEstimate ? "Slurm's estimate; it moves as other jobs finish or arrive. Raw: \(raw)" : "Raw: \(raw)")
-                .accessibilityElement(children: .combine)
-            }
-        } else {
-            DetailRow(label: label, value: raw)
-        }
     }
 }
 

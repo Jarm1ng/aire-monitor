@@ -83,6 +83,10 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// sessions only ever see `appliedProjectRoot`, never a half-typed path.
     @Published var projectRoot: String
     @Published var selection: SidebarSelection
+    /// The window's inspector: shown or hidden, and the job the overview
+    /// shows in it. Its own object, so toggling it re-renders only the
+    /// pages that host it.
+    let inspector = InspectorPresentation()
     /// App-level problems (bad project root, widget build failure, a cache
     /// that cannot be written, sign-in input errors). Cluster problems live
     /// on each session's own `errorMessage`. Dismiss with `dismissError()`.

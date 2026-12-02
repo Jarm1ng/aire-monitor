@@ -55,7 +55,7 @@ It refreshes every 10 seconds over persistent SSH sessions. Terminal, `scp`, `rs
   <img src="docs/images/jobs-dark.png" alt="Calder's Jobs tab: Resource use cards for every running job with GPU, GPU memory, CPU and memory meters and a verdict">
 </picture>
 
-**Resource use** sits on top of the Jobs tab: one card per running job. Click a card for the job's details, with one row per GPU (utilisation, memory, power, temperature) and a chart of the last two hours.
+With sampling on, the Jobs list shows each running job's last GPU, CPU and memory figures. Click a job for the inspector: its **Usage** section gives a verdict, one row per GPU (utilisation, memory, power, temperature) and a chart of the last two hours.
 
 <p align="center"><img width="600" src="docs/images/job-usage-dark.png" alt="A job's details: the Resource use section with a trend chart and one row per GPU"></p>
 
@@ -64,7 +64,7 @@ How it is measured: Slurm's own accounting leaves GPU utilisation empty on both 
 - On the node it reads `nvidia-smi` and the job's cgroup counters.
 - No job step (`srun`) is started and nothing is written on the node. The cluster places that SSH session inside your job, so the probe (one `nvidia-smi` query and a one-second pause, tens of MB) runs within your allocation for about a second.
 
-Sampling is on by default. The **Sample** switch beside the Resource use heading turns it off for both clusters and clears the figures and trend collected so far.
+Sampling is on by default. The **Sample usage** switch in the inspector's Usage section (also in Settings > General) turns it off for both clusters and clears the figures and trend collected so far.
 
 Every job also has a live `tail -F` of its output, a shortcut to its working directory in **Files**, and **Cancel job**, which always asks first.
 
@@ -76,7 +76,7 @@ Every job also has a live `tail -F` of its output, a shortcut to its working dir
 
 <img src="docs/images/trends-dark.png" alt="AIRE's trends: idle GPUs, GPU allocation, queue pressure, unavailable nodes and storage">
 
-**Trends** charts idle GPUs, GPU allocation, queue pressure, unavailable GPU nodes and storage in a 1, 6 or 24-hour window. The app keeps the last hour at the 10-second cadence and one point a minute before that, back 24 hours: about 1,740 points per cluster.
+**Trends** charts idle GPUs, GPU allocation, unavailable GPU nodes and storage in a 1, 6 or 24-hour window; the queue's own history is on the Jobs page. The app keeps the last hour at the 10-second cadence and one point a minute before that, back 24 hours: about 1,740 points per cluster.
 
 Also per cluster: **Partitions** (capacity, walltime limits, and which partition is Slurm's default, flagged when it cannot start jobs), **Storage** (home, scratch and flash against your quotas, file counts included), **Files** (preview, upload, download, rename, folder sizes, and delete to a Trash you can restore from) and **Terminal**.
 
@@ -125,13 +125,13 @@ The **desktop widget** is a compact always-on-desktop panel with one row per clu
 
 | View | What it shows |
 |---|---|
-| **Overview** | What needs attention first: storage over quota or 90 % full, held jobs or jobs that can never start, a GPU model with no usable node, a cluster that is not refreshing. Then your jobs from every cluster in one list. Then one card per cluster: your jobs, idle GPUs per model, idle CPU cores, storage |
+| **Overview** | What needs attention first, one row each with the button that fixes it: storage over quota or 90 % full, held jobs or jobs that can never start, a GPU model with no usable node, a cluster that is not refreshing. Then your jobs from every cluster in one list, running jobs that end soonest first. Then one block per cluster: its state, your jobs, idle GPUs per model, idle CPU cores, unavailable nodes and the fullest storage space, each opening its page |
 | **Toolbar and tabs** | The cluster's name, its login node and how fresh the data is; idle GPUs per model (`6 of 84 L40S idle`), connection state, **Refresh**, and a **⋯** menu: Pause Monitoring, Reconnect…, Disconnect…, Turn Off. One row of tabs under it, with counts on them (jobs, unavailable nodes, storage at 75 % or more, open terminals) and the page's own buttons at its end |
 | **Banner** | One line under the tabs when a cluster is not updating, worded by what fixes it: a setup problem on this Mac, Slurm trouble over a live session, or no connection, with the one action that helps. **Details** says what it means and shows the raw output and how many refreshes in a row failed |
-| **Jobs** | Your queue with details per job, **Resource use** for running jobs, a live `tail -F`, the working directory, and a confirmed **Cancel job** |
+| **Jobs** | A summary line, the queue's recent history and one sortable, filterable list of your jobs (running, then pending); the inspector shows a job's details and usage, a live `tail -F`, the working directory, and a confirmed **Cancel job** |
 | **Session bar** | At the bottom of the sidebar: the account, each session's age, what happened when a session dropped, automatic sign-in, **Connect**; its menu has **Renew All Sessions…**. Sharing and automatic sign-in are set in Settings > Sessions |
 | **Partitions / Nodes** | Partition capacity and walltime limits, Slurm's default partition (a warning when none of its nodes accepts work, so a job without `--partition` would wait), the GPU fleet and heatmap, node health (down, drained, not responding) |
-| **Trends** | Idle GPUs, GPU allocation, queue pressure, unavailable GPU nodes and storage in a 1, 6 or 24-hour window (24 hours kept, one point a minute beyond the last hour) |
+| **Trends** | Idle GPUs, GPU allocation, unavailable GPU nodes and storage in a 1, 6 or 24-hour window (24 hours kept, one point a minute beyond the last hour) |
 | **Storage** | Home, scratch and flash against your quota, including file-count limits |
 | **Files** | Remote file browser: preview, upload, download, rename, folder size, delete to a restorable Trash |
 | **Terminal** | Up to six shells per cluster on its login node, with quick commands (`squeue --me`, `sinfo`, quota, GPU nodes). Terminal and Files work as soon as the session is up, before the first snapshot |
