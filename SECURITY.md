@@ -97,7 +97,7 @@ On the rash route, every cluster's target master reaches its login host through 
 
 ### Verified by the mock-ssh harness
 
-`python3 scripts/tests/test_login_flow.py` drives the real `scripts/hpc_*` helpers the same way the app does, against a fake `ssh` (`scripts/tests/fake_ssh.py`), through scenarios S1–S16 and S18–S22 in about two and a half minutes. It needs no network and does not touch `~/.ssh` or live sessions; see [scripts/tests/README.md](scripts/tests/README.md). Security-relevant scenarios:
+`python3 scripts/tests/test_login_flow.py` drives the real `scripts/hpc_*` helpers the same way the app does, against a fake `ssh` (`scripts/tests/fake_ssh.py`), through scenarios S1–S16 and S18–S23 in about two and a half minutes. It needs no network and does not touch `~/.ssh` or live sessions; see [scripts/tests/README.md](scripts/tests/README.md). Security-relevant scenarios:
 
 - **S7** proves that, across every login in the suite, no password (including a stale exported one and one full of shell metacharacters) appears in any logged ssh argv, any runtime file, or the environment of a daemonized master, checked through the recorded environment and through `ps eww`. It also proves that no FIFO is left in any runtime directory.
 - **S6** proves that a wrong password exits 13 from the leg that rejected it and leaves the shared jump master untouched, and that a stale exported `HPC_PASSWORD` never overrides the password on stdin.

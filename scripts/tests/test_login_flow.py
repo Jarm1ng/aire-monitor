@@ -71,6 +71,9 @@ Scenarios (see the PASS/FAIL table at the end):
       a check that never answers all exit 5 with every master left running,
       no password handed over and no push; a stale socket with no process
       behind it is replaced as today
+  S23 HPC_KEEP_LIVE_MASTERS=1, the second look: after a master is proven
+      gone, both legs look once more right before clearing its stale
+      socket, and leave one that started answering in between alone
   S22 no answer without a record: when askpass cannot write its events file
       (a full disk), the starter refuses before any password is handed over,
       and askpass answers neither the password nor the Duo prompt, ending
@@ -1657,6 +1660,94 @@ def s22_unrecorded_answers_refused(h):
     return c
 
 
+def s23_second_look(h):
+    """HPC_KEEP_LIVE_MASTERS=1: once a master is proven gone, both legs look
+    once more right before they clear its stale socket. A master that
+    starts answering in between (the fake's check_answers_after) is left
+    alone: exit 5, the socket file still there, no master-creating ssh (so
+    no password handed over), no push. Without the knob the same stale
+    sockets are replaced as usual."""
+    c = Check()
+    keep = {"HPC_KEEP_LIVE_MASTERS": "1", "HPC_REPORT_DUO": "1"}
+    knob = os.path.join(h.work, "check_answers_after")
+    counter = os.path.join(h.work, "check_count")
+
+    def arm(n):
+        try:
+            os.remove(counter)
+        except OSError:
+            pass
+        with open(knob, "w") as fh:
+            fh.write("%d\n" % n)
+
+    def disarm():
+        for path in (knob, counter):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def stale(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (OSError, TypeError):
+            pass
+        _wait_dead(pid)
+
+    with throwaway("looka", "LookAgain") as host:
+        spare = os.path.join(h.ctl, "jump-second-look.sock")
+        made = h.run_expect_jump("looka", jump_control_path=spare)
+        c.ok(made.returncode == 0, "precondition: jump sign-in exit %d (%s)" % (made.returncode, err(made)))
+        stale(h.jump_pid(spare))
+        c.ok(os.path.exists(spare), "precondition: no stale jump socket")
+        since, pushes = len(h.invocations()), h.duo_count(RASH)
+        # The health check and the proof see it gone; the second look sees
+        # a master.
+        arm(2)
+        try:
+            jump = h.run_expect_jump("looka", jump_control_path=spare, extra=keep)
+        finally:
+            disarm()
+        c.ok(jump.returncode == 5, "[jump] exit %d, want 5 (%s)" % (jump.returncode, err(jump)))
+        c.ok(duo_lines(jump) == ["HPC-DUO: none (jump host)"], "[jump] reported %r" % duo_lines(jump))
+        c.ok("left running" in jump.stderr.decode("utf-8", "replace"), "[jump] stderr: %r" % err(jump))
+        c.ok(os.path.exists(spare), "[jump] the socket was cleared after all")
+        c.ok(h.duo_count(RASH) == pushes and not h.master_creations(since),
+             "[jump] a sign-in was started: %d pushes, %r" % (h.duo_count(RASH) - pushes, h.master_creations(since)))
+
+        made = h.run_target_starter("looka", "direct")
+        c.ok(made.returncode == 0, "precondition: target sign-in exit %d (%s)" % (made.returncode, err(made)))
+        stale(h.master_pid("looka", "direct"))
+        cp = h.control_path("looka", "direct")
+        c.ok(os.path.exists(cp), "precondition: no stale target socket")
+        since, pushes = len(h.invocations()), h.duo_count(host)
+        # The proof sees it gone; the second look, right before the socket
+        # goes, sees a master.
+        arm(1)
+        try:
+            target = h.run_target_starter("looka", "direct", extra=keep)
+        finally:
+            disarm()
+        c.ok(target.returncode == 5, "[target] exit %d, want 5 (%s)" % (target.returncode, err(target)))
+        c.ok("it answers again" in target.stderr.decode("utf-8", "replace"), "[target] stderr: %r" % err(target))
+        c.ok(os.path.exists(cp), "[target] the socket was cleared after all")
+        c.ok(h.duo_count(host) == pushes and not h.master_creations(since),
+             "[target] a sign-in was started: %d pushes, %r" % (h.duo_count(host) - pushes, h.master_creations(since)))
+
+        # Without the knob both stale sockets are replaced, as in S21.
+        again = h.run_expect_jump("looka", jump_control_path=spare, extra=keep)
+        c.ok(again.returncode == 0, "control: jump exit %d (%s)" % (again.returncode, err(again)))
+        target_again = h.run_target_starter("looka", "direct", extra=keep)
+        c.ok(target_again.returncode == 0, "control: target exit %d (%s)" % (target_again.returncode, err(target_again)))
+        for pid in (h.master_pid("looka", "direct"), h.jump_pid(spare)):
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
+    return c
+
+
 def s11_password_expired(h):
     c = Check()
     with throwaway("expired", "Expired") as host:
@@ -2049,6 +2140,7 @@ SCENARIOS = [
     ("S20", "HPC_KEEP_LIVE_MASTERS: an answering jump master is kept", s20_keep_live_jump),
     ("S21", "HPC_KEEP_LIVE_MASTERS: only a master proven gone goes", s21_keep_live_masters),
     ("S22", "no answer without a record (full disk)", s22_unrecorded_answers_refused),
+    ("S23", "HPC_KEEP_LIVE_MASTERS: second look before a socket goes", s23_second_look),
     ("S7", "password never leaks", s7_password_never_leaks),
 ]
 

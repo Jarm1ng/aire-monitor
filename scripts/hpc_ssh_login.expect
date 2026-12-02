@@ -332,18 +332,26 @@ proc cleanup_orphan_master {control_path} {
     }
 }
 
-proc close_master {close_args label control_path} {
+# Returns 5 only with HPC_KEEP_LIVE_MASTERS=1, when the second look found
+# the master no longer proven gone (nothing was touched); 0 otherwise.
+proc close_master {close_args label control_path {check_args {}}} {
     global timeout keep_live
     if {$control_path eq ""} {
-        return
+        return 0
     }
     if {$keep_live eq "1"} {
         # Reached only once the master is proven gone: no exit request (its
         # spawn could fail and fall through to deleting a socket) and no kill.
-        # Only the stale socket file is cleared.
+        # Only the stale socket file is cleared, after a second look right
+        # before it (as the target starter does): a master that started
+        # answering, or could no longer be checked, in between is left alone.
+        if {![jump_master_proven_gone $check_args]} {
+            log_event "The $label master is no longer proven gone at the second look; nothing cleared"
+            return 5
+        }
         log_event "Clearing the $label socket of a master proven gone"
         cleanup_control_socket $control_path
-        return
+        return 0
     }
     log_event "Closing $label master before re-authenticating"
     set stop_args [linsert $close_args 1 -O exit]
@@ -355,7 +363,7 @@ proc close_master {close_args label control_path} {
         set timeout $saved_timeout
         log_user 1
         cleanup_control_socket $control_path
-        return
+        return 0
     }
     expect {
         eof {
@@ -373,6 +381,7 @@ proc close_master {close_args label control_path} {
     log_user 1
     cleanup_control_socket $control_path
     cleanup_orphan_master $control_path
+    return 0
 }
 
 # End the spawned ssh at once, before it can send the server anything else
@@ -948,7 +957,15 @@ proc ensure_jump_master {check_args interactive_args close_args} {
     # Missing, unusable or being renewed: clear whatever is left of it (any
     # tunnel through a master in this state is already dead, or is about to
     # be signed in again) and authenticate a fresh one.
-    close_master $close_args "jump host" $jump_control_path
+    if {[close_master $close_args "jump host" $jump_control_path $check_args] == 5} {
+        global jump_check_answered
+        if {$jump_check_answered} {
+            puts stderr "The shared $jump_hostname session answers on this Mac again, so it was left running: nothing was closed and no password was sent."
+        } else {
+            puts stderr "The shared $jump_hostname session could not be checked, so it was left running: nothing was closed and no password was sent, because other clusters may use it."
+        }
+        return 5
+    }
     set auth_exit [run_interactive_ssh $interactive_args "" "jump host"]
     if {$auth_exit != 0} {
         log_event "jump host authentication returned $auth_exit; verifying control connection before failing"
