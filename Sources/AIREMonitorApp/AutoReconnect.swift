@@ -231,6 +231,13 @@ struct PushBudget: Equatable, Codable, Sendable {
         /// how many went unanswered, or whether everything was stopped, is
         /// unknown, so nothing is pushed until the user signs in.
         case stateUnreadable
+
+        /// The user's "no" (a decline, or an answer that could not be
+        /// told), their cancel, or a record nobody can vouch for: only
+        /// their own sign-in at the Mac lifts it, never a request.
+        var onlyTheUserLifts: Bool {
+            self != .unanswered
+        }
     }
 
     /// Pushes in a row that did not end in a session (the strikes).
@@ -317,6 +324,20 @@ struct PushBudget: Equatable, Codable, Sendable {
     /// The user signed in: everything starts over.
     mutating func reset() {
         self = PushBudget()
+    }
+
+    /// A sign-in asked for with `hpc-session reconnect` succeeded: someone
+    /// answers again, so the count starts over and requests are no longer
+    /// blocked. A stop only the user lifts (a decline, a cancel, an
+    /// unreadable record) stays, whole: only their own sign-in at the Mac
+    /// lifts it. Returns whether the budget started over.
+    @discardableResult
+    mutating func requestSucceeded() -> Bool {
+        if let stop, stop.onlyTheUserLifts {
+            return false
+        }
+        self = PushBudget()
+        return true
     }
 
     /// An automatic sign-in got its push approved: someone answers again,
@@ -1071,12 +1092,22 @@ struct AutoReconnectPolicy: Equatable {
         /// The automatic sign-in record cannot be saved, so the request's
         /// push could not be counted.
         case stateUnsaved
+        /// Automatic sign-in stopped for a reason only the user lifts, at
+        /// the Mac: a declined push (or one whose answer could not be
+        /// told), a cancel, or an unreadable record.
+        case stopped(PushBudget.Stop)
     }
 
     /// THE decision for `hpc-session reconnect`: it is treated like
-    /// pressing Connect (quiet hours, a retry wait and a stop do not hold
-    /// it back), within its own limits. nil: accept it.
+    /// pressing Connect (quiet hours, a retry wait and a pause after
+    /// unanswered pushes do not hold it back), within its own limits. It
+    /// never overrides the user's "no": after a decline, a cancel or an
+    /// unreadable record it is refused until they sign in at the Mac. nil:
+    /// accept it.
     func mayAcceptRequest(in context: Context) -> RequestRefusal? {
+        if let stop = budget.stop, stop.onlyTheUserLifts {
+            return .stopped(stop)
+        }
         switch context.savedPassword {
         case .missing:
             return .noSavedPassword
@@ -1110,15 +1141,22 @@ struct AutoReconnectPolicy: Equatable {
         return budget.stop != nil
     }
 
-    /// How a sign-in asked for with `hpc-session reconnect` ended: counted
-    /// like the user's own, and a push of it that failed while automatic
-    /// sign-in was already stopped blocks further requests (so at most one
-    /// more push goes unanswered than automatic sign-in alone allows).
+    /// How a sign-in asked for with `hpc-session reconnect` ended: a
+    /// failure counts like the user's own, and a push of it that failed
+    /// while automatic sign-in was already stopped blocks further requests
+    /// (so at most one more push goes unanswered than automatic sign-in
+    /// alone allows). A success starts the count over, but never lifts a
+    /// stop only the user lifts (`PushBudget.requestSucceeded`).
     mutating func recordRequested(_ outcome: LoginOutcome, for id: ClusterID, at date: Date, duo: DuoPush, mode: Mode, whileStopped: Bool) {
-        record(outcome, for: id, automatic: false, at: date, duo: duo, mode: mode)
         if case .succeeded = outcome {
+            plans[id] = nil
+            if budget.requestSucceeded() {
+                returnWaiver = false
+                provisionalSuccesses = [:]
+            }
             return
         }
+        record(outcome, for: id, automatic: false, at: date, duo: duo, mode: mode)
         if whileStopped, [.declined, .unknown, .unanswered, .unproven].contains(duo) {
             budget.blockRequests()
         }

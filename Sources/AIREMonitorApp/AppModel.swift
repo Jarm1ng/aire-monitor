@@ -2885,6 +2885,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return "A Duo push from hpc-session reconnect went unanswered while automatic sign-in was paused (or the app stopped during it): sign in from Leeds HPC Monitor first."
         case .stateUnsaved:
             return "Leeds HPC Monitor cannot save its automatic sign-in record (is the disk full?), so a Duo push could not be counted: sign in at the Mac."
+        case .stopped(.declined):
+            return "A Duo push was declined (or its answer could not be told), so nothing more is sent until you sign in from Leeds HPC Monitor at the Mac."
+        case .stopped(.cancelled):
+            return "A sign-in was cancelled, so nothing more is sent until you sign in from Leeds HPC Monitor at the Mac."
+        case .stopped(.stateUnreadable):
+            return "The record of earlier Duo pushes could not be read, so nothing is sent until you sign in from Leeds HPC Monitor at the Mac."
+        case .stopped(.unanswered):
+            return "Automatic sign-in is paused: sign in from Leeds HPC Monitor at the Mac."
         }
     }
 

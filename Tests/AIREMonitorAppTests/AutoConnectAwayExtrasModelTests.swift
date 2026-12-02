@@ -269,6 +269,50 @@ struct AutoConnectAwayExtrasModelTests {
         try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 && h.session(.calder).isLoggedIn }
     }
 
+    @Test("After a declined push or a cancel, hpc-session reconnect is refused until the user signs in at the Mac, and says so")
+    func reconnectNeverOverridesNo() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 10, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        h.backend(.calder).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("declined"), duo: .declined)))
+        try await h.drop(.calder)
+        try await waitUntil("declined") { h.backend(.calder).loginCalls.count == 1 && h.model.autoReconnect.budget.stop == .declined }
+        try await h.waitForChain()
+        let declined = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(declined["result"] as? String == "refused")
+        #expect((declined["message"] as? String)?.contains("declined") == true)
+        #expect((declined["message"] as? String)?.contains("at the Mac") == true)
+        let unnamed = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String]()])
+        #expect(unnamed["result"] as? String == "refused")
+        #expect(h.backend(.calder).loginCalls.count == 1, "no second push")
+        // The user signs in at the Mac: requests work again (tried in
+        // quiet hours, so nothing automatic runs alongside).
+        h.model.connect(.calder)
+        try await waitUntil("signed in") { h.session(.calder).isLoggedIn }
+        try await h.waitForChain()
+        #expect(h.model.autoReconnect.budget.stop == nil)
+        h.clock.advance(17 * 3600)
+        try await h.drop(.calder)
+        #expect(h.backend(.calder).loginCalls.count == 2)
+        h.backend(.calder).holdLogins(true)
+        let accepted = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(accepted["result"] as? String == "accepted")
+        // The user cancels it: refused again, until they sign in.
+        try await waitUntil("pushing") { h.backend(.calder).loginCalls.count == 3 }
+        h.model.cancelLogins()
+        h.backend(.calder).releaseLogins()
+        try await h.waitForChain()
+        #expect(h.model.autoReconnect.budget.stop == .cancelled)
+        h.clock.advance(180)
+        let cancelled = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(cancelled["result"] as? String == "refused")
+        #expect((cancelled["message"] as? String)?.contains("cancelled") == true)
+        #expect(h.backend(.calder).loginCalls.count == 3)
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()

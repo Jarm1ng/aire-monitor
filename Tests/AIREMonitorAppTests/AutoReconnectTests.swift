@@ -1246,6 +1246,13 @@ private struct SimPush {
     }
 }
 
+/// Who signed in, starting the count over.
+private enum SimReset {
+    case manual
+    case automatic
+    case requested
+}
+
 /// What changes the world from outside the policy.
 private enum SimEvent {
     case drop([ClusterID], jumpToo: Bool)
@@ -1296,8 +1303,9 @@ private struct Timeline {
     var vpnUp = true
     var pushes: [SimPush] = []
     /// When the count of unanswered pushes legitimately starts over, and
-    /// whether the user signed in (only that lifts a cancel).
-    var resets: [(Date, manual: Bool)] = []
+    /// who signed in (only the user's own sign-in lifts a cancel, and only
+    /// theirs or an automatic one lifts a decline).
+    var resets: [(Date, SimReset)] = []
     /// When the user cancelled.
     var cancels: [Date] = []
     /// When a return let the next push skip its wait.
@@ -1372,7 +1380,10 @@ private struct Timeline {
             // drop for every cluster still signed out, from its recorded
             // drop time.
             let data = try! JSONEncoder().encode(policy.budget)
-            policy = AutoReconnectPolicy(budget: try! JSONDecoder().decode(PushBudget.self, from: data))
+            policy = AutoReconnectPolicy(
+                budget: try! JSONDecoder().decode(PushBudget.self, from: data),
+                lastRequestAcceptedAt: policy.lastRequestAcceptedAt
+            )
             for id in clusters where !live.contains(id) {
                 policy.sessionDropped(id, at: droppedAt[id] ?? now)
             }
@@ -1385,7 +1396,7 @@ private struct Timeline {
                 jumpAlive = true
             }
             policy.record(.succeeded(passwordVerified: true), for: id, automatic: false, at: now, duo: .approved, mode: mode)
-            resets.append((now, manual: true))
+            resets.append((now, .manual))
         case .manualPushFails(let id, let answer):
             let attempting: Bool
             if case .attempting? = policy.plan(of: id)?.stage {
@@ -1440,7 +1451,7 @@ private struct Timeline {
                 }
                 live.insert(id)
                 policy.recordRequested(.succeeded(passwordVerified: true), for: id, at: now, duo: .approved, mode: mode, whileStopped: whileStopped)
-                resets.append((now, manual: true))
+                resets.append((now, .requested))
             }
         case .userReturns:
             if policy.userReturned(in: context) {
@@ -1501,7 +1512,7 @@ private struct Timeline {
             }
             live.insert(id)
             policy.record(.succeeded(passwordVerified: true), for: id, automatic: true, at: now, duo: .approved, mode: mode)
-            resets.append((now, manual: false))
+            resets.append((now, .automatic))
         }
     }
 
@@ -1520,8 +1531,9 @@ private struct Timeline {
     ///   waits after the first and second unanswered, unless the user came
     ///   back meanwhile (once per return).
     /// - Requested pushes (`hpc-session reconnect`): accepted at least 120 s
-    ///   apart, and none after one failed while automatic sign-in was
-    ///   stopped, until a reset.
+    ///   apart; none after one failed while automatic sign-in was stopped,
+    ///   until a reset; none after a decline or a cancel until the user
+    ///   signs in (a requested success lifts neither).
     /// - At most `limit + 1` (4) unanswered automatic or requested pushes in
     ///   a row.
     /// Returns the problems found.
@@ -1531,6 +1543,8 @@ private struct Timeline {
         var lastStrikeEnd: Date?
         var stopped = false
         var cancelled = false
+        /// A decline nobody's own sign-in has lifted yet.
+        var declined = false
         var returned = false
         var unansweredInARow = 0
         var requestFailedWhileStopped = false
@@ -1552,13 +1566,20 @@ private struct Timeline {
                 }
                 if let reset, reset.0 == earliest {
                     resets.removeFirst()
+                    if reset.1 == .requested, declined || cancelled {
+                        // Never lifts the user's own stop.
+                        continue
+                    }
                     strikes = 0
                     lastStrikeEnd = nil
                     stopped = false
                     returned = false
                     unansweredInARow = 0
                     requestFailedWhileStopped = false
-                    if reset.manual {
+                    if reset.1 != .requested {
+                        declined = false
+                    }
+                    if reset.1 == .manual {
                         cancelled = false
                     }
                 } else if let cancel, cancel == earliest {
@@ -1598,6 +1619,9 @@ private struct Timeline {
                 if requestFailedWhileStopped {
                     problems.append("requested push at \(push.start) after a requested push failed while stopped")
                 }
+                if declined || cancelled {
+                    problems.append("requested push at \(push.start) after a decline or a cancel, before the user signed in")
+                }
                 if let lastAccepted, acceptedAt != lastAccepted, acceptedAt < lastAccepted.addingTimeInterval(AutoReconnectPolicy.requestSpacing) {
                     problems.append("request accepted at \(acceptedAt) only \(Int(acceptedAt.timeIntervalSince(lastAccepted))) s after the one before")
                 }
@@ -1625,6 +1649,7 @@ private struct Timeline {
                 }
             case .declined:
                 stopped = true
+                declined = true
                 returned = false
                 if case .requested = push.kind, wasStopped {
                     requestFailedWhileStopped = true
@@ -2001,12 +2026,19 @@ struct AutoReconnectAwayExtrasTests {
         unreadable.isKeychainSilentlyReadable = false
         #expect(policy.mayAcceptRequest(in: unreadable) == .keychain)
         #expect(policy.mayAcceptRequest(in: away(t0, busy: true)) == .signingIn)
-        // Quiet hours, a stop and a retry wait do not hold it back: it is
-        // a Connect.
+        // Quiet hours, a pause after unanswered pushes and a retry wait do
+        // not hold it back: it is a Connect.
         #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0))) == nil)
         policy.sessionDropped(.aire, at: t0)
         unanswered(&policy, at: t0)
         #expect(policy.mayAcceptRequest(in: ok) == nil)
+        // The user's "no", their cancel or an unreadable record: never.
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = stop == .stateUnreadable ? PushBudget.unreadable : PushBudget()
+            budget.stop(stop)
+            #expect(AutoReconnectPolicy(budget: budget).mayAcceptRequest(in: ok) == .stopped(stop))
+            #expect(AutoReconnectPolicy(budget: budget).mayAcceptRequest(in: away(at(2026, 12, 9, 10, 0))) == .stopped(stop), "not even days later")
+        }
         // At most one every two minutes.
         _ = policy.requestAccepted(at: t0)
         #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
@@ -2048,14 +2080,44 @@ struct AutoReconnectAwayExtrasTests {
         policy.recordRequested(.timedOut, for: .aire, at: t0, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
         #expect(policy.budget.unansweredInARow == 1)
         #expect(!policy.budget.requestsBlocked)
-        // Declined: a stop, as for the user's own push.
-        var declined = AutoReconnectPolicy()
-        declined.recordRequested(.duoNotApproved, for: .aire, at: t0, duo: .declined, mode: .alsoWhileAway, whileStopped: false)
-        #expect(declined.budget.stop == .declined)
-        #expect(!declined.budget.requestsBlocked)
+        // Declined (or an answer that could not be told): a stop, as for
+        // the user's own push, and no request is taken until they sign in
+        // at the Mac.
+        for answer in [DuoPush.declined, .unknown] {
+            var declined = AutoReconnectPolicy()
+            declined.recordRequested(.duoNotApproved, for: .aire, at: t0, duo: answer, mode: .alsoWhileAway, whileStopped: false)
+            #expect(declined.budget.stop == .declined)
+            #expect(declined.mayAcceptRequest(in: away(t0.addingTimeInterval(3600))) == .stopped(.declined))
+            declined.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: t0.addingTimeInterval(3600))
+            #expect(declined.mayAcceptRequest(in: away(t0.addingTimeInterval(3600))) == nil)
+        }
         // A success resets the count, as the user's own does.
         policy.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0, duo: .approved, mode: .alsoWhileAway, whileStopped: false)
         #expect(policy.budget == PushBudget())
+    }
+
+    @Test("A requested success starts the count over after unanswered pushes, but never lifts a decline, a cancel or an unreadable record")
+    func requestSuccessKeepsUsersStop() {
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = PushBudget()
+            budget.pushUnanswered(at: t0)
+            budget.stop(stop)
+            budget.blockRequests()
+            var policy = AutoReconnectPolicy(budget: budget)
+            // Stopped while the requested sign-in ran.
+            policy.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0, duo: .approved, mode: .alsoWhileAway, whileStopped: false)
+            #expect(policy.budget == budget, "\(stop)")
+            #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(3600))) == .stopped(stop))
+        }
+        var paused = AutoReconnectPolicy()
+        paused.sessionDropped(.aire, at: t0)
+        for minutes in [0.0, 15, 60] {
+            unanswered(&paused, at: t0.addingTimeInterval(minutes * 60))
+        }
+        #expect(paused.budget.stop == .unanswered)
+        let whileStopped = paused.requestAccepted(at: t0.addingTimeInterval(7200))
+        paused.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0.addingTimeInterval(7200), duo: .approved, mode: .alsoWhileAway, whileStopped: whileStopped)
+        #expect(paused.budget == PushBudget())
     }
 
     @Test("Armed: the mode on, a usable saved password, the Keychain readable without a prompt, sharing on")
