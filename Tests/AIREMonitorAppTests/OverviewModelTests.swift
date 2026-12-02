@@ -227,29 +227,29 @@ struct OverviewClusterStatsTests {
         #expect(stats.fleet.idle == 0)
     }
 
-    @Test("Walltime uses the shared Slurm duration rules")
-    func walltime() throws {
-        let partitions = [
-            PartitionSummary(partition: "gpu", state: "mix", timeLimit: "2-00:00:00"),
-            PartitionSummary(partition: "teachingnodes", state: "idle", timeLimit: "8:00:00"),
-            PartitionSummary(partition: "gpu", state: "alloc", timeLimit: "2-00:00:00"),
-            PartitionSummary(partition: "debug", state: "idle", timeLimit: "n/a")
-        ]
-        let walltime = try #require(OverviewFormat.maximumWalltime(partitions: partitions, profile: .aire))
-        #expect(walltime.display == "2 days")
-        // Same wording as the Partitions tab: "8 h", and the placeholder for n/a.
-        #expect(walltime.detail.contains("teachingnodes: 8 h"))
-        #expect(walltime.detail.contains("debug: \(missingValuePlaceholder)"))
+    @Test("The fullest space: over quota first, then the highest pressure (space or files)")
+    func fullestStorage() {
+        let home = StorageSummary(label: "Home", usedGB: 44.5, quotaGB: 65, usedPercent: 69)
+        let scratch = StorageSummary(label: "Scratch", usedGB: 926, limitGB: 1024, usedPercent: 90.4)
+        let flash = StorageSummary(label: "Flash", usedGB: 10, quotaGB: 5, overQuota: true)
+        let unknown = StorageSummary(label: "Lab")
+        #expect(OverviewClusterStats.fullest([home, scratch])?.label == "Scratch")
+        #expect(OverviewClusterStats.fullest([home, scratch, flash])?.label == "Flash")
+        #expect(OverviewClusterStats.fullest([unknown, home])?.label == "Home")
+        #expect(OverviewClusterStats.fullest([]) == nil)
+        let stats = OverviewClusterStats(profile: .aire, snapshot: snapshot(storage: [home, scratch]), fleet: GPUFleet(nodes: []))
+        #expect(stats.fullestStorage?.label == "Scratch")
     }
 
-    @Test("An infinite limit outranks every finite one")
-    func infiniteWalltime() throws {
-        let partitions = [
-            PartitionSummary(partition: "a", timeLimit: "7-00:00:00"),
-            PartitionSummary(partition: "b", timeLimit: "infinite")
-        ]
-        let walltime = try #require(OverviewFormat.maximumWalltime(partitions: partitions, profile: .calder))
-        #expect(walltime.display == "no limit")
+    @Test("A cluster block's age: the session's while live, the figures' otherwise")
+    func clusterAge() {
+        let now = SlurmTimestamp.parse("2026-10-13T12:00:00+00:00")!
+        let since = now.addingTimeInterval(-(3 * 3600 + 12 * 60))
+        #expect(OverviewClusterAge.text(isLive: true, sessionSince: since, collectedAt: "2026-10-13T11:59:50+00:00", now: now) == "up 3 h 12 min")
+        #expect(OverviewClusterAge.text(isLive: false, sessionSince: since, collectedAt: "2026-10-13T08:00:00+00:00", now: now) == "figures from 4 h ago")
+        // Live without a known start: the figures' age.
+        #expect(OverviewClusterAge.text(isLive: true, sessionSince: nil, collectedAt: "2026-10-13T11:59:50+00:00", now: now) == "figures from just now")
+        #expect(OverviewClusterAge.text(isLive: false, sessionSince: nil, collectedAt: nil, now: now) == nil)
     }
 }
 
@@ -261,78 +261,58 @@ struct OverviewDigestTests {
         OverviewClusterInput(profile: profile, isEnabled: isEnabled, phase: phase, snapshot: snapshot, errorMessage: error)
     }
 
-    @Test("Jobs follow the shared groups across clusters: running first, then resources, dependencies, held")
+    @Test("Across clusters, running jobs that end soonest come first, then pending ones that waited longest, held last")
     func jobOrder() {
+        // Collected at 12:00. AIRE's running job ends at 14:00, Calder's at
+        // 12:30; AIRE's queued job was submitted at 09:00, Calder's at 10:00.
         let aire = snapshot(jobs: [
-            job("8248683", state: "PENDING", reason: "Dependency"),
-            job("8248700", state: "PENDING", reason: "Priority"),
-            job("8248690", state: "RUNNING")
+            job("8248683", state: "PENDING", reason: "Dependency", submitTime: "2026-10-13T11:00:00+00:00"),
+            job("8248700", state: "PENDING", reason: "Priority", submitTime: "2026-10-13T09:00:00+00:00"),
+            job("8248690", state: "RUNNING", elapsed: "2:00:00", timeLimit: "4:00:00")
         ])
         let calder = snapshot(jobs: [
-            job("9863", state: "PENDING", reason: "JobHeldUser"),
-            job("9926", state: "RUNNING")
+            job("9863", state: "PENDING", reason: "JobHeldUser", submitTime: "2026-10-13T08:00:00+00:00"),
+            job("9864", state: "PENDING", reason: "Priority", submitTime: "2026-10-13T10:00:00+00:00"),
+            job("9926", state: "RUNNING", elapsed: "3:30:00", timeLimit: "4:00:00")
         ])
         let digest = OverviewDigest(clusters: [input(.aire, snapshot: aire), input(.calder, snapshot: calder)])
-        // No submit times: the two running jobs tie, so catalog order
-        // decides — never Calder's shorter id.
-        #expect(digest.jobs.map(\.job.jobId) == ["8248690", "9926", "8248700", "8248683", "9863"])
+        let rows = digest.jobList(limit: 8).rows
+        #expect(rows.map(\.job.jobId) == ["9926", "8248690", "8248700", "9864", "8248683", "9863"])
+        #expect(rows.map(\.clusterID) == [.calder, .aire, .aire, .calder, .aire, .calder])
         #expect(digest.counts.running == 2)
         #expect(digest.counts.held == 1)
     }
 
-    @Test("Across clusters, submit time orders a group — Calder's short ids no longer take the collapsed list")
-    @MainActor
-    func crossClusterOrderBySubmitTime() {
-        // The live snapshots: 3 running on AIRE (7-digit ids), 9 on Calder
-        // (5-digit ids). By id every Calder job came first and the 8-row
-        // collapsed list showed no AIRE job at all.
-        let aire = snapshot(jobs: [
-            job("8254575", state: "RUNNING", submitTime: "2026-10-13T17:17:03"),
-            job("8254595", state: "RUNNING", submitTime: "2026-10-13T17:20:34"),
-            job("8254596", state: "RUNNING", submitTime: "2026-10-13T17:20:34"),
-            job("8248382", state: "PENDING", reason: "Priority", submitTime: "2026-10-13T10:37:57")
-        ])
-        let calderRunning: [(String, String)] = [
-            ("66692", "16:26:59"), ("66848", "20:04:23"), ("66860", "20:28:32"), ("66899", "21:33:00"),
-            ("66902", "21:41:01"), ("66904", "21:45:08"), ("66906", "21:49:09"), ("66922", "22:17:19"), ("66928", "22:29:21")
-        ]
-        let calder = snapshot(jobs: calderRunning.map { job($0.0, state: "RUNNING", submitTime: "2026-10-13T\($0.1)") } + [
-            job("66927", state: "PENDING", reason: "BeginTime", submitTime: "2026-10-13T22:26:00"),
-            job("66682", state: "PENDING", reason: "JobHeldUser", submitTime: "2026-10-13T16:18:51")
-        ])
+    @Test("Eight rows, then a Show all for each cluster with rows left out")
+    func showAll() {
+        let calder = snapshot(jobs: (0..<10).map { index in
+            job("66\(900 + index)", state: "RUNNING", elapsed: "0:\(10 + index):00", timeLimit: "1:00:00")
+        })
+        let aire = snapshot(jobs: [job("8254575", state: "RUNNING", elapsed: "0:05:00", timeLimit: "1:00:00")])
         let digest = OverviewDigest(clusters: [input(.aire, snapshot: aire), input(.calder, snapshot: calder)])
-        let collapsed = digest.jobs.prefix(OverviewDashboard.collapsedJobLimit).map(\.job.jobId)
-        #expect(collapsed == ["66692", "8254575", "8254595", "8254596", "66848", "66860", "66899", "66902"])
-        // Every running job before any queued one; the earlier-submitted
-        // AIRE job leads the resource-waiting group; held stays last.
-        #expect(digest.jobs.map(\.job.jobId).suffix(3) == ["8248382", "66927", "66682"])
-        // Each cluster's own order is exactly the Jobs tab's.
-        for id in [ClusterID.aire, .calder] {
-            let own = digest.jobs.filter { $0.profile.id == id }.map(\.job)
-            #expect(own.map(\.jobId) == own.sorted(by: jobDisplayOrder).map(\.jobId))
-        }
+        let list = digest.jobList(limit: 8)
+        #expect(list.rows.count == 8)
+        // Calder's jobs end first (more elapsed), so AIRE's is left out too.
+        #expect(!list.rows.contains { $0.clusterID == .aire })
+        #expect(list.showAll.map(\.profile.id) == [.aire, .calder])
+        #expect(list.showAll.map(\.title) == ["Show all 1 on AIRE", "Show all 10 on Calder"])
+        let short = OverviewDigest(clusters: [input(.aire, snapshot: aire)]).jobList(limit: 8)
+        #expect(short.rows.count == 1)
+        #expect(short.showAll.isEmpty)
     }
 
-    @Test("Within a cluster the Jobs tab's order stands even when submit times disagree with ids")
-    func withinClusterOrderKept() {
-        // 101 was requeued, so it carries a later submit time than 102.
-        let calder = snapshot(jobs: [
-            job("102", state: "RUNNING", submitTime: "2026-10-13T09:00:00"),
-            job("101", state: "RUNNING", submitTime: "2026-10-13T11:00:00")
-        ])
-        let aire = snapshot(jobs: [job("8254575", state: "RUNNING", submitTime: "2026-10-13T10:00:00")])
-        let digest = OverviewDigest(clusters: [input(.aire, snapshot: aire), input(.calder, snapshot: calder)])
-        #expect(digest.jobs.map(\.job.jobId) == ["8254575", "101", "102"])
-        // Deterministic whatever order the clusters' rows arrive in.
-        let reversed = OverviewDigest(clusters: [
-            input(.aire, snapshot: aire),
-            input(.calder, snapshot: snapshot(jobs: calder.jobs.reversed()))
-        ])
-        #expect(reversed.jobs.map(\.id) == digest.jobs.map(\.id))
+    @Test("An array remainder's Show all counts every queued task")
+    func showAllCountsTasks() {
+        let remainder = job("8248307", state: "PENDING", reason: "Priority", submitTime: "2026-10-13T00:30:00+00:00", arrayJobID: 8248307, arrayPendingTasks: "2-58", pendingTaskCount: 57)
+        let others = (1...8).map { job("90\($0)", state: "PENDING", reason: "Priority", submitTime: "2026-10-13T0\($0):30:00+00:00") }
+        let digest = OverviewDigest(clusters: [input(.aire, snapshot: snapshot(jobs: [remainder] + others))])
+        let list = digest.jobList(limit: 8)
+        #expect(list.rows.first?.job.jobId == "8248307")
+        #expect(list.showAll.map(\.title) == ["Show all 65 on AIRE"])
     }
 
-    @Test("The merge's groups are jobDisplayOrder's: a lower group always sorts first")
-    func queueRankMatchesSharedOrder() {
+    @Test("Shared display ranks agree with jobDisplayOrder: a lower rank always sorts first")
+    func displayRankMatchesSharedOrder() {
         let jobs = [
             job("5", state: "RUNNING"),
             job("6", state: "COMPLETING"),
@@ -347,23 +327,24 @@ struct OverviewDigestTests {
             job("11", state: "SUSPENDED"),
             job("12", state: "WEIRD")
         ]
-        let ranks = jobs.map(OverviewJobEntry.queueRank)
+        let ranks = jobs.map(jobDisplayRank)
         #expect(ranks == [0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4])
         for lhs in jobs {
-            for rhs in jobs where OverviewJobEntry.queueRank(lhs) < OverviewJobEntry.queueRank(rhs) {
+            for rhs in jobs where jobDisplayRank(lhs) < jobDisplayRank(rhs) {
                 #expect(jobDisplayOrder(lhs, rhs), "\(lhs.jobId) should sort before \(rhs.jobId)")
                 #expect(!jobDisplayOrder(rhs, lhs))
             }
         }
     }
 
-    @Test("The same job id on two clusters is two entries, ordered by cluster")
+    @Test("The same job id on two clusters is two rows")
     func sameIDTwoClusters() {
         let digest = OverviewDigest(clusters: [
             input(.aire, snapshot: snapshot(jobs: [job("123", state: "RUNNING")])),
             input(.calder, snapshot: snapshot(jobs: [job("123", state: "RUNNING")]))
         ])
-        #expect(digest.jobs.map(\.id) == ["aire:123", "calder:123"])
+        #expect(Set(digest.jobItems.map(\.id)).count == 2)
+        #expect(digest.jobList(limit: 8).rows.map(\.clusterID) == [.aire, .calder])
     }
 
     @Test("Missing and disabled clusters are named, never counted as empty")
@@ -373,7 +354,7 @@ struct OverviewDigestTests {
             input(.calder, phase: .off(hasCache: true), snapshot: snapshot(jobs: [job("1", state: "RUNNING")]), isEnabled: false)
         ])
         #expect(digest.disabled.map(\.id) == [.calder])
-        #expect(digest.jobs.isEmpty)
+        #expect(digest.jobItems.isEmpty)
         let loading = OverviewDigest(clusters: [
             input(.aire, snapshot: snapshot(jobs: [])),
             input(.calder, phase: .loadingFirstSnapshot, snapshot: nil)
@@ -441,6 +422,39 @@ struct OverviewDigestTests {
         #expect(items.first { $0.text == "L40 GPUs unavailable" }?.tab == .nodes)
         #expect(items.first { $0.text.hasPrefix("Scratch") }?.tone == .critical)
         #expect(items.first { $0.text.hasSuffix("held") }?.tone == .warning)
+    }
+
+    @Test("Attention rows: one per item, most severe first, each with one sentence and one fix")
+    func attentionRows() {
+        let storage = [StorageSummary(label: "Scratch", usedGB: 926, limitGB: 1024, usedPercent: 92)]
+        let aire = snapshot(jobs: [job("1", state: "PENDING", reason: "JobHeldUser")], nodes: calderNodes)
+        let calder = snapshot(storage: storage)
+        let digest = OverviewDigest(clusters: [
+            input(.aire, snapshot: aire),
+            input(.calder, phase: .stale, snapshot: calder, error: "Calder rejected the password.")
+        ])
+        let rows = digest.attentionRows
+        // Critical (Calder's sign-in, Calder's scratch), then warning
+        // (AIRE's held job), then out of service (AIRE's L40 pool).
+        #expect(rows.map(\.item.tone) == [.critical, .critical, .warning, .unavailable])
+        #expect(rows.map(\.profile.id) == [.calder, .calder, .aire, .aire])
+        #expect(rows[0].item.sentence == "Calder rejected the password.")
+        #expect(rows[0].item.fix == .connect)
+        #expect(rows[1].item.sentence == "Scratch is 92% full; jobs writing there may fail once it is full.")
+        #expect(rows[1].item.fix == .open(.storage))
+        #expect(rows[2].item.sentence == "1 job is held and will not start until released.")
+        #expect(rows[2].item.fix == .open(.jobs))
+        #expect(rows[3].item.fix == .open(.nodes))
+        #expect(OverviewFix.open(.storage).title(clusterName: "Calder") == "Open Storage")
+        #expect(OverviewFix.openCluster.title(clusterName: "Calder") == "Open Calder")
+        #expect(OverviewFix.checkSettings.title(clusterName: "Calder") == "Check Settings…")
+        // A live session's error goes to its page; a setup problem to Settings.
+        let live = OverviewDigest(clusters: [input(.calder, snapshot: calder, error: "scancel failed")])
+        #expect(live.attentionRows.first?.item.fix == .openCluster)
+        let setup = OverviewDigest(clusters: [
+            OverviewClusterInput(profile: .calder, phase: .notConnected, snapshot: nil, refreshFailure: RefreshFailure(kind: .configuration, message: "Collector script missing", detail: "", consecutiveCount: 1, date: Date()))
+        ])
+        #expect(setup.attentionRows.first?.item.fix == .checkSettings)
     }
 
     @Test("A Slurm outage over a healthy session reads as such, not as a sign-in problem")
@@ -569,63 +583,6 @@ struct OverviewDigestTests {
 }
 
 // MARK: - Job entries
-
-@Suite("Overview job entries")
-struct OverviewJobEntryTests {
-    @Test("Time reads like the Partitions tab: elapsed of limit, or the limit while queued")
-    func timeText() {
-        let running = OverviewJobEntry(profile: .aire, clusterOrder: 0, job: job("1", state: "RUNNING", elapsed: "1:23:45", timeLimit: "2-00:00:00"), isFromLiveSession: true)
-        #expect(running.timeText == "1 h 23 min of 2 days")
-        let pending = OverviewJobEntry(profile: .aire, clusterOrder: 0, job: job("2", state: "PENDING", timeLimit: "12:00:00"), isFromLiveSession: true)
-        #expect(pending.timeText == "limit 12 h")
-        let unlimited = OverviewJobEntry(profile: .aire, clusterOrder: 0, job: job("3", state: "RUNNING", elapsed: "5:00", timeLimit: "UNLIMITED"), isFromLiveSession: true)
-        #expect(unlimited.timeText == "5 min · no limit")
-    }
-
-    @Test("An array remainder says how many tasks wait; the GPU flag comes from the partition role")
-    func placement() {
-        let remainder = job("8248307", state: "PENDING", partition: "gpu", reason: "Priority", arrayJobID: 8248307, arrayPendingTasks: "2-58", pendingTaskCount: 57)
-        let entry = OverviewJobEntry(profile: .aire, clusterOrder: 0, job: remainder, isFromLiveSession: true)
-        #expect(entry.placementText == "57 tasks queued · Priority")
-        #expect(entry.isGPU)
-        #expect(entry.job.displayJobID == "8248307_[2-58]")
-        let cpu = OverviewJobEntry(profile: .aire, clusterOrder: 0, job: job("9", state: "RUNNING", partition: "nodes", reason: "node010"), isFromLiveSession: true)
-        #expect(!cpu.isGPU)
-        #expect(cpu.placementText == "1 node · node010")
-    }
-
-    @Test("A held job reads Held, as on the Jobs tab, never an ordinary Pending")
-    func heldLabel() {
-        let held = OverviewJobEntry(profile: .calder, clusterOrder: 1, job: job("9863", state: "PENDING", reason: "(JobHeldUser)"), isFromLiveSession: true)
-        #expect(held.stateLabel == "Held")
-        let queued = OverviewJobEntry(profile: .calder, clusterOrder: 1, job: job("9864", state: "PENDING", reason: "(Priority)"), isFromLiveSession: true)
-        #expect(queued.stateLabel == "Pending")
-    }
-}
-
-@Suite("Overview job list toggle")
-struct OverviewJobListToggleTests {
-    @Test("The expand button counts rows and names the job total once an array remainder stands for many")
-    func rowsVersusJobs() {
-        let remainder = job("8248307", state: "PENDING", reason: "Priority", arrayJobID: 8248307, arrayPendingTasks: "2-58", pendingTaskCount: 57)
-        let others = (1...8).map { job("90\($0)", state: $0 <= 2 ? "RUNNING" : "PENDING", reason: $0 <= 2 ? "gpu001" : "Priority") }
-        let digest = OverviewDigest(clusters: [
-            OverviewClusterInput(profile: .aire, phase: .live, snapshot: snapshot(jobs: [remainder] + others))
-        ])
-        #expect(digest.jobs.count == 9)
-        #expect(digest.counts.total == 65)
-        #expect(digest.rowsStandForMoreJobs)
-        #expect(digest.jobListToggleTitle(showingAll: false, limit: 8) == "Show all 9 rows (65 jobs)")
-        #expect(digest.jobListToggleTitle(showingAll: true, limit: 8) == "Show the first 8 rows")
-
-        let plain = OverviewDigest(clusters: [
-            OverviewClusterInput(profile: .aire, phase: .live, snapshot: snapshot(jobs: others + [job("999", state: "PENDING", reason: "Priority")]))
-        ])
-        #expect(!plain.rowsStandForMoreJobs)
-        #expect(plain.jobListToggleTitle(showingAll: false, limit: 8) == "Show all 9 jobs")
-        #expect(plain.jobListToggleTitle(showingAll: true, limit: 8) == "Show the first 8 jobs")
-    }
-}
 
 // MARK: - State pills
 

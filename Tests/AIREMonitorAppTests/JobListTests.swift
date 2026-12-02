@@ -415,3 +415,57 @@ struct InspectorWidthRuleTests {
         #expect(!InspectorWidthRule.closesInspector(isShown: false, from: 1440, to: 900, minimum: minimum))
     }
 }
+
+@Suite("Jobs page state")
+@MainActor
+struct JobsPageStateTests {
+    @Test("A selected job's copy follows the queue and stays once it leaves; outcomes of gone jobs go")
+    func sightingAndPruning() {
+        let state = ClusterDashboardState()
+        let first = running("1")
+        let second = pending("2")
+        state.selectJob("1", in: [first, second], now: now)
+        #expect(state.selectedJobID == "1")
+        #expect(state.selectedJobSighting?.job == first)
+        state.cancelStatus["2"] = .sent
+        state.cancelStatus["9"] = .failed("scancel: error")
+        state.noteJobs([first, second], now: now.addingTimeInterval(60))
+        #expect(state.selectedJobSighting?.at == now.addingTimeInterval(60))
+        #expect(state.cancelStatus.keys.sorted() == ["2"])
+        // The job leaves the queue: the selection and its last copy stay.
+        state.noteJobs([second], now: now.addingTimeInterval(120))
+        #expect(state.selectedJobID == "1")
+        #expect(state.selectedJobSighting?.at == now.addingTimeInterval(60))
+        // Selecting a job no longer listed keeps no stale copy of another.
+        state.selectJob("77", in: [second])
+        #expect(state.selectedJobSighting == nil)
+        state.selectJob(nil, in: [second])
+        #expect(state.selectedJobID == nil)
+    }
+}
+
+@Suite("Cancel wording")
+struct JobCancelWordingTests {
+    @Test("A job is cancelled by id; a pending array remainder only its queued tasks")
+    func wording() {
+        let plain = JobCancelWording(job: running("8248690", name: "train"), clusterName: "AIRE", runningSiblings: [])
+        #expect(plain.title == "Cancel AIRE job 8248690?")
+        #expect(plain.message == "Cancel job 8248690 train? This runs scancel on AIRE only.")
+        #expect(plain.actionTitle == "Cancel job")
+        #expect(plain.menuTitle == "Cancel Job…")
+        #expect(plain.keepTitle == "Keep job")
+        let remainder = Job(
+            jobId: "8248307", partition: "gpu", name: "pack", state: "PENDING",
+            elapsed: "0:00", timeLimit: "4:00:00", nodes: "1", reasonOrNodeList: "(Priority)",
+            arrayJobID: 8248307, arrayPendingTasks: "2-5", pendingTaskCount: 4
+        )
+        let tasks = (0..<6).map { Job(jobId: "8248307_\($0)", state: "RUNNING", arrayJobID: 8248307) }
+        let array = JobCancelWording(job: remainder, clusterName: "AIRE", runningSiblings: tasks)
+        #expect(array.title == "Cancel the queued tasks of AIRE array 8248307?")
+        #expect(array.actionTitle == "Cancel queued tasks")
+        #expect(array.menuTitle == "Cancel Queued Tasks…")
+        #expect(array.message.contains("scancel --state=PENDING 8248307"))
+        #expect(array.message.contains("Running tasks (8248307_0, 8248307_1, 8248307_2, 8248307_3 and 2 more) keep running."))
+        #expect(JobCancelWording.statusText(.sent, clusterName: "AIRE") == "scancel sent to AIRE — the job list refreshes shortly")
+    }
+}

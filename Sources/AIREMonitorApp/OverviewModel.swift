@@ -24,6 +24,8 @@ struct OverviewClusterInput {
     let schedulerIssue: String?
     /// The last failed refresh (automatic ones included), until a success.
     let refreshFailure: RefreshFailure?
+    /// The last usage sample per running job (`ClusterSession.jobUsage`).
+    let usage: [String: JobUsageSummary]
 
     init(
         profile: ClusterProfile,
@@ -33,7 +35,8 @@ struct OverviewClusterInput {
         fleet: GPUFleet? = nil,
         errorMessage: String? = nil,
         schedulerIssue: String? = nil,
-        refreshFailure: RefreshFailure? = nil
+        refreshFailure: RefreshFailure? = nil,
+        usage: [String: JobUsageSummary] = [:]
     ) {
         self.profile = profile
         self.isEnabled = isEnabled
@@ -43,6 +46,7 @@ struct OverviewClusterInput {
         self.errorMessage = errorMessage
         self.schedulerIssue = schedulerIssue
         self.refreshFailure = refreshFailure
+        self.usage = usage
     }
 
     @MainActor
@@ -56,7 +60,8 @@ struct OverviewClusterInput {
             fleet: session.gpuFleet,
             errorMessage: session.errorMessage,
             schedulerIssue: session.schedulerIssue,
-            refreshFailure: session.lastRefreshFailure
+            refreshFailure: session.lastRefreshFailure,
+            usage: session.jobUsage
         )
     }
 
@@ -79,8 +84,8 @@ struct OverviewDigest {
     let missing: [OverviewMissingCluster]
     /// Clusters the user switched off. Their cached data is not shown.
     let disabled: [ClusterProfile]
-    /// Jobs from every reporting cluster, in the shared display order.
-    let jobs: [OverviewJobEntry]
+    /// Jobs from every reporting cluster, as list rows (cluster-qualified).
+    let jobItems: [JobListItem]
     /// The user's jobs across reporting clusters (array remainders count
     /// every queued task).
     let counts: JobQueueCounts
@@ -98,7 +103,7 @@ struct OverviewDigest {
         var reporting: [OverviewClusterReport] = []
         var missing: [OverviewMissingCluster] = []
         var disabled: [ClusterProfile] = []
-        var jobsByCluster: [[OverviewJobEntry]] = []
+        var jobItems: [JobListItem] = []
         var attention: [OverviewAttentionLine] = []
         var counts = JobQueueCounts()
 
@@ -143,14 +148,13 @@ struct OverviewDigest {
                     counts: clusterCounts
                 )
             )
-            jobsByCluster.append(snapshot.jobs.map { job in
-                OverviewJobEntry(
-                    profile: cluster.profile,
-                    clusterOrder: order,
-                    job: job,
-                    isFromLiveSession: cluster.isLive
-                )
-            })
+            jobItems += JobListItem.items(
+                for: snapshot.jobs,
+                profile: cluster.profile,
+                clusterOrder: order,
+                usage: cluster.usage,
+                collectedAt: SlurmTimestamp.parse(snapshot.collectedAt)
+            )
             let items = OverviewAttention.items(
                 snapshot: snapshot,
                 fleet: cluster.fleet,
@@ -164,15 +168,13 @@ struct OverviewDigest {
                 attention.append(OverviewAttentionLine(profile: cluster.profile, items: items))
             }
         }
-        let jobs = OverviewJobEntry.merged(jobsByCluster)
-
         clusterCount = clusters.count
         liveCount = live
         signingInCount = signingIn
         self.reporting = reporting
         self.missing = missing
         self.disabled = disabled
-        self.jobs = jobs
+        self.jobItems = jobItems
         self.counts = counts
         self.attention = attention
     }
@@ -222,24 +224,39 @@ struct OverviewDigest {
         return "\(total) · \(counts.summary)"
     }
 
-    /// Some row stands for several jobs (a queued array remainder), so the
-    /// list has fewer rows than the header and the cluster tags count.
-    var rowsStandForMoreJobs: Bool {
-        counts.total != jobs.count
+    /// The overview's list: up to `limit` rows across clusters in the Jobs
+    /// list's default order (running jobs that end soonest first, then the
+    /// pending ones that have waited longest; both are times, so they
+    /// compare across clusters where Slurm ids do not), and for each
+    /// cluster with rows left out, a way to the rest on its own page.
+    func jobList(limit: Int) -> OverviewJobList {
+        let ordered = JobListSection.sections(jobItems).flatMap(\.items)
+        let shown = Array(ordered.prefix(limit))
+        let shownIDs = Set(shown.map(\.id))
+        var showAll: [OverviewJobList.ShowAll] = []
+        for report in reporting {
+            let clusterItems = ordered.filter { $0.clusterID == report.profile.id }
+            let hidden = clusterItems.filter { !shownIDs.contains($0.id) }
+            if !hidden.isEmpty {
+                showAll.append(OverviewJobList.ShowAll(profile: report.profile, jobCount: report.counts.total))
+            }
+        }
+        return OverviewJobList(rows: shown, showAll: showAll)
     }
 
-    /// The combined list's expand / collapse button. The list is capped by
-    /// rows, while the header counts every queued array task as a job, so
-    /// once those differ the button counts rows and names the job total
-    /// ("Show all 9 rows (65 jobs)") instead of contradicting the header.
-    func jobListToggleTitle(showingAll: Bool, limit: Int) -> String {
-        guard rowsStandForMoreJobs else {
-            return showingAll ? "Show the first \(limit) jobs" : "Show all \(jobs.count) jobs"
+    /// Every attention item as a row of its own, the most severe first;
+    /// clusters keep their catalogue order within a severity.
+    var attentionRows: [OverviewAttentionRow] {
+        let rows = attention.flatMap { line in
+            line.items.map { OverviewAttentionRow(profile: line.profile, item: $0) }
         }
-        if showingAll {
-            return "Show the first \(limit) rows"
-        }
-        return "Show all \(jobs.count) rows (\(counts.total == 1 ? "1 job" : "\(counts.total) jobs"))"
+        return rows.enumerated()
+            .sorted { lhs, rhs in
+                let left = lhs.element.item.tone.severityRank
+                let right = rhs.element.item.tone.severityRank
+                return left != right ? left < right : lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     /// Explains an empty combined queue without overstating it: clusters
@@ -309,12 +326,69 @@ struct OverviewClusterReport: Identifiable {
 /// Something on one cluster the user should act on or know about.
 struct OverviewAttentionItem: Identifiable, Equatable {
     let id: String
+    /// A short name ("Scratch 92% full").
     let text: String
     let help: String
     let tone: StatusTone
     let systemImage: String
     /// Where the details live; nil opens the cluster on its current tab.
     let tab: DashboardTab?
+    /// The overview's row: one sentence.
+    var sentence: String
+    /// The one button beside it.
+    var fix: OverviewFix
+
+    init(id: String, text: String, help: String, tone: StatusTone, systemImage: String, tab: DashboardTab?, sentence: String? = nil, fix: OverviewFix? = nil) {
+        self.id = id
+        self.text = text
+        self.help = help
+        self.tone = tone
+        self.systemImage = systemImage
+        self.tab = tab
+        self.sentence = sentence ?? text
+        self.fix = fix ?? tab.map(OverviewFix.open) ?? .openCluster
+    }
+}
+
+/// Where an attention row's button goes.
+enum OverviewFix: Equatable {
+    /// Sign in again (the sheet or straight away, as Connect decides).
+    case connect
+    /// The cluster's page on this tab.
+    case open(DashboardTab)
+    /// Settings > General with its Advanced rows: a setup problem.
+    case checkSettings
+    /// The cluster's page as it was (its banner says the rest).
+    case openCluster
+
+    func title(clusterName: String) -> String {
+        switch self {
+        case .connect: return "Connect"
+        case .open(let tab): return "Open \(tab.title)"
+        case .checkSettings: return "Check Settings…"
+        case .openCluster: return "Open \(clusterName)"
+        }
+    }
+}
+
+/// One attention item with its cluster, for the overview's rows.
+struct OverviewAttentionRow: Identifiable, Equatable {
+    let profile: ClusterProfile
+    let item: OverviewAttentionItem
+
+    var id: String { "\(profile.id.rawValue):\(item.id)" }
+}
+
+extension StatusTone {
+    /// Most severe first: critical, warning, then out of service.
+    var severityRank: Int {
+        switch self {
+        case .critical: return 0
+        case .warning: return 1
+        case .unavailable: return 2
+        case .normal: return 3
+        }
+    }
 }
 
 struct OverviewAttentionLine: Identifiable {
@@ -350,7 +424,8 @@ enum OverviewAttention {
                 help: "\(issue). The SSH session is fine, so signing in again would not help; anything that could not be refreshed shows the previous data.",
                 tone: .warning,
                 systemImage: "server.rack",
-                tab: nil
+                tab: nil,
+                sentence: "Slurm is not answering; the last figures stay on screen."
             ))
         }
 
@@ -364,7 +439,8 @@ enum OverviewAttention {
                     help: "\(item.label) is over its quota: new writes there will fail until you free space.",
                     tone: .critical,
                     systemImage: "externaldrive.badge.xmark",
-                    tab: .storage
+                    tab: .storage,
+                    sentence: "\(item.label) is over its quota: new writes there fail until you free space."
                 ))
             } else if let percent = item.pressurePercent {
                 let rounded = Int(percent.rounded())
@@ -377,7 +453,10 @@ enum OverviewAttention {
                         : "\(item.label) is \(rounded)% full (\(OverviewFormat.usageText(item))). Jobs writing there may fail once it is full.",
                     tone: .critical,
                     systemImage: "externaldrive.badge.exclamationmark",
-                    tab: .storage
+                    tab: .storage,
+                    sentence: filesBound
+                        ? "\(item.label) has used \(rounded)% of its file quota; jobs creating files there may fail."
+                        : "\(item.label) is \(rounded)% full; jobs writing there may fail once it is full."
                 ))
             }
         }
@@ -392,7 +471,10 @@ enum OverviewAttention {
                 help: "Their dependency can no longer be satisfied (the job it waits for failed or was cancelled). Cancel and resubmit them.",
                 tone: .critical,
                 systemImage: "link.badge.plus",
-                tab: .jobs
+                tab: .jobs,
+                sentence: neverStart == 1
+                    ? "1 job can never start: the job it depends on failed. Cancel and resubmit it."
+                    : "\(neverStart) jobs can never start: the jobs they depend on failed. Cancel and resubmit them."
             ))
         }
 
@@ -403,7 +485,10 @@ enum OverviewAttention {
                 help: "Held by you or an administrator: \(counts.held == 1 ? "it" : "they") will not start until released.",
                 tone: .warning,
                 systemImage: "pause.circle",
-                tab: .jobs
+                tab: .jobs,
+                sentence: counts.held == 1
+                    ? "1 job is held and will not start until released."
+                    : "\(counts.held) jobs are held and will not start until released."
             ))
         }
 
@@ -418,7 +503,8 @@ enum OverviewAttention {
                 // and in the capacity signal: out of service, not a fault.
                 tone: .unavailable,
                 systemImage: "memorychip",
-                tab: .nodes
+                tab: .nodes,
+                sentence: "No \(pool.label) node accepts work, so no \(pool.label) job can start."
             ))
         }
         return items
@@ -440,7 +526,9 @@ enum OverviewAttention {
                     : "\(failure.message). Check Project root in Settings > General; signing in will not fix it.",
                 tone: .critical,
                 systemImage: "wrench.and.screwdriver.fill",
-                tab: nil
+                tab: nil,
+                sentence: "A setup problem on this Mac stops every refresh: \(ClusterStatusContent.firstLine(failure.message))",
+                fix: .checkSettings
             )
         case .clusterSide:
             return OverviewAttentionItem(
@@ -449,7 +537,8 @@ enum OverviewAttention {
                 help: "\(failure.message). The SSH session is fine, so signing in again would not help; anything that could not be refreshed shows the previous data.",
                 tone: .warning,
                 systemImage: "server.rack",
-                tab: nil
+                tab: nil,
+                sentence: "Slurm is not answering; the last figures stay on screen."
             )
         case .transport:
             guard isLive, failure.consecutiveCount >= 2 else {
@@ -461,7 +550,8 @@ enum OverviewAttention {
                 help: "\(failure.message) — \(failure.consecutiveCount) failures in a row. The last snapshot stays on screen while the app retries.",
                 tone: .warning,
                 systemImage: "wifi.exclamationmark",
-                tab: nil
+                tab: nil,
+                sentence: "Refreshes are failing (\(failure.consecutiveCount) in a row); the last figures stay on screen while the app retries."
             )
         }
     }
@@ -477,7 +567,7 @@ enum OverviewAttention {
         if let refreshFailure, refreshFailure.describes(error) {
             // A single connection failure is no attention item on its own
             // account, but the user asked for this refresh: say it failed.
-            return refreshFailureItem(refreshFailure, isLive: isLive) ?? refreshFailed(error)
+            return refreshFailureItem(refreshFailure, isLive: isLive) ?? refreshFailed(error, isLive: isLive)
         }
         let firstLine = ClusterStatusContent.firstLine(error)
         return OverviewAttentionItem(
@@ -486,18 +576,24 @@ enum OverviewAttention {
             help: firstLine,
             tone: .critical,
             systemImage: "exclamationmark.triangle.fill",
-            tab: nil
+            tab: nil,
+            sentence: firstLine,
+            // Off a live session a failed sign-in or refresh is fixed by
+            // signing in; on one, the cluster's page says what failed.
+            fix: isLive ? .openCluster : .connect
         )
     }
 
-    static func refreshFailed(_ error: String) -> OverviewAttentionItem {
+    static func refreshFailed(_ error: String, isLive: Bool = true) -> OverviewAttentionItem {
         OverviewAttentionItem(
             id: "refresh-failed",
             text: "Refresh failed",
             help: ClusterStatusContent.firstLine(error),
             tone: .critical,
             systemImage: "exclamationmark.triangle.fill",
-            tab: nil
+            tab: nil,
+            sentence: "The last refresh failed: \(ClusterStatusContent.firstLine(error))",
+            fix: isLive ? .openCluster : .connect
         )
     }
 
@@ -535,8 +631,9 @@ struct OverviewClusterStats {
     /// Nodes that accept no new work (the NodeStateInfo allow-list: down,
     /// drained, maintenance reservation, not responding, unknown…).
     let unavailableNodes: Int
-    let partitionCount: Int
-    let walltime: (display: String, detail: String)?
+    /// The space closest to a limit (space or file count, the Storage
+    /// tab's rule); nil without storage figures.
+    let fullestStorage: StorageSummary?
 
     init(profile: ClusterProfile, snapshot: ClusterSnapshot, fleet: GPUFleet) {
         counts = JobQueueCounts(jobs: snapshot.jobs)
@@ -564,184 +661,66 @@ struct OverviewClusterStats {
         cpuNodesReporting = cpuNodes
         nodeCount = snapshot.nodes.count
         unavailableNodes = unavailable
-        partitionCount = Set(snapshot.partitions.map(\.partition)).count
-        walltime = OverviewFormat.maximumWalltime(partitions: snapshot.partitions, profile: profile)
+        fullestStorage = OverviewClusterStats.fullest(snapshot.sortedStorage)
+    }
+
+    /// Over quota first, then the highest pressure; the first space in the
+    /// Storage tab's order on a tie. Spaces without figures never win over
+    /// one with them.
+    static func fullest(_ storage: [StorageSummary]) -> StorageSummary? {
+        var best: (item: StorageSummary, key: Double)?
+        for item in storage {
+            let key = item.overQuota == true ? Double.infinity : (item.pressurePercent ?? -1)
+            if best == nil || key > best!.key {
+                best = (item, key)
+            }
+        }
+        return best?.item
     }
 }
 
 // MARK: - Jobs
 
-/// A job tagged with the cluster it belongs to. Slurm job ids are only
-/// unique within one controller — AIRE and Calder can both have a job
-/// 123456 — so the identity is cluster-qualified.
-struct OverviewJobEntry: Identifiable {
-    let profile: ClusterProfile
-    let job: Job
-    let state: JobState
-    let isFromLiveSession: Bool
-    let isGPU: Bool
-    let timeText: String
-    let placementText: String
-    let clusterOrder: Int
+/// The overview's job list: the rows shown, and per cluster with rows left
+/// out, its "Show all".
+struct OverviewJobList: Equatable {
+    struct ShowAll: Identifiable, Equatable {
+        let profile: ClusterProfile
+        /// Every job of the cluster (array tasks counted individually).
+        let jobCount: Int
 
-    var id: String { "\(profile.id.rawValue):\(job.jobId)" }
+        var id: ClusterID { profile.id }
 
-    /// What the row's pill says ("Held" for a held job, as on the Jobs
-    /// tab), for VoiceOver.
-    var stateLabel: String {
-        StatePillPresentation(job: job).label
-    }
-
-    init(profile: ClusterProfile, clusterOrder: Int, job: Job, isFromLiveSession: Bool) {
-        self.profile = profile
-        self.job = job
-        self.isFromLiveSession = isFromLiveSession
-        self.clusterOrder = clusterOrder
-        state = job.jobState
-
-        // Prefer the cluster's own partition knowledge; fall back to the
-        // job's GPU request for partitions the profile does not know (or
-        // multi-partition pending jobs like "gpu,nodes").
-        if let role = profile.role(forPartition: job.partition) {
-            isGPU = role == .gpu
-        } else {
-            isGPU = job.gpuRequest != nil
-        }
-
-        timeText = Self.timeText(job: job, state: state)
-
-        let reason = job.reasonOrNodeList.trimmingCharacters(in: .whitespaces)
-        if job.isArrayRemainder {
-            let tasks = job.taskMultiplicity
-            placementText = [tasks == 1 ? "1 task queued" : "\(tasks) tasks queued", reason.isEmpty ? nil : reason]
-                .compactMap { $0 }
-                .joined(separator: " · ")
-        } else {
-            let nodeCount = job.nodes.trimmingCharacters(in: .whitespaces)
-            let nodesLabel = nodeCount.isEmpty ? nil : (nodeCount == "1" ? "1 node" : "\(nodeCount) nodes")
-            placementText = [nodesLabel, reason.isEmpty ? nil : reason]
-                .compactMap { $0 }
-                .joined(separator: " · ")
+        var title: String {
+            "Show all \(groupedNumber(jobCount)) on \(profile.displayName)"
         }
     }
 
-    /// "1 h 23 min of 2 days" for a running job, "limit 2 days" for a
-    /// queued one — the same duration wording as the Partitions tab.
-    static func timeText(job: Job, state: JobState) -> String {
-        let limit = job.timeLimit.trimmingCharacters(in: .whitespaces)
-        let limitText = limit.isEmpty ? nil : formatSlurmTimeLimit(limit)
-        if state.occupiesNodes || state == .suspended {
-            let elapsed = slurmElapsedSeconds(job.elapsed).map { slurmDurationText(seconds: $0) } ?? job.elapsed
-            guard let limitText else {
-                return elapsed
-            }
-            // "5 min of no limit" reads oddly; an unlimited job just runs.
-            return slurmDurationSeconds(limit) == nil ? "\(elapsed) · \(limitText)" : "\(elapsed) of \(limitText)"
-        }
-        if let limitText, state.isPending {
-            return "limit \(limitText)"
-        }
-        return limitText.map { "\(job.elapsed) of \($0)" } ?? job.elapsed
-    }
+    let rows: [JobListItem]
+    let showAll: [ShowAll]
+}
 
-    /// One list from every cluster's jobs. Each cluster keeps the shared
-    /// order of the Jobs tab and the menu bar (HPCCore `jobDisplayOrder`:
-    /// running, then waiting on resources, dependencies, holds; then by
-    /// id). Across clusters the group decides first (every running job
-    /// before any queued one), then submit time: Slurm ids come from two
-    /// independent controllers and are not comparable — Calder's 5-digit
-    /// ids would always sort before AIRE's 7-digit ones and take every row
-    /// of the collapsed list — while submit time is the cross-cluster
-    /// equivalent of an id (both count submissions). A job without a submit
-    /// time goes after those with one; full ties go to catalog order.
-    ///
-    /// A merge, not a sort with a mixed comparator: within a cluster the
-    /// order stays exactly the Jobs tab's, even where submit times and ids
-    /// disagree (a requeued job), and no comparison ever mixes the two keys.
-    static func merged(_ clusters: [[OverviewJobEntry]]) -> [OverviewJobEntry] {
-        let lists = clusters.map { $0.sorted { jobDisplayOrder($0.job, $1.job) } }
-        // Parsed once per job, not once per comparison.
-        let keys = lists.map { list in
-            list.map { entry in
-                (rank: queueRank(entry.job), submitted: entry.job.submitTime.flatMap(SlurmTimestamp.parse) ?? .distantFuture)
-            }
-        }
-        var next = Array(repeating: 0, count: lists.count)
-        var merged: [OverviewJobEntry] = []
-        merged.reserveCapacity(lists.reduce(0) { $0 + $1.count })
-        while true {
-            var best: Int?
-            for index in lists.indices where next[index] < lists[index].count {
-                guard let current = best else {
-                    best = index
-                    continue
-                }
-                let candidate = keys[index][next[index]]
-                let leader = keys[current][next[current]]
-                if (candidate.rank, candidate.submitted) < (leader.rank, leader.submitted) {
-                    best = index
-                }
-            }
-            guard let chosen = best else {
-                break
-            }
-            merged.append(lists[chosen][next[chosen]])
-            next[chosen] += 1
-        }
-        return merged
-    }
+// MARK: - Cluster blocks
 
-    /// The group `jobDisplayOrder` sorts by first (HPCCore's
-    /// `jobDisplayRank`), so the merge's groups are the Jobs tab's.
-    static func queueRank(_ job: Job) -> Int {
-        jobDisplayRank(job)
+/// The age beside a cluster's state on its overview block: how long the
+/// session has been up while it is live ("up 3 h 12 min"), how old the
+/// figures are otherwise ("figures from 4 h ago"); nil when neither is
+/// known.
+enum OverviewClusterAge {
+    static func text(isLive: Bool, sessionSince: Date?, collectedAt: String?, now: Date) -> String? {
+        if isLive, let sessionSince {
+            return "up \(SessionAge.text(now.timeIntervalSince(sessionSince)))"
+        }
+        guard let collectedAt, let date = SlurmTimestamp.parse(collectedAt) else {
+            return nil
+        }
+        return "figures from \(SlurmTimestamp.ageText(from: date, now: now))"
     }
 }
 
 // MARK: - Formatting
 
 enum OverviewFormat {
-    /// Seconds for comparing time limits: "infinite"/"UNLIMITED" sorts
-    /// above every finite limit, anything unparsable below.
-    static func limitRank(_ raw: String) -> Double {
-        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lowered == "infinite" || lowered == "unlimited" {
-            return .infinity
-        }
-        return slurmDurationSeconds(raw).map(Double.init) ?? -1
-    }
-
-    /// The longest limit any partition allows, plus a per-partition
-    /// breakdown for the tooltip. Nil when the snapshot predates time limits.
-    static func maximumWalltime(
-        partitions: [PartitionSummary],
-        profile: ClusterProfile
-    ) -> (display: String, detail: String)? {
-        // sinfo emits one row per partition *and* state; the limit is a
-        // partition property, so keep the first non-empty one per name.
-        var limits: [String: String] = [:]
-        for row in partitions {
-            guard limits[row.partition] == nil,
-                  let limit = row.timeLimit?.trimmingCharacters(in: .whitespaces),
-                  !limit.isEmpty else {
-                continue
-            }
-            limits[row.partition] = limit
-        }
-        guard let longest = limits.max(by: { limitRank($0.value) < limitRank($1.value) }) else {
-            return nil
-        }
-        let ordered = limits.keys.sorted { lhs, rhs in
-            let lhsRank = profile.hint(forPartition: lhs)?.sortRank ?? Int.max
-            let rhsRank = profile.hint(forPartition: rhs)?.sortRank ?? Int.max
-            return lhsRank == rhsRank ? lhs < rhs : lhsRank < rhsRank
-        }
-        let detail = ordered
-            .map { "\($0): \(formatSlurmTimeLimit(limits[$0] ?? ""))" }
-            .joined(separator: "\n")
-        return (formatSlurmTimeLimit(longest.value), "Longest job a partition allows\n\(detail)")
-    }
-
     static func usedPercent(_ item: StorageSummary) -> Double? {
         if let percent = item.usedPercent {
             return percent

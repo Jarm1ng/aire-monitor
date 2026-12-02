@@ -534,6 +534,16 @@ struct PreviewRenderTests {
                 live.selection = .overview
                 try shot(live, "overview")
 
+                // The overview with its first job in the inspector.
+                let overviewInspected = makeModel()
+                overviewInspected.selection = .overview
+                if let first = OverviewDigest(sessions: overviewInspected.sessions).jobList(limit: OverviewDashboard.jobRowLimit).rows.first,
+                   let session = overviewInspected.session(for: first.clusterID) {
+                    overviewInspected.inspector.overviewJob = first.id
+                    session.dashboard.selectJob(first.job.jobId, in: session.snapshot?.jobs ?? [])
+                    try shot(overviewInspected, "overview-inspector", inspector: Self.jobInspector(session))
+                }
+
                 // The Jobs page with the inspector: a running job selected,
                 // then nothing selected; and a queue with no jobs.
                 let inspected = makeModel()
@@ -554,6 +564,27 @@ struct PreviewRenderTests {
                 }
                 empty.selection = .cluster(.calder)
                 try shot(empty, "calder-jobs-none")
+
+                // Sampling off: no usage column, the inspector says so.
+                let unsampled = makeModel()
+                unsampled.sampleJobUsage = false
+                unsampled.selection = .cluster(.aire)
+                try shot(unsampled, "aire-jobs-sampling-off")
+
+                // A cluster that reports no GPU nodes.
+                let noGPU = makeModel()
+                let noGPUCalder = try calder(of: noGPU)
+                if let snapshot = noGPUCalder.snapshot {
+                    noGPUCalder.installPreviewState(
+                        snapshot: PreviewModels.snapshot(snapshot, nodes: snapshot.nodes.filter { $0.gpuCount == 0 }),
+                        history: noGPUCalder.history,
+                        isLoggedIn: true
+                    )
+                }
+                noGPU.selection = .cluster(.calder)
+                try shot(noGPU, "calder-jobs-no-gpu-nodes")
+                noGPU.selection = .overview
+                try shot(noGPU, "overview-no-gpu-nodes")
 
                 for state in PreviewModels.FailureState.allCases {
                     let model = makeModel()
@@ -1007,13 +1038,13 @@ struct PreviewRenderTests {
 /// access, no notification prompt, no refresh timers, no SSH.
 @MainActor
 enum PreviewModels {
-    /// `snapshot` with other jobs.
-    static func snapshot(_ snapshot: ClusterSnapshot, jobs: [Job]) -> ClusterSnapshot {
+    /// `snapshot` with other jobs or nodes.
+    static func snapshot(_ snapshot: ClusterSnapshot, jobs: [Job]? = nil, nodes: [NodeSummary]? = nil) -> ClusterSnapshot {
         ClusterSnapshot(
             schemaVersion: snapshot.schemaVersion, collectedAt: snapshot.collectedAt, startedAt: snapshot.startedAt,
             durationMs: snapshot.durationMs, timings: snapshot.timings, storageSkipped: snapshot.storageSkipped,
-            cluster: snapshot.cluster, remote: snapshot.remote, jobs: jobs, partitions: snapshot.partitions,
-            nodes: snapshot.nodes, storage: snapshot.storage, errors: snapshot.errors, warnings: snapshot.warnings,
+            cluster: snapshot.cluster, remote: snapshot.remote, jobs: jobs ?? snapshot.jobs, partitions: snapshot.partitions,
+            nodes: nodes ?? snapshot.nodes, storage: snapshot.storage, errors: snapshot.errors, warnings: snapshot.warnings,
             jobUsage: snapshot.jobUsage
         )
     }

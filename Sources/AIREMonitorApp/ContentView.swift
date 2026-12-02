@@ -310,6 +310,12 @@ struct ClusterDashboardView: View {
         .toolbar {
             clusterToolbar(presentation)
         }
+        // The selected job's last-seen copy follows the queue, and cancel
+        // outcomes of jobs that left it go, whether or not the inspector
+        // is open.
+        .onChange(of: session.snapshot?.jobs) { _, jobs in
+            dashboard.noteJobs(jobs ?? [])
+        }
         .animation(AppMotion.ease, value: showsTabs)
         .animation(AppMotion.ease, value: presentation.phase)
     }

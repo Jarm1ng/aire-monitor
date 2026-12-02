@@ -536,6 +536,25 @@ extension AppModel {
         selection = .cluster(id)
     }
 
+    /// The job's cluster on its Terminal tab, tailing the job's stdout
+    /// over that cluster's session (the overview's job actions).
+    func tailOutput(of job: Job, on id: ClusterID) {
+        guard let session = session(for: id) else {
+            return
+        }
+        selectCluster(id, tab: .terminal)
+        session.terminals.openTail(job: job, settings: session.settings)
+    }
+
+    /// The job's cluster on its Files tab, at the job's working directory.
+    func browseWorkDir(of job: Job, on id: ClusterID) {
+        guard let session = session(for: id), let workDir = job.workDir, !workDir.isEmpty else {
+            return
+        }
+        selectCluster(id, tab: .files)
+        session.files.navigate(to: workDir)
+    }
+
     /// Selects `id`, on `tab` when given.
     func selectCluster(_ id: ClusterID, tab: DashboardTab? = nil) {
         if let tab, let session = session(for: id) {
