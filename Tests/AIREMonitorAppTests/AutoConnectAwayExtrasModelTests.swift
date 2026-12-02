@@ -685,6 +685,25 @@ struct AutoConnectAwayExtrasModelTests {
         }
     }
 
+    @Test("A request whose password cannot be read without asking ends at once in the status file, not 'queued' until --wait gives up")
+    func requestReportWhenThePasswordCannotBeRead() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        // Armed when it was checked; the read now needs the user.
+        h.credentials.failNonInteractiveReads(with: .needsUser)
+        let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
+        #expect(answer["result"] as? String == "accepted")
+        try await waitUntil("ended in the report") {
+            h.model.autoConnectStatus().request?.clusters["calder"] == "password-unreadable"
+        }
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+    }
+
     @Test("hpc-session auto-connect: settings applied, saved at once and answered; bad values refused")
     func settingsRequest() async throws {
         let folder = try stateFolder()

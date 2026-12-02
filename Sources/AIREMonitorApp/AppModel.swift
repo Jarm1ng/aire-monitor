@@ -920,6 +920,11 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             // ahead of it.
             await previous?.value
             guard let loginPassword else {
+                // A request's clusters never got their turn: the report
+                // says why, so `reconnect --wait` stops at once.
+                if origin.isRequested {
+                    self?.requestEndedBeforeItsChain(ids, generation: generation)
+                }
                 return
             }
             await self?.runLoginChain(
@@ -3041,6 +3046,16 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         Log.sharing.info("hpc-session reconnect accepted: \(names.joined(separator: ", "), privacy: .public)")
         publishAutoConnectStatus()
         return AppStateChannel.Response(id: request.id, result: .accepted, message: message, clusters: verdicts)
+    }
+
+    /// A request whose sign-ins never started: no password could be read
+    /// without asking (or none is saved), or the user cancelled during the
+    /// read.
+    private func requestEndedBeforeItsChain(_ ids: [ClusterID], generation: Int) {
+        let word = loginChainGeneration == generation ? "password-unreadable" : "cancelled"
+        for id in ids {
+            reportRequested(id, word, onlyIfPending: true)
+        }
     }
 
     /// Records how a requested sign-in of `id` stands, for the status file.

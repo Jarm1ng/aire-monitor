@@ -351,6 +351,20 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertLess(time.time() - started, 20, "it stopped at the decline, not at the deadline")
         self.assertIn("the Duo push was declined", result.stderr)
 
+    def test_reconnect_wait_stops_when_the_password_cannot_be_read(self):
+        answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
+            def unreadable():
+                while not app.requests:
+                    time.sleep(0.05)
+                app.report = {"id": app.requests[0]["id"], "clusters": {"calder": "password-unreadable"}}
+            threading.Thread(target=unreadable, daemon=True).start()
+            started = time.time()
+            result = self.run_cli("reconnect", "calder", "--wait=60")
+        self.assertEqual(result.returncode, 75)
+        self.assertLess(time.time() - started, 20)
+        self.assertIn("could not be read without asking", result.stderr)
+
     def test_reconnect_wait_ignores_another_requests_report(self):
         answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
         with FakeApp(self.state, lock=self.lock, answer=answer) as app:

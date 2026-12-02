@@ -263,6 +263,7 @@ ENDINGS = {
     "cancelled": "the sign-in was cancelled",
     "failed": "the sign-in failed",
     "not-attempted": "not tried (an earlier sign-in of this request ended without a session, or it was paused, changed or cancelled)",
+    "password-unreadable": "the saved password could not be read without asking (or none is saved)",
 }
 
 

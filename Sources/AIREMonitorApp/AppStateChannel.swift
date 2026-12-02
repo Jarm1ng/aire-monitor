@@ -26,8 +26,8 @@ final class AppStateChannel {
         /// cluster: "queued", "signing-in", then how it ended ("signed-in",
         /// "declined", "not-approved", "timed-out", "password-rejected",
         /// "password-expired", "jump-host-failed", "cancelled", "failed",
-        /// "not-attempted"). `reconnect --wait` stops as soon as every
-        /// cluster it asked for is up or ended.
+        /// "not-attempted", "password-unreadable"). `reconnect --wait` stops
+        /// as soon as every cluster it asked for is up or ended.
         struct RequestReport: Codable, Equatable {
             var id: String
             var clusters: [String: String]
