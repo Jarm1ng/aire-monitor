@@ -1657,6 +1657,10 @@ class RunnerTests(unittest.TestCase):
             payload = json.loads(text)
             for key in ("collected_at", "started_at", "duration_ms", "timings"):
                 payload.pop(key, None)
+            # A running job's elapsed time is counted up to the moment of
+            # the run, so two runs a second apart never agree on it.
+            for job in payload.get("jobs") or []:
+                job.pop("elapsed", None)
             return payload
         self.assertEqual(stable(through.stdout), stable(direct.stdout))
         # The collector's compiled form is kept for the next run.
