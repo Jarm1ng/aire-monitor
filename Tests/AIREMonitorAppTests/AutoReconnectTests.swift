@@ -1092,6 +1092,26 @@ struct AutoReconnectTransitionTests {
         two.sessionDropped(.aire, at: t0.addingTimeInterval(7200 + 160))
         two.sessionDropped(.calder, at: t0.addingTimeInterval(7200 + 170))
         #expect(two.budget.unansweredInARow == 3)
+        // A round whose second cluster came up late (a late success) is
+        // still one round.
+        var late = AutoReconnectPolicy()
+        late.sessionDropped(.aire, at: t0)
+        late.sessionDropped(.calder, at: t0)
+        let start = t0.addingTimeInterval(3600)
+        late.attemptStarted(.aire, at: start)
+        late.attemptStarted(.calder, at: start)
+        late.record(.succeeded(passwordVerified: true), for: .aire, automatic: true, at: start.addingTimeInterval(20), duo: .approved, mode: .alsoWhileAway)
+        let beforeCharge = late.budget
+        late.record(.failed, for: .calder, automatic: true, at: start.addingTimeInterval(60), duo: .approved, mode: .alsoWhileAway)
+        let charge = AutoReconnectPolicy.ChargedAttempt(
+            at: start.addingTimeInterval(60), identity: "calder-socket", budgetBefore: beforeCharge, budgetAfter: late.budget,
+            chain: late.plan(of: .calder)?.lastAttemptAt
+        )
+        let took = late.lateSuccess(.calder, of: charge, identity: "calder-socket", at: start.addingTimeInterval(120))
+        #expect(took)
+        late.sessionDropped(.aire, at: start.addingTimeInterval(200))
+        late.sessionDropped(.calder, at: start.addingTimeInterval(200))
+        #expect(late.budget.unansweredInARow == 1, "one round, one strike")
         // The successes survive the record's round trip.
         var state = AutoConnectState()
         state.provisionalSuccesses = ["aire": .init(at: t0, budgetBefore: before, chain: t0)]

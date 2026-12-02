@@ -1273,7 +1273,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                         at: clock(),
                         identity: session.settings(using: configuration).controlPath,
                         budgetBefore: budgetBeforeOutcome,
-                        budgetAfter: autoReconnect.budget
+                        budgetAfter: autoReconnect.budget,
+                        chain: autoReconnect.plan(of: id)?.lastAttemptAt
                     )
                 }
             default:

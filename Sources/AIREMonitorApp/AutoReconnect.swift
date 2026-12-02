@@ -1145,6 +1145,8 @@ struct AutoReconnectPolicy: Equatable {
         var identity: String
         var budgetBefore: PushBudget
         var budgetAfter: PushBudget
+        /// The sign-in round it belonged to (`ProvisionalSuccess.chain`).
+        var chain: Date? = nil
     }
 
     /// A session of the identity a charged attempt signed in came up soon
@@ -1162,7 +1164,8 @@ struct AutoReconnectPolicy: Equatable {
             return false
         }
         budget = charge.budgetBefore
-        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: charge.budgetBefore, chain: charge.at)
+        // Its round's, so a round still costs one strike on a quick drop.
+        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: charge.budgetBefore, chain: charge.chain ?? charge.at)
         return true
     }
 
