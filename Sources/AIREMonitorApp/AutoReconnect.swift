@@ -631,10 +631,41 @@ struct AutoReconnectPolicy: Equatable {
     /// A live session was lost. A cluster already waiting for the user stays
     /// that way: the drop of a session nobody approved is not news.
     mutating func sessionDropped(_ id: ClusterID, at date: Date) {
+        if let success = provisionalSuccesses.removeValue(forKey: id),
+           date.timeIntervalSince(success.at) < Self.quickRedropWindow {
+            // Up for less than five minutes after an automatic sign-in: that
+            // approved push did not end in a lasting session. The strikes
+            // its success wiped come back, plus this one; nothing that
+            // happened since is lifted.
+            budget = PushBudget.stricter(budget, success.budgetBefore)
+            budget.pushUnanswered(at: date, approved: true)
+        }
         if case .held? = plans[id]?.stage {
             return
         }
         plans[id] = Plan(droppedAt: date, stage: .pending(notBefore: date))
+    }
+
+    /// An automatic sign-in whose push was approved: when, and the budget
+    /// as it was before its success started it over.
+    struct ProvisionalSuccess: Equatable, Sendable {
+        var at: Date
+        var budgetBefore: PushBudget
+    }
+
+    /// Automatic successes of the last `quickRedropWindow`, by cluster. A
+    /// drop that soon is a strike, like an approved push after which the
+    /// sign-in failed, with the strikes the success wiped restored:
+    /// otherwise an authenticate-then-die loop would only be bounded by the
+    /// user's patience.
+    private(set) var provisionalSuccesses: [ClusterID: ProvisionalSuccess] = [:]
+    static let quickRedropWindow: TimeInterval = 5 * 60
+
+    /// Successes that have stood `quickRedropWindow` are final.
+    mutating func confirmSuccesses(at date: Date) {
+        for (id, success) in provisionalSuccesses where date.timeIntervalSince(success.at) >= Self.quickRedropWindow {
+            provisionalSuccesses[id] = nil
+        }
     }
 
     /// The user disconnected, switched the cluster off or paused it, or it
@@ -716,7 +747,10 @@ struct AutoReconnectPolicy: Equatable {
             if !automatic {
                 budget.reset()
                 returnWaiver = false
+                provisionalSuccesses = [:]
             } else if duo == .approved {
+                // A quick drop takes this back (`sessionDropped`).
+                provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: budget)
                 budget.pushApproved()
                 returnWaiver = false
             }
@@ -956,7 +990,8 @@ struct AutoReconnectPolicy: Equatable {
     /// as a push not ending in a session (the helper was given up on, say,
     /// during a slow verify): its push was approved after all, so it counts
     /// as the approved success it was. A cancel still stands.
-    mutating func lateSuccess() {
+    mutating func lateSuccess(_ id: ClusterID, at date: Date) {
+        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: budget)
         budget.pushApproved()
     }
 

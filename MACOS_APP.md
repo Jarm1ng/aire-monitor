@@ -430,7 +430,7 @@ Every automatic attempt passes through one function, `AutoReconnectPolicy.maySta
 
 - It counts the user's own pushes as well as automatic ones.
 - A declined push (or one that ended for no known reason) stops everything until the user signs in. So does a cancelled sign-in: Cancel sign-in, or cancelling one cluster's sign-in, queued or running, yours or automatic.
-- An unanswered push is one that expired, ran into the helper's deadline, lost its connection while pending, or cannot be proven not to have been sent. At the Mac it also stops everything. While away it delays the next automatic push by 15 minutes, a second by 45, and a third stops everything. An approved automatic push whose sign-in still failed counts the same way while away, and its wording says so.
+- An unanswered push is one that expired, ran into the helper's deadline, lost its connection while pending, or cannot be proven not to have been sent. At the Mac it also stops everything. While away it delays the next automatic push by 15 minutes, a second by 45, and a third stops everything. An approved automatic push whose sign-in still failed counts the same way while away, and its wording says so. So does one whose session drops again within 5 minutes (`quickRedropWindow`), in either mode: the strikes its success wiped come back, plus one, so an authenticate-then-die loop stops after three rounds instead of only when the user tires of approving.
 - It starts over when the user signs in themselves, or when an automatic sign-in that sent a push succeeds. That second case does not lift a cancel.
 - A wait that ends inside quiet hours runs on until they end.
 

@@ -820,6 +820,57 @@ struct AutoReconnectTransitionTests {
         #expect(policy.budget.stop == nil, "while away it is one strike of three")
     }
 
+    @Test("A session that drops within 5 minutes of an automatic sign-in is a strike; one that stands confirms the success")
+    func quickRedrop() {
+        // An authenticate-then-die loop: approved, up two minutes, dropped.
+        var policy = AutoReconnectPolicy()
+        var now = t0
+        policy.sessionDropped(.aire, at: now)
+        for round in 1...3 {
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(now)) == .allowed, "round \(round)")
+            attempt(&policy, .aire, at: now, outcome: .succeeded(passwordVerified: true), duo: .approved)
+            now = now.addingTimeInterval(120)
+            policy.sessionDropped(.aire, at: now)
+            #expect(policy.budget.unansweredInARow == round)
+            #expect(policy.budget.approvedButFailed == round)
+            if let next = policy.budget.nextPushNotBefore, next > now {
+                now = next
+            }
+        }
+        #expect(policy.budget.stop == .unanswered, "three quick re-drops stop it")
+
+        // A success starts the budget over at once, as before; a drop after
+        // the window is a fresh start, and one within it brings the wiped
+        // strikes back, plus one.
+        var stable = AutoReconnectPolicy()
+        stable.sessionDropped(.aire, at: t0)
+        attempt(&stable, .aire, at: t0, outcome: .failed, duo: .unanswered)
+        #expect(stable.budget.unansweredInARow == 1)
+        let later = stable.budget.nextPushNotBefore ?? t0
+        var quick = stable
+        attempt(&stable, .aire, at: later, outcome: .succeeded(passwordVerified: true), duo: .approved)
+        #expect(stable.budget == PushBudget())
+        stable.confirmSuccesses(at: later.addingTimeInterval(300))
+        stable.sessionDropped(.aire, at: later.addingTimeInterval(3600))
+        #expect(stable.budget == PushBudget())
+        attempt(&quick, .aire, at: later, outcome: .succeeded(passwordVerified: true), duo: .approved)
+        quick.sessionDropped(.aire, at: later.addingTimeInterval(60))
+        #expect(quick.budget.unansweredInARow == 2)
+        // A stop since the success is never lifted by it.
+        var stopped = AutoReconnectPolicy()
+        stopped.sessionDropped(.aire, at: t0)
+        attempt(&stopped, .aire, at: t0, outcome: .succeeded(passwordVerified: true), duo: .approved)
+        stopped.userCancelledEverything(at: t0.addingTimeInterval(10))
+        stopped.confirmSuccesses(at: t0.addingTimeInterval(600))
+        #expect(stopped.budget.stop == .cancelled)
+        // The user's own sign-in resets at once, as before.
+        var manual = AutoReconnectPolicy()
+        manual.sessionDropped(.aire, at: t0)
+        attempt(&manual, .aire, at: t0, outcome: .failed, duo: .unanswered)
+        manual.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: t0, duo: .approved, mode: .alsoWhileAway)
+        #expect(manual.budget == PushBudget())
+    }
+
     @Test("No automatic sign-in starts in the last 10 minutes before quiet hours: it waits for their end")
     func quietHoursLead() {
         var policy = AutoReconnectPolicy()

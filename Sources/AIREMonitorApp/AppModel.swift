@@ -1946,7 +1946,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
            clock().timeIntervalSince(charged) <= AutoReconnectPolicy.lostAttemptAfter,
            !session.isLoggingIn {
             Log.sharing.info("\(session.id.rawValue, privacy: .public): live soon after an automatic attempt counted as unanswered: its push was approved after all")
-            autoReconnect.lateSuccess()
+            autoReconnect.lateSuccess(session.id, at: clock())
         }
         autoReconnect.forget(session.id)
         intents[session.id.rawValue] = AutoConnectState.Intent(
@@ -2139,6 +2139,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             policy.forget(id)
         }
         let running = Set(sessions.filter { $0.isLoggingIn || $0.isLoginQueued }.map(\.id))
+        policy.confirmSuccesses(at: now)
         policy.sweepLostAttempts(at: now, mode: mode, stillRunning: running)
         policy.expire(at: now, mode: mode)
         if policy != autoReconnect {

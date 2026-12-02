@@ -407,6 +407,22 @@ struct AutoReconnectModelTests {
         #expect(g.model.autoReconnect.budget.stop == .cancelled)
     }
 
+    @Test("A session that drops again within 5 minutes of an automatic sign-in counts a strike, and the next push waits")
+    func quickRedropCountsAStrike() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        try await h.drop(.aire)
+        try await waitUntil("signed in again") { h.backend(.aire).loginCalls.count == 1 && h.session(.aire).isLoggedIn }
+        await settle()
+        #expect(h.model.autoReconnect.budget == PushBudget())
+        h.clock.advance(120)
+        try await h.drop(.aire)
+        await settle()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        #expect(h.backend(.aire).loginCalls.count == 1, "the next push waits for the budget")
+    }
+
     @Test("Clusters queued behind a push-free failure wait as long as it does, instead of repeating it at once")
     func notAttemptedTakeTheFailedWait() async throws {
         let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0), route: .rashJump)
