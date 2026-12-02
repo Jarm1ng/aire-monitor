@@ -345,6 +345,25 @@ struct MonitorService: Sendable {
     static let loginHelperScript = "scripts/hpc_ssh_login.expect"
     static let targetStarterScript = "scripts/hpc_start_target_master.zsh"
     static let collectorScript = "scripts/hpc_snapshot.py"
+    /// Imports the collector rather than running it as a script, so Python
+    /// keeps its compiled form between refreshes instead of compiling 3,000
+    /// lines every 10 s: about 7 ms of the ~60 ms each run costs. Same
+    /// arguments, output and exit status (`scripts/hpc_snapshot_run.py`).
+    static let collectorRunner = "scripts/hpc_snapshot_run.py"
+    /// Where Python keeps that compiled form (and the standard library's it
+    /// imports), under the checkout's runtime folder.
+    static let bytecodeCacheDirectory = ".runtime/pycache"
+
+    /// `/usr/bin/python3`'s arguments for one collection: the runner with
+    /// the bytecode cache, or the collector itself in a checkout without the
+    /// runner.
+    static func collectorCommand(projectRoot: String, arguments: [String], fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [String] {
+        let runner = "\(projectRoot)/\(collectorRunner)"
+        guard fileExists(runner) else {
+            return ["\(projectRoot)/\(collectorScript)"] + arguments
+        }
+        return ["-X", "pycache_prefix=\(projectRoot)/\(bytecodeCacheDirectory)", runner] + arguments
+    }
     static let stopMasterScript = "scripts/hpc_stop_master.zsh"
     /// Exit code `runProcess` reports when its watchdog killed the child
     /// (the same convention as coreutils `timeout`).
@@ -745,7 +764,10 @@ struct MonitorService: Sendable {
 
         let result = try await runProcess(
             executable: "/usr/bin/python3",
-            arguments: [script] + Self.collectorArguments(settings: settings, skipStorage: skipStorage, jobUsage: jobUsage),
+            arguments: Self.collectorCommand(
+                projectRoot: settings.projectRoot,
+                arguments: Self.collectorArguments(settings: settings, skipStorage: skipStorage, jobUsage: jobUsage)
+            ),
             currentDirectory: settings.projectRoot,
             environment: Self.childEnvironment(),
             stdin: nil,

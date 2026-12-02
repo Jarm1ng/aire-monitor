@@ -90,6 +90,18 @@ struct CollectorArgumentsTests {
         #expect(value(after: "--jump-control-path", in: arguments)?.hasSuffix("/jump-20506f6fe2c6.sock") == true)
     }
 
+    @Test("The collector runs through its runner with the bytecode cache, or as a script without the runner")
+    func runnerCommand() {
+        let arguments = ["--cluster-id", "aire"]
+        let withRunner = MonitorService.collectorCommand(projectRoot: "/checkout", arguments: arguments) { _ in true }
+        #expect(withRunner == ["-X", "pycache_prefix=/checkout/.runtime/pycache", "/checkout/scripts/hpc_snapshot_run.py", "--cluster-id", "aire"])
+        let without = MonitorService.collectorCommand(projectRoot: "/checkout", arguments: arguments) { $0 != "/checkout/scripts/hpc_snapshot_run.py" }
+        #expect(without == ["/checkout/scripts/hpc_snapshot.py", "--cluster-id", "aire"])
+        // The checkout ships the runner.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(MonitorService.collectorRunner).path))
+    }
+
     @Test("argv is password-free", arguments: catalogIDs, ConnectionRoute.allCases)
     func argumentsArePasswordFree(id: ClusterID, route: ConnectionRoute) {
         // collector.json is written verbatim from this list; the password

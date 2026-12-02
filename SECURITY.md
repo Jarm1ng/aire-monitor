@@ -221,6 +221,7 @@ macOS may ask whether Leeds HPC Monitor may use your confidential information af
 | `.runtime/clusters/<id>/askpass.events` | The last login's askpass events, as fixed words | No |
 | `.runtime/clusters/<id>/askpass.fifo` | Exists only while that cluster's target master is authenticating; never a regular file | Carries the password in transit only |
 | `.runtime/clusters/<id>/askpass.log` | Only written with `HPC_DEBUG=1`, see below | Redacted |
+| `.runtime/pycache/` | Python's compiled form of the collector and the standard library modules it imports, kept between refreshes | No |
 | `.runtime/swift-build.log`, `swift-widget-build.log`, `widget-launcher.log`, `.build_bundle.lock`, `*.app` | Build and launcher output, the build lock, the assembled app bundles | No |
 | `~/.ssh/ctl/<id>-<hash>.sock`, `~/.ssh/ctl/jump-<hash>.sock` | OpenSSH ControlMaster sockets, see below | Access to the live authenticated session while it exists |
 | `~/Library/Application Support/LeedsHPCMonitor/app.lock` | Lock that keeps one app instance per user. The folder is made 0700 at launch and before every write of the per-user record | No |

@@ -1620,6 +1620,55 @@ class RemoteScriptHarnessTests(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists("/bin/sh"), "needs /bin/sh")
+class RunnerTests(unittest.TestCase):
+    """scripts/hpc_snapshot_run.py, which the app runs: the collector's own
+    output and exit status, from bytecode kept under -X pycache_prefix."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="hpc-runner-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        payload = os.path.join(self.root, "round-trip.out")
+        with open(payload, "w", encoding="utf-8") as handle:
+            handle.write(round_trip_output())
+        _write_stub(self.root, "ssh", (
+            'for hpc_arg in "$@"; do [ "$hpc_arg" = "-O" ] && exit 0; done\n'
+            f'cat {hs.shell_single_quote(payload)}\n'
+        ))
+
+    def run_collector(self, *argv):
+        env = {"PATH": self.root + ":/usr/bin:/bin", "HOME": self.root, "LANG": "en_US.UTF-8",
+               "TZ": "UTC", "HPC_CLUSTER_TZ": "UTC"}
+        return subprocess.run([sys.executable, *argv], env=env, capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL, check=False)
+
+    def test_same_output_and_status_as_the_script(self):
+        args = ["--cluster-id", "calder", "--cluster-name", "Calder", "--username", USER,
+                "--hostname", "calder.leeds.ac.uk", "--no-jump-host",
+                "--control-path", os.path.join(self.root, "ctl.sock"),
+                "--storage-spec", json.dumps(json.loads(CALDER_SPEC)), "--timeout", "30"]
+        cache = os.path.join(self.root, "pycache")
+        runner = os.path.join(SCRIPTS, "hpc_snapshot_run.py")
+        direct = self.run_collector(COLLECTOR_PATH, *args)
+        through = self.run_collector("-X", "pycache_prefix=" + cache, runner, *args)
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        self.assertEqual(through.returncode, direct.returncode, through.stderr)
+
+        def stable(text):
+            payload = json.loads(text)
+            for key in ("collected_at", "started_at", "duration_ms", "timings"):
+                payload.pop(key, None)
+            return payload
+        self.assertEqual(stable(through.stdout), stable(direct.stdout))
+        # The collector's compiled form is kept for the next run.
+        kept = [name for _, _, names in os.walk(cache) for name in names if name.startswith("hpc_snapshot.")]
+        self.assertTrue(kept, "no bytecode kept under the prefix")
+        # Usage errors read and exit the same, under the collector's name.
+        bad_direct = self.run_collector(COLLECTOR_PATH, "--timeout", "0")
+        bad_through = self.run_collector("-X", "pycache_prefix=" + cache, runner, "--timeout", "0")
+        self.assertEqual(bad_through.returncode, bad_direct.returncode)
+        self.assertEqual(bad_through.stderr, bad_direct.stderr)
+
+
 class CollectorStubSSHTests(unittest.TestCase):
     """SSHConfig.ssh_executable is a local stub's absolute path, so the real
     ssh client, the network and the user's control sockets are never

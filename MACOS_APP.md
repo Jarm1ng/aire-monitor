@@ -519,6 +519,7 @@ All paths are relative to the project root unless they start with `~`.
 .runtime/clusters/<id>/askpass.fifo               exists only while a sign-in waits for ssh
 .runtime/clusters/<id>/askpass.events             fixed words recorded by askpass during the last sign-in (no secrets)
 .runtime/clusters/<id>/askpass.log                opt-in redacted askpass log (HPC_DEBUG=1 only)
+.runtime/pycache/                                 Python's compiled collector (and the standard library it imports), kept between refreshes
 .runtime/AIREMonitorApp.app, AIREDesktopWidget.app
 .runtime/swift-build.log, swift-widget-build.log  build logs, rewritten by every build
 .runtime/widget-launcher.log                      output of the last Widget-button launcher run
@@ -809,7 +810,7 @@ scripts/render_previews.sh [output-dir] [data-dir]       # offscreen PNG renders
 | `scripts/build_bundle.sh`, `run_macos_app.sh`, `run_desktop_widget.sh` | build, sign and launch the bundles in `.runtime/` |
 | `scripts/install_app.sh` | install, update or remove `Leeds HPC Monitor.app` in `/Applications` (or `HPC_INSTALL_DIR`, `~/Applications`) |
 | `scripts/hpc_ssh_login.expect`, `hpc_start_target_master.zsh`, `hpc_stop_master.zsh`, `hpc_ssh_askpass.sh`, `hpc_ssh_common.zsh` | jump leg, target master, sign-out, askpass, and the shared ssh option sets and kill rules (sourced, never executed) |
-| `scripts/hpc_snapshot.py` | the collector |
+| `scripts/hpc_snapshot.py`, `hpc_snapshot_run.py` | the collector, and the runner the app starts it through so Python keeps it compiled between refreshes |
 | `scripts/hpc-session`, `scripts/hpc_session_app.py` | command line for other programs: `status`, `check`, `wait`, `run`, `shell` over the shared sessions; `reconnect` and `auto-connect` through the app's local channel (`AppStateChannel.swift`), never ssh |
 | `scripts/test_all.sh`, `render_previews.sh`, `scripts/tests/` | test runner, renders, Python suites and the fake ssh |
 | `scripts/render_readme_images.sh`, `docs/images/` | the README screenshots, drawn from fixtures and demo data (`ReadmeScreenshotTests`), scaled and compressed |
