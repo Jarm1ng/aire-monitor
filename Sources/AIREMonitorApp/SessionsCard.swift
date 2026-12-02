@@ -57,11 +57,37 @@ struct SessionsCard: View {
                     .disabled(!model.reconnectAutomatically)
                     .help(Self.awayHelp)
                 if model.isAwayModeOn {
-                    QuietHoursControls(quietHours: $model.quietHours)
-                        .padding(.leading, 20)
+                    VStack(alignment: .leading, spacing: 6) {
+                        QuietHoursControls(quietHours: $model.quietHours)
+                        RetryWaitControl(minutes: $model.retryWaitMinutes)
+                    }
+                    .padding(.leading, 20)
                 }
             }
             .padding(.leading, 20)
+            if let readiness = readinessNote {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(readiness)
+                            .font(.caption)
+                            .foregroundStyle(Color.orange.legibleText(in: colorScheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if model.autoConnectReadiness.missing.contains(.keychainAccess) {
+                            Button("Allow now") {
+                                model.allowKeychainAccessNow()
+                            }
+                            .controlSize(.small)
+                            .help(Self.allowNowHelp)
+                        }
+                    }
+                    if let hint = model.keychainAllowHint {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
             Text(reconnectFootnote)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -83,7 +109,24 @@ struct SessionsCard: View {
     static let sharingLockedHelp = "Always on while “Also while I'm away” is on: signing in again while you are away is there so Terminal and Claude sessions keep working. Switch that off to turn sharing off."
     static let sharingLockedNote = "Always on while signing in again while you're away: Terminal and Claude sessions rely on it."
     static let reconnectHelp = "When sleep, a network change or the VPN ends a session, sign in again with the saved password; you approve the Duo push on your phone. On its own: only while you are at the Mac, at most three tries, and never again after a Duo push is declined or missed."
-    static let awayHelp = "Also sign in again while nobody is at the Mac, so Terminal and Claude sessions on the shared sessions keep working; approve the push on your phone. Never in quiet hours. A declined push stops it; an unanswered one waits 15 minutes, a second 45, and a third stops it until you sign in yourself. The direct route cannot sign in again once the VPN has expired; the rash route can."
+    static let awayHelp = "Also sign in again while nobody is at the Mac, so Terminal and Claude sessions on the shared sessions keep working; approve the push on your phone. Never in quiet hours. A declined push stops it; an unanswered one waits the retry wait (15 minutes unless you change it), a second three times as long, and a third stops it until you sign in yourself. Coming back to the Mac during a wait tries at once. The direct route cannot sign in again once the VPN has expired; the rash route can."
+    static let allowNowHelp = "Reads the saved password once, with macOS asking. Choose Always Allow so it can be read again while you're away."
+
+    /// While away and not armed: what it waits for.
+    private var readinessNote: String? {
+        guard case .notReady(let missing) = model.autoConnectReadiness else {
+            return nil
+        }
+        return Self.readinessNote(missing)
+    }
+
+    static func readinessNote(_ missing: [AutoConnectReadiness.Missing]) -> String {
+        if missing == [.checkingKeychain] {
+            return "Checking that the saved password can be read while you're away…"
+        }
+        let what = missing.filter { $0 != .checkingKeychain }.map(\.text).joined(separator: "; ")
+        return "Not ready while you're away: \(what)."
+    }
 
     // MARK: Rows
 
@@ -248,10 +291,15 @@ struct SessionsCard: View {
         guard model.isAwayModeOn else {
             return nil
         }
-        return Self.budgetNote(model.autoReconnect.budget, now: model.currentTime, calendar: model.wallCalendar)
+        return Self.budgetNote(
+            model.autoReconnect.budget,
+            retryWait: TimeInterval(model.retryWaitMinutes * 60),
+            now: model.currentTime,
+            calendar: model.wallCalendar
+        )
     }
 
-    static func budgetNote(_ budget: PushBudget, now: Date, calendar: Calendar = .current) -> String? {
+    static func budgetNote(_ budget: PushBudget, retryWait: TimeInterval = PushBudget.defaultRetryWait, now: Date, calendar: Calendar = .current) -> String? {
         if let stop = budget.stop {
             let why: String
             switch stop {
@@ -272,13 +320,35 @@ struct SessionsCard: View {
             }
             return "Automatic sign-in waits for you: \(why). Signing in yourself starts it again."
         }
-        guard budget.unansweredInARow > 0, let next = budget.nextPushNotBefore, next > now else {
+        guard budget.unansweredInARow > 0, let next = budget.nextPushNotBefore(retryWait: retryWait), next > now else {
             return nil
         }
         let pushes = budget.unansweredInARow == 1 ? "1 Duo push" : "\(budget.unansweredInARow) Duo pushes in a row"
         let what = budget.approvedButFailed > 0 ? "did not end in a session" : "went unanswered"
         return "\(pushes) \(what): no automatic push before \(ReconnectNext.clock(next, now: now, calendar: calendar))."
     }
+}
+
+/// "Try again after [15 min]": R, the wait after a first unanswered push
+/// while away (3R after a second; a third stops automatic sign-in).
+struct RetryWaitControl: View {
+    @Binding var minutes: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Try again after")
+            Picker("Try again after", selection: $minutes) {
+                ForEach(PushBudget.retryWaitChoices, id: \.self) { choice in
+                    Text("\(choice) min").tag(choice)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .help(Self.help)
+    }
+
+    static let help = "After a Duo push nobody answers, the next automatic push waits this long, the one after three times as long, and a third unanswered push stops automatic sign-in until you sign in. Coming back to the Mac during a wait tries at once."
 }
 
 /// "Quiet hours [00:00] to [08:00]": no automatic sign-in in between. Times

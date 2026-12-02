@@ -623,8 +623,7 @@ struct MenuBarAwaySignIn: Equatable {
         self.init(
             budget: model.autoReconnect.budget,
             quietHours: model.quietHours,
-            savedPassword: model.reconnectContext(now: model.currentTime).savedPassword,
-            keychainNeedsUser: model.keychainNeedsUser,
+            readiness: model.autoConnectReadiness,
             waiting: waiting,
             now: model.currentTime,
             calendar: model.wallCalendar
@@ -632,28 +631,20 @@ struct MenuBarAwaySignIn: Equatable {
     }
 
     /// `waiting`: each dropped cluster and what happens to it next.
-    /// `savedPassword` and `keychainNeedsUser`: what the gate knows about
-    /// the password it would send.
+    /// `readiness`: whether it is armed (what the gate needs to sign in
+    /// with nobody there).
     init(
         budget: PushBudget,
         quietHours: QuietHours,
-        savedPassword: AutoReconnectPolicy.Context.SavedPassword = .usable,
-        keychainNeedsUser: Bool = false,
+        readiness: AutoConnectReadiness = .armed,
         waiting: [(name: String, next: ReconnectNext)],
         now: Date,
         calendar: Calendar = .current
     ) {
-        switch savedPassword {
-        case .missing:
-            text = "Away sign-in waits for you: no password saved in Keychain"
+        if case .notReady(let missing) = readiness, missing != [.checkingKeychain] {
+            text = "Away sign-in is not ready: " + missing.filter { $0 != .checkingKeychain }.map(\.text).joined(separator: ", ")
             tone = .warning
             return
-        case .rejected:
-            text = "Away sign-in waits for you: \(ReconnectNext.WaitReason.passwordRejected.phrase)"
-            tone = .warning
-            return
-        case .usable:
-            break
         }
         if let stop = budget.stop {
             text = "Away sign-in waits for you: \(AutoReconnectPolicy.reason(for: stop, budget: budget).phrase)"
@@ -668,11 +659,6 @@ struct MenuBarAwaySignIn: Equatable {
             } else {
                 tone = .secondary
             }
-            return
-        }
-        if keychainNeedsUser {
-            text = "Away sign-in waits for you: \(ReconnectNext.WaitReason.keychain.phrase)"
-            tone = .warning
             return
         }
         let quiet: String
@@ -728,6 +714,12 @@ struct MenuBarDigest: Equatable {
     /// While signing in again while away is on: that it is armed, and what
     /// it will do next. nil while it is off.
     let awaySignIn: MenuBarAwaySignIn?
+    /// "Sign In Now": automatic sign-in is paused and a dropped cluster
+    /// could be signed in with the saved password.
+    let offersSignInNow: Bool
+    /// "Allow Keychain Access…": signing in while away cannot read the
+    /// saved password without a prompt.
+    let offersKeychainAllow: Bool
 
     @MainActor
     init(model: AppModel) {
@@ -749,7 +741,9 @@ struct MenuBarDigest: Equatable {
             appErrorMessage: model.errorMessage,
             jumpSince: jump,
             canRenew: model.renewConfirmation() != nil,
-            awaySignIn: MenuBarAwaySignIn(model: model)
+            awaySignIn: MenuBarAwaySignIn(model: model),
+            offersSignInNow: model.autoReconnect.budget.stop != nil && model.savedPasswordWillBeUsed && !model.clustersToSignInNow.isEmpty,
+            offersKeychainAllow: model.autoConnectReadiness.missing.contains(.keychainAccess)
         )
     }
 
@@ -763,13 +757,17 @@ struct MenuBarDigest: Equatable {
         appErrorMessage: String? = nil,
         jumpSince: Date? = nil,
         canRenew: Bool = false,
-        awaySignIn: MenuBarAwaySignIn? = nil
+        awaySignIn: MenuBarAwaySignIn? = nil,
+        offersSignInNow: Bool = false,
+        offersKeychainAllow: Bool = false
     ) {
         self.clusters = clusters
         self.appErrorMessage = appErrorMessage?.menuTrimmed.menuNilIfEmpty
         self.jumpSince = clusters.contains(where: \.isLive) ? jumpSince : nil
         self.canRenew = canRenew
         self.awaySignIn = awaySignIn
+        self.offersSignInNow = offersSignInNow
+        self.offersKeychainAllow = offersKeychainAllow
         sharedHome = Self.freshestSharedHome(in: clusters)
     }
 

@@ -86,6 +86,19 @@ struct LocalNotification: Equatable, Sendable {
     let body: String
     let identifier: String
     let thread: String
+    /// The notification category, whose action buttons it shows.
+    var category: String?
+}
+
+/// A notification category and its buttons (`UNNotificationCategory`).
+struct LocalNotificationCategory: Equatable, Sendable {
+    struct Action: Equatable, Sendable {
+        let identifier: String
+        let title: String
+    }
+
+    let identifier: String
+    let actions: [Action]
 }
 
 /// The slice of UNUserNotificationCenter the app uses. Tests inject a fake:
@@ -93,6 +106,7 @@ struct LocalNotification: Equatable, Sendable {
 @MainActor
 protocol NotificationPosting: AnyObject {
     func install(delegate: UNUserNotificationCenterDelegate)
+    func register(categories: [LocalNotificationCategory])
     func authorizationStatus() async -> UNAuthorizationStatus
     func requestAuthorization() async throws -> Bool
     func post(_ notification: LocalNotification)
@@ -106,6 +120,17 @@ final class UserNotificationCenterPoster: NotificationPosting {
 
     func install(delegate: UNUserNotificationCenterDelegate) {
         center.delegate = delegate
+    }
+
+    func register(categories: [LocalNotificationCategory]) {
+        center.setNotificationCategories(Set(categories.map { category in
+            UNNotificationCategory(
+                identifier: category.identifier,
+                actions: category.actions.map { UNNotificationAction(identifier: $0.identifier, title: $0.title, options: []) },
+                intentIdentifiers: [],
+                options: []
+            )
+        }))
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
@@ -141,6 +166,9 @@ final class UserNotificationCenterPoster: NotificationPosting {
         content.body = notification.body
         content.sound = .default
         content.threadIdentifier = notification.thread
+        if let category = notification.category {
+            content.categoryIdentifier = category
+        }
         let request = UNNotificationRequest(identifier: notification.identifier, content: content, trigger: nil)
         let identifier = notification.identifier
         center.add(request) { error in
@@ -186,6 +214,20 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
     private(set) var authorization: NotificationAuthorization
     /// Called on the main actor whenever `authorization` changes.
     var onAuthorizationChange: ((NotificationAuthorization) -> Void)?
+    /// Called on the main actor with the identifier of an action button the
+    /// user chose (`signInNowAction`, `allowKeychainAction`).
+    var onAction: ((String) -> Void)?
+
+    /// "Sign In Now": every dropped cluster, with the saved password.
+    nonisolated static let signInNowAction = "auto-connect.sign-in-now"
+    /// "Allow Now": read the saved password once with the Keychain prompt.
+    nonisolated static let allowKeychainAction = "auto-connect.allow-keychain"
+    nonisolated static let signInCategory = "auto-connect.sign-in"
+    nonisolated static let keychainCategory = "auto-connect.keychain"
+    nonisolated static let categories = [
+        LocalNotificationCategory(identifier: signInCategory, actions: [.init(identifier: signInNowAction, title: "Sign In Now")]),
+        LocalNotificationCategory(identifier: keychainCategory, actions: [.init(identifier: allowKeychainAction, title: "Allow Now")])
+    ]
     private var isRequesting = false
     private var lastRequestError: String?
 
@@ -216,6 +258,7 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
             return
         }
         poster.install(delegate: self)
+        poster.register(categories: Self.categories)
         refreshAuthorization(requestIfUndetermined: true)
     }
 
@@ -315,6 +358,19 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
         [.banner, .sound]
     }
 
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let action = response.actionIdentifier
+        guard action == Self.signInNowAction || action == Self.allowKeychainAction else {
+            return
+        }
+        await MainActor.run {
+            self.onAction?(action)
+        }
+    }
+
     // MARK: - ClusterEventNotifying
 
     func notifyJobChanges(_ changes: JobStateChanges, cluster: ClusterProfile) {
@@ -358,7 +414,9 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
 
     /// "AIRE session dropped": a live session was lost without the user
     /// asking (sleep, a network change, the VPN ending).
-    func notifySessionDropped(cluster: ClusterProfile, lasted: TimeInterval?, next: ReconnectNext, whileAppClosed: Bool = false) {
+    /// `offerSignIn`: a usable password is saved, so the alert carries
+    /// "Sign In Now" when nothing happens by itself.
+    func notifySessionDropped(cluster: ClusterProfile, lasted: TimeInterval?, next: ReconnectNext, whileAppClosed: Bool = false, offerSignIn: Bool = false) {
         guard let poster else {
             return
         }
@@ -372,10 +430,76 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
                 lasted: lasted,
                 next: next,
                 whileAppClosed: whileAppClosed,
+                offerSignIn: offerSignIn,
                 now: when,
                 timestamp: Self.iso8601.string(from: when)
             ))
         }
+    }
+
+    /// "Automatic sign-in paused": a push problem stopped it, and these
+    /// dropped clusters wait for the user.
+    func notifyAutomaticSignInPaused(why: String, waiting: [String], offerSignIn: Bool) {
+        post(Self.automaticSignInPausedNotification(
+            why: why,
+            waiting: waiting,
+            offerSignIn: offerSignIn,
+            timestamp: Self.iso8601.string(from: now())
+        ))
+    }
+
+    /// "Signing in while away is not ready": what it waits for.
+    func notifyAutoConnectNotReady(missing: [AutoConnectReadiness.Missing]) {
+        post(Self.autoConnectNotReadyNotification(missing: missing, timestamp: Self.iso8601.string(from: now())))
+    }
+
+    private func post(_ notification: LocalNotification) {
+        guard let poster else {
+            return
+        }
+        Task {
+            guard await postingAllowed(poster) else {
+                return
+            }
+            poster.post(notification)
+        }
+    }
+
+    nonisolated static func automaticSignInPausedNotification(
+        why: String,
+        waiting: [String],
+        offerSignIn: Bool,
+        timestamp: String
+    ) -> LocalNotification {
+        let names = waiting.joined(separator: " and ")
+        return LocalNotification(
+            title: "Automatic sign-in paused",
+            subtitle: why.prefix(1).uppercased() + why.dropFirst(),
+            body: "\(names) \(waiting.count == 1 ? "waits" : "wait") for you. "
+                + (offerSignIn ? "Sign In Now uses the saved password (one Duo push each)." : "Connect in Leeds HPC Monitor to sign in again."),
+            identifier: "auto-connect-paused-\(timestamp)",
+            thread: "auto-connect",
+            category: offerSignIn ? signInCategory : nil
+        )
+    }
+
+    nonisolated static func autoConnectNotReadyNotification(missing: [AutoConnectReadiness.Missing], timestamp: String) -> LocalNotification {
+        let needsKeychain = missing.contains(.keychainAccess)
+        let what = missing.map(\.text).joined(separator: ", ")
+        let body: String
+        if needsKeychain {
+            body = "Allow Now, then choose Always Allow when macOS asks, so the saved password can be read with nobody at the Mac."
+        } else {
+            body = "Until then a dropped session waits for you. Fix it in the Sessions card of Leeds HPC Monitor."
+        }
+        return LocalNotification(
+            title: "Auto-connect is not ready",
+            subtitle: what.prefix(1).uppercased() + what.dropFirst(),
+            body: body,
+            identifier: "auto-connect-not-ready-\(timestamp)",
+            thread: "auto-connect",
+            category: needsKeychain ? keychainCategory : nil
+        )
     }
 
     /// The drop alert: what ended, and the real next step — the same
@@ -385,6 +509,7 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
         lasted: TimeInterval?,
         next: ReconnectNext,
         whileAppClosed: Bool = false,
+        offerSignIn: Bool = false,
         now: Date = Date(),
         timestamp: String
     ) -> LocalNotification {
@@ -405,7 +530,9 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
             subtitle: whileAppClosed ? "The SSH session ended while the app was not running" : "The SSH session ended\(lastedText)",
             body: body,
             identifier: "\(cluster.id.rawValue)-session-dropped-\(timestamp)",
-            thread: "\(cluster.id.rawValue)-session"
+            thread: "\(cluster.id.rawValue)-session",
+            // Nothing happens by itself: the button signs in now.
+            category: offerSignIn && !next.isAutomatic && next != .signingIn ? signInCategory : nil
         )
     }
 

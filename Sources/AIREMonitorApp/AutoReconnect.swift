@@ -178,6 +178,28 @@ struct QuietHours: Equatable, Codable, Sendable {
         }.min()
     }
 
+    /// When the first quiet stretch that is under way at `from`, or begins
+    /// before or at `to`, ends; nil when none touches that interval. Quiet
+    /// hours begin and end on whole minutes, so every minute boundary in
+    /// between is looked at: a window shorter than the interval is never
+    /// stepped over.
+    func end(ofStretchTouching from: Date, through to: Date, calendar: Calendar) -> Date? {
+        guard isEffective else {
+            return nil
+        }
+        if let end = end(after: from, calendar: calendar) {
+            return end
+        }
+        var minute = calendar.dateInterval(of: .minute, for: from)?.end ?? from.addingTimeInterval(60)
+        while minute <= to {
+            if let end = end(after: minute, calendar: calendar) {
+                return end
+            }
+            minute = minute.addingTimeInterval(60)
+        }
+        return nil
+    }
+
     /// "00:00" for a minute of the day, in the 24-hour form the card uses.
     static func clockText(_ minute: Int) -> String {
         String(format: "%02d:%02d", clamped(minute) / 60, clamped(minute) % 60)
@@ -231,6 +253,29 @@ struct PushBudget: Equatable, Codable, Sendable {
         /// how many went unanswered, or whether everything was stopped, is
         /// unknown, so nothing is pushed until the user signs in.
         case stateUnreadable
+
+        /// The user's "no" (a decline, or an answer that could not be
+        /// told), their cancel, or a record nobody can vouch for: only
+        /// their own sign-in at the Mac lifts it, never a request.
+        var onlyTheUserLifts: Bool {
+            self != .unanswered
+        }
+
+        /// Which of two stops a merged record keeps: the user's "no", then
+        /// their cancel, then a record nobody can vouch for, then a pause
+        /// after unanswered pushes (the only one a request may pass).
+        var strictness: Int {
+            switch self {
+            case .unanswered:
+                return 0
+            case .stateUnreadable:
+                return 1
+            case .cancelled:
+                return 2
+            case .declined:
+                return 3
+            }
+        }
     }
 
     /// Pushes in a row that did not end in a session (the strikes).
@@ -244,25 +289,46 @@ struct PushBudget: Equatable, Codable, Sendable {
     private(set) var approvedButFailed = 0
     /// Whether the last strike was one of those.
     private(set) var lastStrikeApproved = false
+    /// A push asked for with `hpc-session reconnect` failed while automatic
+    /// sign-in was already stopped: no more requests until a sign-in
+    /// succeeds.
+    private(set) var requestsBlocked = false
 
-    /// After the first strike, then after the second.
-    static let waits: [TimeInterval] = [15 * 60, 45 * 60]
+    /// The retry wait R the Sessions card offers, in minutes.
+    static let retryWaitChoices = [5, 10, 15, 30, 60]
+    static let defaultRetryWaitMinutes = 15
+    static let defaultRetryWait = TimeInterval(defaultRetryWaitMinutes * 60)
     /// The third strike in a row stops everything.
     static let limit = 3
 
+    /// After the first strike R, after the second 3R.
+    static func waits(retryWait: TimeInterval) -> [TimeInterval] {
+        [retryWait, 3 * retryWait]
+    }
+
+    /// A stored or typed retry wait, as one of the choices (15 otherwise).
+    static func validRetryWaitMinutes(_ minutes: Int) -> Int {
+        retryWaitChoices.contains(minutes) ? minutes : defaultRetryWaitMinutes
+    }
+
     init() {}
+
+    /// When the next automatic push may go out with the default wait.
+    var nextPushNotBefore: Date? {
+        nextPushNotBefore(retryWait: Self.defaultRetryWait)
+    }
 
     /// When the next automatic push may go out: nil once stopped,
     /// `.distantPast` with no strike.
-    var nextPushNotBefore: Date? {
+    func nextPushNotBefore(retryWait: TimeInterval) -> Date? {
         guard stop == nil else {
             return nil
         }
         guard unansweredInARow > 0, let lastUnansweredAt else {
             return .distantPast
         }
-        let wait = Self.waits[min(unansweredInARow, Self.waits.count) - 1]
-        return lastUnansweredAt.addingTimeInterval(wait)
+        let waits = Self.waits(retryWait: retryWait)
+        return lastUnansweredAt.addingTimeInterval(waits[min(unansweredInARow, waits.count) - 1])
     }
 
     /// A push that did not end in a session: unanswered, not provably
@@ -282,10 +348,21 @@ struct PushBudget: Equatable, Codable, Sendable {
         }
     }
 
+    /// Stops automatic sign-in, or makes a stop stricter (`Stop.strictness`):
+    /// a Cancel or a decline that comes while paused after unanswered
+    /// pushes is the user's "no", and is kept as such, so neither a request
+    /// nor a late success can lift it. A milder reason never replaces a
+    /// stricter one.
     mutating func stop(_ reason: Stop) {
-        if stop == nil {
-            stop = reason
+        if let current = stop, current.strictness >= reason.strictness {
+            return
         }
+        stop = reason
+    }
+
+    /// See `requestsBlocked`.
+    mutating func blockRequests() {
+        requestsBlocked = true
     }
 
     /// The user signed in: everything starts over.
@@ -293,16 +370,28 @@ struct PushBudget: Equatable, Codable, Sendable {
         self = PushBudget()
     }
 
-    /// An automatic sign-in got its push approved: someone answers again,
-    /// so the count starts over. A cancel the user made meanwhile (of
-    /// another cluster's sign-in, queued behind this one) still stands: only
-    /// their own sign-in lifts it.
-    mutating func pushApproved() {
-        let cancelled = stop == .cancelled
-        self = PushBudget()
-        if cancelled {
-            stop = .cancelled
+    /// A sign-in asked for with `hpc-session reconnect` succeeded: someone
+    /// answers again, so the count starts over and requests are no longer
+    /// blocked. A stop only the user lifts (a decline, a cancel, an
+    /// unreadable record) stays, whole: only their own sign-in at the Mac
+    /// lifts it. Returns whether the budget started over.
+    @discardableResult
+    mutating func requestSucceeded() -> Bool {
+        if let stop, stop.onlyTheUserLifts {
+            return false
         }
+        self = PushBudget()
+        return true
+    }
+
+    /// An automatic sign-in got its push approved: someone answers again,
+    /// so the count starts over. A stop only the user lifts that came
+    /// meanwhile (a cancel of another cluster's sign-in, queued behind this
+    /// one, say) still stands: only their own sign-in lifts it.
+    mutating func pushApproved() {
+        let kept = stop.flatMap { $0.onlyTheUserLifts ? $0 : nil }
+        self = PushBudget()
+        stop = kept
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -311,6 +400,7 @@ struct PushBudget: Equatable, Codable, Sendable {
         case stop
         case approvedButFailed
         case lastStrikeApproved
+        case requestsBlocked
     }
 
     /// Strict: a field that is there but does not read throws, and the
@@ -333,6 +423,7 @@ struct PushBudget: Equatable, Codable, Sendable {
         approvedButFailed = max(0, min(try container.decodeIfPresent(Int.self, forKey: .approvedButFailed) ?? 0, unansweredInARow))
         let lastApproved = try container.decodeIfPresent(Bool.self, forKey: .lastStrikeApproved) ?? false
         lastStrikeApproved = approvedButFailed > 0 && lastApproved
+        requestsBlocked = try container.decodeIfPresent(Bool.self, forKey: .requestsBlocked) ?? false
     }
 
     /// A budget whose record could not be read: stopped until the user
@@ -343,22 +434,37 @@ struct PushBudget: Equatable, Codable, Sendable {
         return budget
     }
 
-    /// The stricter of two budgets: a stopped one over one that is not,
-    /// then more strikes in a row, then the later last strike (the longer
-    /// wait). Used when the project root changes, so the new root's record
-    /// is never made less strict.
+    /// Two budgets as one that is at least as strict as either, field by
+    /// field: any stop (the stricter reason, `Stop.strictness`), the most
+    /// strikes in a row, the latest last strike (so the wait runs from it),
+    /// and requests blocked if either says so. Never the one record with
+    /// more strikes wholesale: its older timestamp would shorten the wait.
+    /// Used for the per-user record and the checkout's at launch, a project
+    /// root change, and a quick drop taking back a success.
     static func stricter(_ first: PushBudget, _ second: PushBudget) -> PushBudget {
+        var result = PushBudget()
         switch (first.stop, second.stop) {
-        case (.some, _):
-            return first
-        case (nil, .some):
-            return second
+        case (let one?, let two?):
+            result.stop = one.strictness >= two.strictness ? one : two
+        case (let one?, nil):
+            result.stop = one
+        case (nil, let two?):
+            result.stop = two
         case (nil, nil):
-            if first.unansweredInARow != second.unansweredInARow {
-                return first.unansweredInARow > second.unansweredInARow ? first : second
-            }
-            return (first.lastUnansweredAt ?? .distantPast) >= (second.lastUnansweredAt ?? .distantPast) ? first : second
+            break
         }
+        result.unansweredInARow = max(first.unansweredInARow, second.unansweredInARow)
+        result.lastUnansweredAt = [first.lastUnansweredAt, second.lastUnansweredAt].compactMap { $0 }.max()
+        // The wording's details: how many strikes were approved pushes, and
+        // whether the latest was.
+        let latest = (first.lastUnansweredAt ?? .distantPast) >= (second.lastUnansweredAt ?? .distantPast) ? first : second
+        result.approvedButFailed = min(max(first.approvedButFailed, second.approvedButFailed), result.unansweredInARow)
+        result.lastStrikeApproved = result.approvedButFailed > 0 && latest.lastStrikeApproved
+        if result.unansweredInARow >= Self.limit, result.stop == nil {
+            result.stop = .unanswered
+        }
+        result.requestsBlocked = first.requestsBlocked || second.requestsBlocked
+        return result
     }
 }
 
@@ -437,6 +543,11 @@ struct AutoReconnectPolicy: Equatable {
         var lastSetback: Setback?
         /// When the last automatic attempt started.
         var lastAttemptAt: Date?
+        /// When that attempt's sign-in helper started, in awake time
+        /// (`ProcessInfo.systemUptime`, which stops while the Mac sleeps);
+        /// nil while the old session is still being checked. Only an
+        /// attempt whose helper ran can have sent a push.
+        var helperStartedUptime: TimeInterval?
         /// When a wake or a network change last brought a retry forward
         /// (the last hour's only).
         var earlyRetries: [Date] = []
@@ -469,12 +580,20 @@ struct AutoReconnectPolicy: Equatable {
         /// A Keychain read is still out (maybe behind its prompt): a second
         /// one would only queue another prompt behind it.
         var isKeychainReadInFlight = false
+        /// The last silent probe read the saved password without a prompt
+        /// (what a request from `hpc-session reconnect` needs).
+        var isKeychainSilentlyReadable = true
         /// A sign-in runs or waits in the queue.
         var isAnyLoginActive = false
         /// The last save of the automatic sign-in record failed: a strike
         /// could not be recorded, so nothing automatic starts until a save
         /// works again (tried at least every 30 s).
         var isStateUnsaved = false
+        /// R: the wait after a first unanswered push (3R after a second).
+        var retryWait: TimeInterval = PushBudget.defaultRetryWait
+        /// The Mac is fully awake: false from "will sleep" until the full
+        /// wake (a dark wake, such as Power Nap, never counts).
+        var isSystemAwake = true
     }
 
     /// Why an automatic push may not start yet.
@@ -493,6 +612,7 @@ struct AutoReconnectPolicy: Equatable {
         case away
         case keychain
         case stateUnsaved
+        case asleep
     }
 
     enum Gate: Equatable, Sendable {
@@ -540,12 +660,42 @@ struct AutoReconnectPolicy: Equatable {
     static let awayGiveUpAfter: TimeInterval = 24 * 3600
     /// How soon to look again when the old master still answered.
     static let oldSessionRecheck: TimeInterval = 30
+    /// No keyboard or mouse input for this long, then some: the user is back.
+    static let returnAfterAbsence: TimeInterval = 300
+    /// At most one `hpc-session reconnect` accepted per this long.
+    static let requestSpacing: TimeInterval = 120
 
     private(set) var plans: [ClusterID: Plan] = [:]
     private(set) var budget = PushBudget()
+    /// The user came back during a retry wait: the next push need not wait
+    /// for its end. Only while someone is still at the Mac when the push
+    /// would start (`Context.isUserPresent`), never banked for later, and
+    /// gone with any strike or stop (once; not persisted).
+    private(set) var returnWaiver = false
+    /// When the last `hpc-session reconnect` was accepted.
+    private(set) var lastRequestAcceptedAt: Date?
 
-    init(budget: PushBudget = PushBudget()) {
+    init(
+        budget: PushBudget = PushBudget(),
+        lastRequestAcceptedAt: Date? = nil,
+        provisionalSuccesses: [ClusterID: ProvisionalSuccess] = [:]
+    ) {
         self.budget = budget
+        self.lastRequestAcceptedAt = lastRequestAcceptedAt
+        self.provisionalSuccesses = provisionalSuccesses
+    }
+
+    /// A sign-in asked for with `hpc-session reconnect` was running its
+    /// helper when the app quit (or, found at the next launch, crashed):
+    /// its push may still be on its way and nobody will see how it ends. It
+    /// counts as unanswered, and further requests wait for the user.
+    mutating func requestLost(at date: Date, mode: Mode) {
+        returnWaiver = false
+        budget.pushUnanswered(at: date)
+        if mode == .whilePresent {
+            budget.stop(.unanswered)
+        }
+        budget.blockRequests()
     }
 
     /// Keeps the stricter of this budget and `other` (a project root
@@ -584,10 +734,52 @@ struct AutoReconnectPolicy: Equatable {
     /// A live session was lost. A cluster already waiting for the user stays
     /// that way: the drop of a session nobody approved is not news.
     mutating func sessionDropped(_ id: ClusterID, at date: Date) {
+        if let success = provisionalSuccesses.removeValue(forKey: id),
+           date.timeIntervalSince(success.at) < Self.quickRedropWindow {
+            // Up for less than five minutes after an automatic sign-in: that
+            // approved push did not end in a lasting session. The strikes
+            // its success wiped come back, plus one; nothing that happened
+            // since is lifted. One strike per sign-in round: the other
+            // clusters its chain signed in (lost in the same event, say)
+            // cost nothing more.
+            budget = PushBudget.stricter(budget, success.budgetBefore)
+            for (other, sibling) in provisionalSuccesses where sibling.chain == success.chain {
+                budget = PushBudget.stricter(budget, sibling.budgetBefore)
+                provisionalSuccesses[other] = nil
+            }
+            budget.pushUnanswered(at: date, approved: true)
+            returnWaiver = false
+        }
         if case .held? = plans[id]?.stage {
             return
         }
         plans[id] = Plan(droppedAt: date, stage: .pending(notBefore: date))
+    }
+
+    /// An automatic sign-in whose push was approved: when, the budget as
+    /// it was before its success started it over, and the sign-in round it
+    /// belongs to (`chain`: when that automatic sign-in started; the
+    /// clusters of one start share it). Saved in the record, so a relaunch
+    /// within the window still takes a quick drop back.
+    struct ProvisionalSuccess: Equatable, Sendable, Codable {
+        var at: Date
+        var budgetBefore: PushBudget
+        var chain: Date
+    }
+
+    /// Automatic successes of the last `quickRedropWindow`, by cluster. A
+    /// drop that soon is a strike, like an approved push after which the
+    /// sign-in failed, with the strikes the success wiped restored:
+    /// otherwise an authenticate-then-die loop would only be bounded by the
+    /// user's patience.
+    private(set) var provisionalSuccesses: [ClusterID: ProvisionalSuccess] = [:]
+    static let quickRedropWindow: TimeInterval = 5 * 60
+
+    /// Successes that have stood `quickRedropWindow` are final.
+    mutating func confirmSuccesses(at date: Date) {
+        for (id, success) in provisionalSuccesses where date.timeIntervalSince(success.at) >= Self.quickRedropWindow {
+            provisionalSuccesses[id] = nil
+        }
     }
 
     /// The user disconnected, switched the cluster off or paused it, or it
@@ -619,20 +811,40 @@ struct AutoReconnectPolicy: Equatable {
         plan.attempts += 1
         plan.stage = .attempting(since: date)
         plan.lastAttemptAt = date
+        plan.helperStartedUptime = nil
         plans[id] = plan
     }
 
-    /// Attempts that never reported back (and are no longer queued or
-    /// running: `stillRunning`) go back to pending, or to the user once the
-    /// tries ran out. Nothing proves such an attempt sent no push, so it is
-    /// a strike, in either mode.
-    mutating func sweepLostAttempts(at date: Date, mode: Mode = .whilePresent, stillRunning: Set<ClusterID> = []) {
+    /// The attempt's sign-in helper starts now (`uptime`: awake time): from
+    /// here on it may send a push.
+    mutating func helperStarted(_ id: ClusterID, uptime: TimeInterval) {
+        guard case .attempting? = plans[id]?.stage else {
+            return
+        }
+        plans[id]?.helperStartedUptime = uptime
+    }
+
+    /// Attempts that never reported back (and are no longer queued, running
+    /// or being checked: `stillRunning`). One whose helper never started
+    /// sent no push: it goes back to pending, no strike, no try spent. One
+    /// whose helper started is given `lostAttemptAfter` of awake time
+    /// (`uptime`, so a Mac asleep meanwhile does not hurry it), then goes
+    /// back to pending, or to the user once the tries ran out: nothing
+    /// proves it sent no push, so it is a strike, in either mode.
+    mutating func sweepLostAttempts(at date: Date, uptime: TimeInterval, mode: Mode = .whilePresent, stillRunning: Set<ClusterID> = []) {
         for (id, plan) in plans {
-            guard case .attempting(let since) = plan.stage,
-                  !stillRunning.contains(id),
-                  date.timeIntervalSince(since) >= Self.lostAttemptAfter else {
+            guard case .attempting = plan.stage, !stillRunning.contains(id) else {
                 continue
             }
+            guard let started = plan.helperStartedUptime else {
+                plans[id]?.attempts = max(plan.attempts - 1, 0)
+                plans[id]?.stage = .pending(notBefore: date)
+                continue
+            }
+            guard uptime - started >= Self.lostAttemptAfter else {
+                continue
+            }
+            returnWaiver = false
             budget.pushUnanswered(at: date)
             switch mode {
             case .whilePresent:
@@ -662,14 +874,21 @@ struct AutoReconnectPolicy: Equatable {
         mode: Mode = .whilePresent
     ) {
         let duo = duo ?? Self.inferredPush(for: outcome)
+        // The sign-in round this attempt belongs to.
+        let chain = plans[id]?.lastAttemptAt
         if case .succeeded = outcome {
             plans[id] = nil
             // A manual sign-in means the user is here; an automatic one
             // that got a push approved proves someone answers again.
             if !automatic {
                 budget.reset()
+                returnWaiver = false
+                provisionalSuccesses = [:]
             } else if duo == .approved {
+                // A quick drop takes this back (`sessionDropped`).
+                provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: budget, chain: chain ?? date)
                 budget.pushApproved()
+                returnWaiver = false
             }
             return
         }
@@ -736,11 +955,16 @@ struct AutoReconnectPolicy: Equatable {
         switch outcome {
         case .cancelled:
             budget.stop(.cancelled)
+            returnWaiver = false
             return
         case .passwordRejected, .passwordExpired, .skipped:
             return
         default:
             break
+        }
+        if duo != .none {
+            // The push the user's return let through has gone out.
+            returnWaiver = false
         }
         switch duo {
         case .declined, .unknown:
@@ -761,17 +985,20 @@ struct AutoReconnectPolicy: Equatable {
 
     /// A queued automatic sign-in that never ran: the queue stopped first
     /// (another cluster's push failed, or the user cancelled). No push.
-    mutating func notAttempted(_ id: ClusterID, at date: Date, mode: Mode = .whilePresent) {
+    /// `notBefore`: the wait of the cluster whose failure stopped the
+    /// queue. The clusters behind it take the same wait: they would only
+    /// repeat the same failing leg (the shared rash sign-in, say) at once.
+    mutating func notAttempted(_ id: ClusterID, at date: Date, mode: Mode = .whilePresent, notBefore: Date? = nil) {
         guard var plan = plans[id], case .attempting = plan.stage else {
             return
         }
         plan.lastSetback = .notQueued
         switch mode {
         case .whilePresent:
-            plan.stage = .pending(notBefore: date.addingTimeInterval(Self.retryDelay))
+            plan.stage = .pending(notBefore: max(date.addingTimeInterval(Self.retryDelay), notBefore ?? date))
         case .alsoWhileAway:
             plan.attempts = max(plan.attempts - 1, 0)
-            plan.stage = .pending(notBefore: date)
+            plan.stage = .pending(notBefore: max(date, notBefore ?? date))
         }
         plans[id] = plan
     }
@@ -835,6 +1062,17 @@ struct AutoReconnectPolicy: Equatable {
         plans[id] = plan
     }
 
+    /// A Keychain prompt was denied before (this run or an earlier one): a
+    /// new drop waits for the user instead of asking again by itself.
+    mutating func holdForDeniedKeychain(_ id: ClusterID) {
+        guard var plan = plans[id], case .pending = plan.stage else {
+            return
+        }
+        plan.lastSetback = .keychain
+        plan.stage = .held(.keychainDenied)
+        plans[id] = plan
+    }
+
     /// A password was saved: clusters held because none was found try again.
     mutating func passwordSaved(at date: Date) {
         for (id, plan) in plans where plan.stage == .held(.passwordMissing) {
@@ -889,6 +1127,7 @@ struct AutoReconnectPolicy: Equatable {
     /// cluster had dropped yet.
     mutating func userCancelledEverything(at date: Date) {
         budget.stop(.cancelled)
+        returnWaiver = false
         for (id, plan) in plans {
             if case .attempting = plan.stage {
                 plans[id]?.stage = .pending(notBefore: date)
@@ -896,14 +1135,214 @@ struct AutoReconnectPolicy: Equatable {
         }
     }
 
+    /// An automatic attempt counted as a push that did not end in a
+    /// session (unanswered, not provably unsent, or approved with the
+    /// sign-in failing after it): when, the identity it signed in (its
+    /// control socket), and the budget just before and right after its
+    /// charge.
+    struct ChargedAttempt: Equatable, Sendable {
+        var at: Date
+        var identity: String
+        var budgetBefore: PushBudget
+        var budgetAfter: PushBudget
+        /// The sign-in round it belonged to (`ProvisionalSuccess.chain`).
+        var chain: Date? = nil
+    }
+
+    /// A session of the identity a charged attempt signed in came up soon
+    /// after it (the helper was given up on during a slow verify, say): its
+    /// push was approved after all. Exactly that attempt's charge is taken
+    /// back, and only while nothing has changed the budget since: another
+    /// strike, a decline, a cancel, a request blocked, a sign-in. A late
+    /// success never lifts or weakens anything but the strike (and the
+    /// pause it alone caused) of that attempt. A drop within
+    /// `quickRedropWindow` charges it again. Returns whether it took the
+    /// charge back.
+    @discardableResult
+    mutating func lateSuccess(_ id: ClusterID, of charge: ChargedAttempt, identity: String, at date: Date) -> Bool {
+        guard identity == charge.identity, budget == charge.budgetAfter else {
+            return false
+        }
+        budget = charge.budgetBefore
+        // Its round's, so a round still costs one strike on a quick drop.
+        provisionalSuccesses[id] = ProvisionalSuccess(at: date, budgetBefore: charge.budgetBefore, chain: charge.chain ?? charge.at)
+        return true
+    }
+
     /// An automatic sign-in's helper was running when the app quit (or, found
     /// at the next launch, when it crashed): a push may still be on its way,
     /// and nobody will see how it ends, so it is a strike. At the Mac it
     /// also stops everything, as a push reported unanswered does there.
     mutating func automaticSignInLost(at date: Date, mode: Mode) {
+        returnWaiver = false
         budget.pushUnanswered(at: date)
         if mode == .whilePresent {
             budget.stop(.unanswered)
+        }
+    }
+
+    /// Someone is back at the Mac (hardware input after `returnAfterAbsence`
+    /// without any). While away and a retry wait runs (one or two unanswered
+    /// pushes, nothing stopped, outside quiet hours), the next push is due
+    /// now instead of at the end of the wait: whoever is back can answer it.
+    /// Once per return; the push counts like any other. It holds only while
+    /// they are still there when the push would start (left again, the
+    /// wait stands: a network that returns later pushes nobody), and any
+    /// strike ends it. Returns whether it changed anything.
+    @discardableResult
+    mutating func userReturned(in context: Context) -> Bool {
+        guard context.mode == .alsoWhileAway, !returnWaiver, budget.stop == nil, budget.unansweredInARow > 0,
+              let next = budget.nextPushNotBefore(retryWait: context.retryWait), next > context.now,
+              !context.quietHours.contains(context.now, calendar: context.calendar),
+              plans.values.contains(where: {
+                  if case .pending = $0.stage {
+                      return true
+                  }
+                  return false
+              }) else {
+            return false
+        }
+        returnWaiver = true
+        return true
+    }
+
+    /// Why `hpc-session reconnect` is refused now.
+    enum RequestRefusal: Equatable, Sendable {
+        case noSavedPassword
+        case passwordRejected
+        /// Reading the saved password would need a prompt (or one is up).
+        case keychain
+        case signingIn
+        case tooSoon(until: Date)
+        /// A requested push failed while automatic sign-in was stopped (or
+        /// was lost to a quit or a crash).
+        case blocked
+        /// The automatic sign-in record cannot be saved, so the request's
+        /// push could not be counted.
+        case stateUnsaved
+        /// Automatic sign-in stopped for a reason only the user lifts, at
+        /// the Mac: a declined push (or one whose answer could not be
+        /// told), a cancel, or an unreadable record.
+        case stopped(PushBudget.Stop)
+        /// Inside quiet hours (the user may be asleep), and the caller did
+        /// not say the user asked for this sign-in now; `until`: when they
+        /// end.
+        case quietHours(until: Date?)
+    }
+
+    /// THE decision for `hpc-session reconnect`: it is treated like
+    /// pressing Connect (a retry wait and a pause after unanswered pushes
+    /// do not hold it back), within its own limits. It never overrides the
+    /// user's "no": after a decline, a cancel or an unreadable record it is
+    /// refused until they sign in at the Mac. Inside quiet hours it is
+    /// refused unless the caller says the user asked for it now
+    /// (`userAskedNow`: `hpc-session reconnect --now-in-quiet-hours`).
+    /// nil: accept it.
+    func mayAcceptRequest(in context: Context, userAskedNow: Bool = false) -> RequestRefusal? {
+        // What only the user can lift comes first, so the answer (and the
+        // hint `hpc-session status` gives) names that, not something that
+        // passes by itself (a sign-in running, the 2 minutes).
+        if let stop = budget.stop, stop.onlyTheUserLifts {
+            return .stopped(stop)
+        }
+        switch context.savedPassword {
+        case .missing:
+            return .noSavedPassword
+        case .rejected:
+            return .passwordRejected
+        case .usable:
+            break
+        }
+        if budget.requestsBlocked {
+            return .blocked
+        }
+        if context.isStateUnsaved {
+            return .stateUnsaved
+        }
+        if context.keychainNeedsUser || context.isKeychainReadInFlight || !context.isKeychainSilentlyReadable {
+            return .keychain
+        }
+        if context.isAnyLoginActive {
+            return .signingIn
+        }
+        if let quiet = Self.quietHoursRefusal(in: context, userAskedNow: userAskedNow) {
+            return quiet
+        }
+        if let last = lastRequestAcceptedAt, context.now < last.addingTimeInterval(Self.requestSpacing) {
+            return .tooSoon(until: last.addingTimeInterval(Self.requestSpacing))
+        }
+        return nil
+    }
+
+    /// A request was accepted: the next one waits `requestSpacing`.
+    mutating func requestAccepted(at date: Date) {
+        lastRequestAcceptedAt = date
+    }
+
+    /// It was not after all (its record could not be saved, so nothing
+    /// started): the spacing is what it was before.
+    mutating func requestNotAccepted(previous: Date?) {
+        lastRequestAcceptedAt = previous
+    }
+
+    /// Asked again before each cluster of an accepted request, right
+    /// before its helper runs: an earlier cluster's push, a cancel or a
+    /// record that stopped saving may have changed what the request may do
+    /// since it was accepted. nil: go on.
+    func mayContinueRequest(in context: Context, userAskedNow: Bool = false) -> RequestRefusal? {
+        if let stop = budget.stop, stop.onlyTheUserLifts {
+            return .stopped(stop)
+        }
+        if case .rejected = context.savedPassword {
+            return .passwordRejected
+        }
+        if budget.requestsBlocked {
+            return .blocked
+        }
+        if context.isStateUnsaved {
+            return .stateUnsaved
+        }
+        // A request that reaches quiet hours while it runs stops there.
+        return Self.quietHoursRefusal(in: context, userAskedNow: userAskedNow)
+    }
+
+    /// Quiet hours are the user's sleep: a request is no reason to push
+    /// their phone then, unless they asked for it now themselves. They hold
+    /// in either mode, with the lead automatic sign-ins keep: none starts
+    /// in the last `quietHoursLead` before they begin either (the rash leg,
+    /// then the cluster's, could still push well into them).
+    private static func quietHoursRefusal(in context: Context, userAskedNow: Bool) -> RequestRefusal? {
+        guard !userAskedNow,
+              let end = context.quietHours.end(
+                  ofStretchTouching: context.now,
+                  through: context.now.addingTimeInterval(Self.quietHoursLead),
+                  calendar: context.calendar
+              ) else {
+            return nil
+        }
+        return .quietHours(until: end)
+    }
+
+    /// How a sign-in asked for with `hpc-session reconnect` ended: a
+    /// failure counts like the user's own, and a push of it that failed
+    /// while automatic sign-in was already stopped blocks further requests
+    /// (so at most one more push goes unanswered than automatic sign-in
+    /// alone allows). `whileStopped`: whether automatic sign-in was stopped
+    /// when this cluster's helper started (not when the request was
+    /// accepted). A success starts the count over, but never lifts a stop
+    /// only the user lifts (`PushBudget.requestSucceeded`).
+    mutating func recordRequested(_ outcome: LoginOutcome, for id: ClusterID, at date: Date, duo: DuoPush, mode: Mode, whileStopped: Bool) {
+        if case .succeeded = outcome {
+            plans[id] = nil
+            if budget.requestSucceeded() {
+                returnWaiver = false
+                provisionalSuccesses = [:]
+            }
+            return
+        }
+        record(outcome, for: id, automatic: false, at: date, duo: duo, mode: mode)
+        if whileStopped, [.declined, .unknown, .unanswered, .unproven].contains(duo) {
+            budget.blockRequests()
         }
     }
 
@@ -1005,6 +1444,12 @@ struct AutoReconnectPolicy: Equatable {
         if context.isStateUnsaved {
             return .blocked(.stateUnsaved, until: context.now.addingTimeInterval(Self.oldSessionRecheck))
         }
+        // Never from a dark wake (Power Nap with the lid shut): a push then
+        // reaches a phone nobody looks at, and the session is lost again
+        // at the next sleep.
+        if !context.isSystemAwake {
+            return .blocked(.asleep, until: nil)
+        }
         if context.isKeychainReadInFlight {
             return .blocked(.keychain, until: nil)
         }
@@ -1055,16 +1500,25 @@ struct AutoReconnectPolicy: Equatable {
         if notBefore > start {
             start = notBefore
         }
-        if let budgetStart = budget.nextPushNotBefore, budgetStart > start {
+        // A return lets the push skip the wait only with someone still here.
+        let waived = returnWaiver && context.isUserPresent
+        if !waived, let budgetStart = budget.nextPushNotBefore(retryWait: context.retryWait), budgetStart > start {
             start = budgetStart
             reason = .pushBudget
         }
-        if let quietEnd = quietHours?.end(after: start, calendar: context.calendar) {
+        // A sign-in started just before quiet hours could still push well
+        // into them (the rash leg, then the cluster's): none starts in the
+        // last `quietHoursLead` before they begin either. The whole interval
+        // counts, so a window shorter than the lead is not stepped over.
+        if let quietEnd = quietHours?.end(ofStretchTouching: start, through: start.addingTimeInterval(Self.quietHoursLead), calendar: context.calendar) {
             start = quietEnd
             reason = .quietHours
         }
         return (start, reason)
     }
+
+    /// No automatic sign-in starts this close before quiet hours begin.
+    static let quietHoursLead: TimeInterval = 10 * 60
 
     /// Who may start now, and when to look again.
     func decide(_ context: Context) -> Decision {
@@ -1157,6 +1611,8 @@ struct AutoReconnectPolicy: Equatable {
                 return .waiting(.keychain)
             case .stateUnsaved:
                 return .recordUnsaved
+            case .asleep:
+                return .whenAwake
             }
         }
     }
@@ -1278,6 +1734,8 @@ enum ReconnectNext: Equatable {
     /// The automatic sign-in record cannot be saved (a full disk, say), so
     /// a push could not be counted: tried again shortly.
     case recordUnsaved
+    /// The Mac sleeps (or is in a dark wake): once it is fully awake.
+    case whenAwake
     case quietHoursUntil(Date)
     case nextTry(Date, RetryReason?)
     case waiting(WaitReason)
@@ -1313,6 +1771,8 @@ enum ReconnectNext: Equatable {
             return "the old session could not be checked: looking again shortly"
         case .recordUnsaved:
             return "its record cannot be saved (disk full?): signs in again once it can"
+        case .whenAwake:
+            return "signs in again once the Mac is awake"
         case .quietHoursUntil(let date):
             return "signs in again at \(Self.clock(date, now: now, calendar: calendar)) (quiet hours)"
         case .nextTry(let date, let reason):
@@ -1348,5 +1808,103 @@ enum ReconnectNext: Equatable {
         formatter.timeZone = calendar.timeZone
         formatter.setLocalizedDateFormatFromTemplate(template)
         return formatter
+    }
+}
+
+// MARK: - Armed
+
+/// Whether "Also while I'm away" can really sign in with nobody at the Mac:
+/// the mode on, a saved password that was not rejected, the Keychain
+/// letting the app read it without a prompt, and sharing on. Shown on the
+/// Sessions card, in the menu bar, in `hpc-session status`, and once per
+/// launch as a notification when something is missing.
+enum AutoConnectReadiness: Equatable, Sendable {
+    enum Missing: String, Equatable, Hashable, CaseIterable, Sendable {
+        /// The silent Keychain check has not answered yet.
+        case checkingKeychain
+        /// Reading the saved password would need the access prompt.
+        case keychainAccess
+        case noSavedPassword
+        case passwordRejected
+        case sharingOff
+
+        var text: String {
+            switch self {
+            case .checkingKeychain:
+                return "checking Keychain access"
+            case .keychainAccess:
+                return "allow Keychain access once"
+            case .noSavedPassword:
+                return "save your password in Keychain"
+            case .passwordRejected:
+                return "the saved password was rejected"
+            case .sharingOff:
+                return "turn sharing on"
+            }
+        }
+    }
+
+    case off
+    case armed
+    case notReady([Missing])
+
+    var isArmed: Bool {
+        self == .armed
+    }
+
+    var missing: [Missing] {
+        if case .notReady(let missing) = self {
+            return missing
+        }
+        return []
+    }
+
+    /// "armed", "off", or "not ready: allow Keychain access once".
+    var text: String {
+        switch self {
+        case .off:
+            return "off"
+        case .armed:
+            return "armed"
+        case .notReady(let missing):
+            return "not ready: " + missing.map(\.text).joined(separator: ", ")
+        }
+    }
+
+    /// `keychain`: the last silent read (nil before it answered).
+    static func make(
+        awayModeOn: Bool,
+        savedPassword: AutoReconnectPolicy.Context.SavedPassword,
+        keychain: KeychainSilentRead?,
+        keychainNeedsUser: Bool,
+        sharing: Bool
+    ) -> AutoConnectReadiness {
+        guard awayModeOn else {
+            return .off
+        }
+        var missing: [Missing] = []
+        switch savedPassword {
+        case .missing:
+            missing.append(.noSavedPassword)
+        case .rejected:
+            missing.append(.passwordRejected)
+        case .usable:
+            switch keychain {
+            case nil:
+                missing.append(.checkingKeychain)
+            case .readable?:
+                if keychainNeedsUser {
+                    missing.append(.keychainAccess)
+                }
+            case .needsUser?, .failed?:
+                missing.append(.keychainAccess)
+            case .notFound?:
+                missing.append(.noSavedPassword)
+            }
+        }
+        if !sharing {
+            missing.append(.sharingOff)
+        }
+        return missing.isEmpty ? .armed : .notReady(missing)
     }
 }

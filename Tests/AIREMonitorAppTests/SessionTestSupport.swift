@@ -101,6 +101,10 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     private var _masterState: MasterState = .gone
     private var _masterPID: pid_t?
     private var _masterChecks = 0
+    private var _onMasterCheck: (@Sendable () -> Void)?
+    private var holdMasterChecks = false
+    private var masterGates: [TestGate] = []
+    private var promptsDuo = true
 
     init(snapshot: ClusterSnapshot) {
         fallbackCollect = .success(snapshot)
@@ -140,6 +144,35 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     func setMasterState(_ state: MasterState) {
         locked { _masterState = state }
     }
+
+    /// Runs during every `masterState` call (a check that takes long: the
+    /// test advances its clock here).
+    func onMasterCheck(_ hook: (@Sendable () -> Void)?) {
+        locked { _onMasterCheck = hook }
+    }
+
+    /// Whether `login` says "waiting for Duo approval" (a push on its way)
+    /// before it ends; on by default.
+    func setPromptsDuo(_ prompts: Bool) {
+        locked { promptsDuo = prompts }
+    }
+
+    /// Holds every `masterState` call until `releaseMasterChecks()`.
+    func holdMasterChecks(_ hold: Bool) {
+        locked { holdMasterChecks = hold }
+    }
+
+    func releaseMasterChecks() {
+        let gates = locked { () -> [TestGate] in
+            holdMasterChecks = false
+            defer { masterGates.removeAll() }
+            return masterGates
+        }
+        gates.forEach { $0.finish(.success(())) }
+    }
+
+    /// Master checks waiting on `holdMasterChecks`.
+    var heldMasterChecks: Int { locked { masterGates.count } }
 
     /// What `masterPID` answers (default nil: nothing to watch).
     func setMasterPID(_ pid: pid_t?) {
@@ -246,7 +279,9 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
             loginGates.append(gate)
             return gate
         }
-        onStatus?("waiting for Duo approval on your phone (\(settings.clusterName))")
+        if locked({ promptsDuo }) {
+            onStatus?("waiting for Duo approval on your phone (\(settings.clusterName))")
+        }
         if let gate {
             try await withTaskCancellationHandler {
                 try await gate.wait()
@@ -286,10 +321,20 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     }
 
     func masterState(settings: ConnectionSettings) async -> MasterState {
-        locked {
+        let (hook, gate) = locked { () -> ((@Sendable () -> Void)?, TestGate?) in
             _masterChecks += 1
-            return _masterState
+            guard holdMasterChecks else {
+                return (_onMasterCheck, nil)
+            }
+            let gate = TestGate()
+            masterGates.append(gate)
+            return (_onMasterCheck, gate)
         }
+        hook?()
+        if let gate {
+            try? await gate.wait()
+        }
+        return locked { _masterState }
     }
 
     func masterPID(settings: ConnectionSettings) async -> pid_t? {
@@ -528,8 +573,13 @@ final class FakeNotificationPoster: NotificationPosting {
     var grantOnRequest = true
     private(set) var requestCount = 0
     private(set) var posted: [LocalNotification] = []
+    private(set) var categories: [LocalNotificationCategory] = []
 
     func install(delegate: UNUserNotificationCenterDelegate) {}
+
+    func register(categories: [LocalNotificationCategory]) {
+        self.categories = categories
+    }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
         status

@@ -13,6 +13,9 @@
 #   login      The login-flow harness (scripts/tests/test_login_flow.py): the
 #              real login scripts against a fake ssh first on PATH. No
 #              network, no ~/.ssh, no real sessions.
+#   cli        `hpc-session reconnect` / `auto-connect` / status lines
+#              (scripts/tests/test_hpc_session.py) against a fake app in a
+#              temporary folder: no ssh, no real app state.
 #
 #   scripts/test_all.sh                 # everything
 #   scripts/test_all.sh swift login     # a subset, in this order
@@ -26,7 +29,7 @@ set -uo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-ALL_SUITES=(swift collector login)
+ALL_SUITES=(swift collector login cli)
 if [[ $# -gt 0 ]]; then
     SUITES=("$@")
 else
@@ -131,11 +134,23 @@ run_login() {
     record login "scripts/tests/test_login_flow.py" $?
 }
 
+run_cli() {
+    banner "hpc-session commands"
+    if ! command -v zsh >/dev/null 2>&1; then
+        RESULTS+=("FAIL  cli: zsh is required")
+        FAILED=1
+        return
+    fi
+    run_limited 300 "$PYTHON" "$ROOT_DIR/scripts/tests/test_hpc_session.py"
+    record cli "scripts/tests/test_hpc_session.py" $?
+}
+
 for suite in "${SUITES[@]}"; do
     case "$suite" in
         swift) run_swift ;;
         collector) run_collector ;;
         login) run_login ;;
+        cli) run_cli ;;
         *)
             echo "Unknown suite '$suite' (expected: ${ALL_SUITES[*]})" >&2
             exit 2

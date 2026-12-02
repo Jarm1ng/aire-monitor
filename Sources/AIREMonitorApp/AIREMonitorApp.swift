@@ -247,7 +247,9 @@ enum SingleInstanceGuard {
         let directory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/LeedsHPCMonitor", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // 0700 from the start: the per-user record and the hpc-session
+            // channel live here too.
+            try PrivateFolder.prepare(directory)
         } catch {
             Log.app.error("Single-instance guard unavailable: \(error.localizedDescription, privacy: .public)")
             return

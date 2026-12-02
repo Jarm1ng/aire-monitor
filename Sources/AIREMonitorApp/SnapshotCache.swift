@@ -520,6 +520,9 @@ struct AppPreferences: Codable, Equatable {
     var reconnectWhileAway: Bool = false
     /// While signing in away: no automatic sign-in in this daily window.
     var quietHours: QuietHours = .standard
+    /// While signing in away: R, the wait after a first unanswered push
+    /// (3R after a second), in minutes; one of `PushBudget.retryWaitChoices`.
+    var retryWaitMinutes: Int = PushBudget.defaultRetryWaitMinutes
     /// Sample running jobs' GPU, CPU and memory use on their nodes.
     var sampleJobUsage: Bool = true
     /// What the menu bar item shows next to its icon.
@@ -541,6 +544,7 @@ struct AppPreferences: Codable, Equatable {
         case reconnectAutomatically
         case reconnectWhileAway
         case quietHours
+        case retryWaitMinutes
         case sampleJobUsage
         case menuBarTitleMode
         case clusters
@@ -560,6 +564,9 @@ struct AppPreferences: Codable, Equatable {
         reconnectAutomatically = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectAutomatically)) ?? true
         reconnectWhileAway = (try? container.decodeIfPresent(Bool.self, forKey: .reconnectWhileAway)) ?? false
         quietHours = (try? container.decodeIfPresent(QuietHours.self, forKey: .quietHours)) ?? .standard
+        retryWaitMinutes = PushBudget.validRetryWaitMinutes(
+            (try? container.decodeIfPresent(Int.self, forKey: .retryWaitMinutes)) ?? PushBudget.defaultRetryWaitMinutes
+        )
         sampleJobUsage = (try? container.decodeIfPresent(Bool.self, forKey: .sampleJobUsage)) ?? true
         menuBarTitleMode = (try? container.decodeIfPresent(StatusTitleMode.self, forKey: .menuBarTitleMode)) ?? .runningJobs
         clusters = try container.decodeIfPresent([String: ClusterPreference].self, forKey: .clusters) ?? [:]
@@ -675,6 +682,28 @@ struct AutoConnectState: Codable, Equatable {
     /// (a crash, a force quit, power loss): that counts as a push that went
     /// unanswered.
     var automaticSignInSince: Date?
+    /// The user denied the Keychain access prompt of an automatic sign-in
+    /// (or the read failed outright while they were there): no automatic
+    /// sign-in asks again by itself, across launches too, until a read
+    /// finds the password or the user signs in.
+    var keychainDenied = false
+    /// When this build last ran in this checkout (refreshed every few
+    /// minutes and at quit). At launch, files only the app writes that are
+    /// newer than this mean another build ran since (a rollback), so the
+    /// intents are stale.
+    var lastRunAt: Date?
+    /// Set while a sign-in asked for with `hpc-session reconnect` runs its
+    /// helper, before it can push. Still set at launch (a crash, a force
+    /// quit): its push counts as unanswered, and further requests wait for
+    /// the user.
+    var requestedSignInSince: Date?
+    /// When the last `hpc-session reconnect` was accepted (its 2-minute
+    /// spacing holds across launches).
+    var lastRequestAcceptedAt: Date?
+    /// Automatic successes of the last 5 minutes, by cluster, with the
+    /// strikes each wiped (`AutoReconnectPolicy.ProvisionalSuccess`): a
+    /// relaunch within the window still counts a quick drop.
+    var provisionalSuccesses: [String: AutoReconnectPolicy.ProvisionalSuccess] = [:]
 
     init() {}
 
@@ -682,6 +711,11 @@ struct AutoConnectState: Codable, Equatable {
         case budget
         case intents
         case automaticSignInSince
+        case keychainDenied
+        case lastRunAt
+        case requestedSignInSince
+        case lastRequestAcceptedAt
+        case provisionalSuccesses
     }
 
     /// The budget and the in-flight marker are strict: one that is there
@@ -693,6 +727,33 @@ struct AutoConnectState: Codable, Equatable {
         budget = try container.decodeIfPresent(PushBudget.self, forKey: .budget) ?? PushBudget()
         intents = (try? container.decodeIfPresent([String: Intent].self, forKey: .intents)) ?? [:]
         automaticSignInSince = try container.decodeIfPresent(Date.self, forKey: .automaticSignInSince)
+        keychainDenied = try container.decodeIfPresent(Bool.self, forKey: .keychainDenied) ?? false
+        lastRunAt = try? container.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        requestedSignInSince = try container.decodeIfPresent(Date.self, forKey: .requestedSignInSince)
+        lastRequestAcceptedAt = try container.decodeIfPresent(Date.self, forKey: .lastRequestAcceptedAt)
+        provisionalSuccesses = try container.decodeIfPresent([String: AutoReconnectPolicy.ProvisionalSuccess].self, forKey: .provisionalSuccesses) ?? [:]
+    }
+
+    /// How long after `lastRunAt` the app's own last writes may still land
+    /// (the heartbeat is refreshed every 5 minutes).
+    static let lastRunSlack: TimeInterval = 10 * 60
+
+    /// Whether another build (an older one after a rollback) ran in this
+    /// checkout since `lastRun`: a cluster's job-state baseline or history
+    /// log, which only the app writes (never the widget), changed later.
+    static func anotherAppRan(since lastRun: Date, projectRoot: String) -> Bool {
+        let clusters = URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/clusters")
+        let limit = lastRun.addingTimeInterval(lastRunSlack)
+        let manager = FileManager.default
+        for directory in (try? manager.contentsOfDirectory(atPath: clusters.path)) ?? [] {
+            for name in ["job_state.json", "snapshot_history.jsonl", "snapshot_history.json"] {
+                let path = clusters.appendingPathComponent(directory).appendingPathComponent(name).path
+                if let modified = (try? manager.attributesOfItem(atPath: path))?[.modificationDate] as? Date, modified > limit {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// What a record that exists but cannot be read loads as: stopped until
@@ -705,10 +766,53 @@ struct AutoConnectState: Codable, Equatable {
 }
 
 struct AutoConnectStore {
-    let projectRoot: String
+    let url: URL
 
-    var url: URL {
-        URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
+    /// The checkout's record: `.runtime/auto_connect.json`.
+    init(projectRoot: String) {
+        url = URL(fileURLWithPath: projectRoot).appendingPathComponent(".runtime/auto_connect.json")
+    }
+
+    /// The per-user copy of what belongs to the person rather than to a
+    /// checkout (one person answers every push, whichever checkout asked):
+    /// the push budget, an automatic sign-in in flight and a denied
+    /// Keychain prompt, in `push_budget.json` of the app's per-user folder.
+    /// Its intents stay empty; they belong to the root.
+    init(userDirectory: URL) {
+        url = userDirectory.appendingPathComponent("push_budget.json")
+        privateFolder = userDirectory
+    }
+
+    /// The per-user folder, made 0700 before every write (whoever created
+    /// it first, the instance guard of an older build say, may have used
+    /// the default mode).
+    private var privateFolder: URL?
+
+    /// The two records as one: the stricter budget, either in-flight
+    /// marker, either deny, and the root's intents. A checkout can only
+    /// make the budget stricter, never refill it.
+    static func merged(root: AutoConnectState, user: AutoConnectState) -> AutoConnectState {
+        var state = root
+        state.budget = PushBudget.stricter(root.budget, user.budget)
+        state.automaticSignInSince = user.automaticSignInSince ?? root.automaticSignInSince
+        state.keychainDenied = root.keychainDenied || user.keychainDenied
+        state.requestedSignInSince = user.requestedSignInSince ?? root.requestedSignInSince
+        state.lastRequestAcceptedAt = [user.lastRequestAcceptedAt, root.lastRequestAcceptedAt].compactMap { $0 }.max()
+        // Either copy's, the later of two for one cluster, with the
+        // stricter budget it would restore.
+        for (id, success) in user.provisionalSuccesses {
+            guard var known = state.provisionalSuccesses[id] else {
+                state.provisionalSuccesses[id] = success
+                continue
+            }
+            known.budgetBefore = PushBudget.stricter(known.budgetBefore, success.budgetBefore)
+            if success.at > known.at {
+                known.at = success.at
+                known.chain = success.chain
+            }
+            state.provisionalSuccesses[id] = known
+        }
+        return state
     }
 
     /// Fails closed. No file: a fresh record. A file that is there but
@@ -740,7 +844,29 @@ struct AutoConnectStore {
 
     /// Written 0600 (atomically), in a `.runtime` the app creates 0700.
     func save(_ state: AutoConnectState) throws {
+        if let privateFolder {
+            try PrivateFolder.prepare(privateFolder)
+        }
         try JSONFile.writeData(JSONEncoder.prettySorted.encode(state), to: url, mode: 0o600)
+    }
+}
+
+/// The app's per-user folder (`~/Library/Application Support/
+/// LeedsHPCMonitor`): `app.lock`, the per-user record and the hpc-session
+/// channel. Only the user may list or write it.
+enum PrivateFolder {
+    /// Creates `folder` 0700, or makes an existing one 0700.
+    static func prepare(_ folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(folder.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if info.st_mode & 0o777 != 0o700 {
+            guard chmod(folder.path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
     }
 }
 

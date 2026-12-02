@@ -74,6 +74,21 @@ final class PresenceFlag: @unchecked Sendable {
     }
 }
 
+/// Seconds since the last hardware input, as the test says.
+final class IdleSeconds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds: TimeInterval = 0
+
+    var value: TimeInterval {
+        get {
+            lock.withLock { seconds }
+        }
+        set {
+            lock.withLock { seconds = newValue }
+        }
+    }
+}
+
 @MainActor
 final class ReconnectHarness {
     static let saved = "saved-password"
@@ -86,6 +101,9 @@ final class ReconnectHarness {
     let poster = FakeNotificationPoster()
     let clock: TestClock
     let presence = PresenceFlag()
+    let idle = IdleSeconds()
+    /// Time the Mac spent asleep (`sleepMac`): awake time lags the clock by it.
+    let asleep = IdleSeconds()
     let sharing = RecordingSharing()
     private(set) var backends: [ClusterID: FakeBackend] = [:]
     private(set) var schedulers: [ClusterID: ManualScheduler] = [:]
@@ -99,7 +117,9 @@ final class ReconnectHarness {
         state: AutoConnectState = AutoConnectState(),
         start: Date,
         route: ConnectionRoute = .directVPN,
-        live: Bool = true
+        live: Bool = true,
+        appStateDirectory: URL? = nil,
+        shareSessions: Bool = true
     ) throws {
         self.root = try root ?? TemporaryProjectRoot()
         ownsRoot = root == nil
@@ -135,7 +155,10 @@ final class ReconnectHarness {
         preferences.route = route
         preferences.reconnectAutomatically = true
         preferences.reconnectWhileAway = away
+        preferences.shareSessions = shareSessions
         let presence = self.presence
+        let idle = self.idle
+        let asleep = self.asleep
         model = AppModel(
             sessions: sessions,
             preferences: preferences,
@@ -147,8 +170,17 @@ final class ReconnectHarness {
             autoConnectState: state,
             clock: { clock.now },
             isUserPresent: { presence.value },
-            calendar: { london }
+            hardwareIdleSeconds: { idle.value },
+            calendar: { london },
+            appStateDirectory: appStateDirectory,
+            uptime: { clock.now.timeIntervalSince1970 - asleep.value }
         )
+    }
+
+    /// The Mac sleeps for `seconds`: the clock moves on, awake time does not.
+    func sleepMac(_ seconds: TimeInterval) {
+        clock.advance(seconds)
+        asleep.value += seconds
     }
 
     func backend(_ id: ClusterID) -> FakeBackend { backends[id]! }
@@ -352,6 +384,174 @@ struct AutoReconnectModelTests {
         #expect(AutoConnectStore(projectRoot: third.path).load().budget.unansweredInARow == 2)
     }
 
+    @Test("A session found live soon after an automatic attempt counted as unanswered was that push's success")
+    func lateSuccess() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        // The helper was given up on (a slow verify after a late approval).
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("watchdog"), duo: .unanswered)))
+        try await h.drop(.aire)
+        try await waitUntil("tried") { h.backend(.aire).loginCalls.count == 1 }
+        try await h.waitForChain()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        // The master came up after all: the next probe finds it.
+        h.clock.advance(60)
+        h.schedulers[.aire]!.fire()
+        try await waitUntil("live") { h.session(.aire).isLoggedIn }
+        await settle()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 0, "counted as the approved success it was")
+
+        // A cancel is never lifted this way.
+        let g = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { g.stop() }
+        try await g.start()
+        g.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("watchdog"), duo: .unanswered)))
+        try await g.drop(.aire)
+        try await waitUntil("tried") { g.backend(.aire).loginCalls.count == 1 }
+        try await g.waitForChain()
+        g.model.cancelLogins()
+        #expect(g.model.autoReconnect.budget.stop == .cancelled)
+        g.clock.advance(60)
+        g.schedulers[.aire]!.fire()
+        try await waitUntil("live") { g.session(.aire).isLoggedIn }
+        await settle()
+        #expect(g.model.autoReconnect.budget.stop == .cancelled)
+
+        // Nor a decline that came after the attempt: AIRE charged, then the
+        // user's own push for Calder declined, then AIRE found live.
+        let d = try ReconnectHarness(away: true, start: at(2026, 12, 1, 14, 0))
+        defer { d.stop() }
+        try await d.start()
+        d.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .processFailed("verify failed"), duo: .approved)))
+        try await d.drop(.aire)
+        try await waitUntil("tried") { d.backend(.aire).loginCalls.count == 1 }
+        try await d.waitForChain()
+        #expect(d.model.autoReconnect.budget.unansweredInARow == 1)
+        d.clock.advance(60)
+        try await d.drop(.calder)
+        d.backend(.calder).enqueueLogin(.failure(LoginFailure(error: .duoNotApproved("declined"), duo: .declined)))
+        d.model.connect(.calder)
+        try await waitUntil("declined") { d.model.autoReconnect.budget.stop == .declined }
+        try await d.waitForChain()
+        d.clock.advance(60)
+        d.schedulers[.aire]!.fire()
+        try await waitUntil("AIRE live") { d.session(.aire).isLoggedIn }
+        await settle()
+        #expect(d.model.autoReconnect.budget.stop == .declined, "the decline stands")
+        d.clock.advance(3600)
+        d.model.considerAutomaticSignIn()
+        await settle()
+        #expect(d.backend(.calder).loginCalls.count == 1, "no automatic push after the decline")
+
+        // Nor for another identity: AIRE charged, the account edited, AIRE
+        // found live under the new one.
+        let e = try ReconnectHarness(away: true, start: at(2026, 12, 1, 14, 0))
+        defer { e.stop() }
+        try await e.start()
+        e.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("watchdog"), duo: .unanswered)))
+        try await e.drop(.aire)
+        try await waitUntil("tried") { e.backend(.aire).loginCalls.count == 1 }
+        try await e.waitForChain()
+        e.model.username = "someone-else"
+        await settle()
+        e.clock.advance(60)
+        e.schedulers[.aire]!.fire()
+        try await waitUntil("live") { e.session(.aire).isLoggedIn }
+        await settle()
+        #expect(e.model.autoReconnect.budget.unansweredInARow == 1, "another identity's session takes nothing back")
+    }
+
+    @Test("A session that drops again within 5 minutes of an automatic sign-in counts a strike, and the next push waits")
+    func quickRedropCountsAStrike() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        try await h.drop(.aire)
+        try await waitUntil("signed in again") { h.backend(.aire).loginCalls.count == 1 && h.session(.aire).isLoggedIn }
+        await settle()
+        #expect(h.model.autoReconnect.budget == PushBudget())
+        h.clock.advance(120)
+        try await h.drop(.aire)
+        await settle()
+        #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
+        #expect(h.backend(.aire).loginCalls.count == 1, "the next push waits for the budget")
+    }
+
+    @Test("A quick drop is still counted after a relaunch within 5 minutes of the automatic sign-in")
+    func quickRedropSurvivesRelaunch() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        // One strike earlier: the next push may go at 09:15.
+        var state = AutoConnectState()
+        state.budget.pushUnanswered(at: at(2026, 12, 1, 9, 0))
+        let first = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        try await first.drop(.aire)
+        try await waitUntil("signed in again") { first.backend(.aire).loginCalls.count == 1 && first.session(.aire).isLoggedIn }
+        try await waitUntil("its success saved") {
+            AutoConnectStore(projectRoot: root.path).load().provisionalSuccesses["aire"] != nil
+        }
+        #expect(AutoConnectStore(projectRoot: root.path).load().budget == PushBudget())
+        first.stop()
+        // Two minutes later, after a relaunch, the session is gone.
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore(projectRoot: root.path).load(),
+            start: at(2026, 12, 1, 10, 2),
+            live: false
+        )
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        try await waitUntil("the quick drop counted") { second.model.autoReconnect.budget.unansweredInARow == 2 }
+        #expect(second.backend(.aire).loginCalls.isEmpty, "the next push waits for the budget")
+    }
+
+    @Test("Asleep for 15 minutes while the old session is checked, before any helper: no strike on wake, and the sign-in goes ahead")
+    func sleepDuringTheOldSessionCheck() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.presence.value = true
+        try await h.start()
+        h.backend(.aire).holdMasterChecks(true)
+        try await h.drop(.aire)
+        try await waitUntil("checking the old session") { h.backend(.aire).heldMasterChecks == 1 }
+        // Asleep, then awake: the app looks again.
+        h.model.systemWillSleep()
+        h.sleepMac(15 * 60)
+        h.model.systemDidWake()
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.model.autoReconnect.budget == PushBudget(), "no helper ran: no strike, nothing stopped")
+        h.backend(.aire).releaseMasterChecks()
+        try await waitUntil("signed in") { h.backend(.aire).loginCalls.count == 1 && h.session(.aire).isLoggedIn }
+    }
+
+    @Test("Clusters queued behind a push-free failure wait as long as it does, instead of repeating it at once")
+    func notAttemptedTakeTheFailedWait() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2027, 6, 2, 3, 0), route: .rashJump)
+        defer { h.stop() }
+        try await h.start()
+        try await h.drop(.aire)
+        try await h.drop(.calder)
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .jumpHostFailed("rash refused"), duo: DuoPush.none)))
+        h.clock.advance(5 * 3600)
+        h.model.considerAutomaticSignIn()
+        try await waitUntil("AIRE tried") { h.backend(.aire).loginCalls.count == 1 }
+        try await h.waitForChain()
+        #expect(h.backend(.calder).loginCalls.isEmpty)
+        guard case .pending(let aireWait)? = h.model.autoReconnect.plan(of: .aire)?.stage else {
+            Issue.record("AIRE is not waiting")
+            return
+        }
+        #expect(aireWait > h.clock.now)
+        #expect(h.model.autoReconnect.plan(of: .calder)?.stage == .pending(notBefore: aireWait))
+        h.model.considerAutomaticSignIn()
+        await settle()
+        #expect(h.backend(.calder).loginCalls.isEmpty, "not at once")
+    }
+
     @Test("A read that finds no saved password holds the cluster instead of reading again at once")
     func missingPasswordHolds() async throws {
         let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
@@ -531,6 +731,133 @@ struct AutoReconnectModelTests {
         }
     }
 
+    @Test("Asleep or in a dark wake nothing automatic starts; the full wake lets it go")
+    func sleepAndDarkWake() async throws {
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        try await h.start()
+        h.model.systemWillSleep()
+        // A network change in a dark wake: the session drops, nothing pushes.
+        try await h.drop(.aire)
+        await settle()
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        #expect(h.model.reconnectNext(for: .aire) == .whenAwake)
+        h.model.systemDidWake()
+        try await waitUntil("signed in after the full wake") { h.backend(.aire).loginCalls.count == 1 }
+    }
+
+    @Test("An automatic attempt the Mac slept through before any Duo prompt is interrupted, not a strike")
+    func sleepInterruptsAttempt() async throws {
+        // (what the helper reported, whether the app saw a Duo prompt, strikes)
+        for (duo, prompted, strikes) in [(DuoPush.unproven, false, 0), (.unanswered, false, 1), (.unanswered, true, 1),
+                                         // An unknown exit status after a push: still a push.
+                                         (.unproven, true, 1)] {
+            let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0))
+            defer { h.stop() }
+            try await h.start()
+            h.backend(.aire).setPromptsDuo(prompted)
+            h.backend(.aire).holdLogins(true)
+            try await h.drop(.aire)
+            try await waitUntil("pushing") { h.backend(.aire).loginCalls.count == 1 }
+            h.model.systemWillSleep()
+            h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("given up"), duo: duo)))
+            h.backend(.aire).releaseLogins()
+            try await h.waitForChain()
+            h.model.systemDidWake()
+            #expect(h.model.autoReconnect.budget.unansweredInARow == strikes, "\(duo), prompt seen: \(prompted)")
+        }
+    }
+
+    @Test("The push budget is kept per user: a launch from another checkout finds the same strikes")
+    func budgetIsPerUser() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hpc-user-state-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
+        h.backend(.aire).enqueueLogin(.failure(LoginFailure(error: .loginTimedOut("no answer"), duo: .unanswered)))
+        try await h.start()
+        try await h.drop(.aire)
+        try await waitUntil("tried") { h.backend(.aire).loginCalls.count == 1 }
+        try await h.waitForChain()
+        try await waitUntil("saved per user") { AutoConnectStore(userDirectory: folder).load().budget.unansweredInARow == 1 }
+        #expect(AutoConnectStore(userDirectory: folder).load().intents.isEmpty)
+        h.stop()
+        // Another checkout, with no record of its own.
+        let other = try TemporaryProjectRoot()
+        defer { other.remove() }
+        let loaded = AutoConnectStore.merged(
+            root: AutoConnectStore(projectRoot: other.path).load(),
+            user: AutoConnectStore(userDirectory: folder).load()
+        )
+        #expect(loaded.budget.unansweredInARow == 1)
+    }
+
+    @Test("A Keychain prompt the user denied is not shown again by itself after a relaunch either")
+    func deniedKeychainSurvivesRelaunch() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        first.presence.value = true
+        first.credentials.failInteractiveReads(with: .accessDenied(errSecUserCanceled))
+        try await first.drop(.aire)
+        try await waitUntil("held after the deny") { first.model.reconnectNext(for: .aire) == .waiting(.keychain) }
+        try await waitUntil("saved") { AutoConnectStore(projectRoot: root.path).load().keychainDenied }
+        first.stop()
+
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore(projectRoot: root.path).load(),
+            start: at(2026, 12, 1, 11, 0),
+            live: false
+        )
+        defer { second.stop() }
+        // As after a real deny, reading without a prompt needs the user too.
+        second.credentials.failNonInteractiveReads(with: .needsUser)
+        second.presence.value = true
+        try await second.start(expectLive: false)
+        await settle()
+        try await waitUntil("a drop at launch") { second.model.lastDrops[.aire] != nil }
+        await settle()
+        #expect(second.backend(.aire).loginCalls.isEmpty)
+        #expect(!second.credentials.promptAllowed.contains(true), "no read that could show the prompt again")
+        #expect(second.model.reconnectNext(for: .aire) == .waiting(.keychain))
+    }
+
+    @Test("Clusters left signed in before another build ran here (a rollback) count as no drop")
+    func staleIntentsAfterRollback() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        try await waitUntil("intents written") { AutoConnectStore(projectRoot: root.path).load().intents.count == 2 }
+        first.stop()
+        var state = AutoConnectStore(projectRoot: root.path).load()
+        #expect(state.lastRunAt != nil, "this build's heartbeat")
+        // An older build ran here since this one last did: it refreshed, and
+        // only the app writes a cluster's history log.
+        state.lastRunAt = Date().addingTimeInterval(-3600)
+        try AutoConnectStore(projectRoot: root.path).save(state)
+        let history = root.clusterDirectory(.aire).appendingPathComponent("snapshot_history.jsonl").path
+        #expect(FileManager.default.fileExists(atPath: history))
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: history)
+
+        let second = try ReconnectHarness(
+            away: true,
+            root: root,
+            state: AutoConnectStore(projectRoot: root.path).load(),
+            start: at(2026, 12, 1, 11, 0),
+            live: false
+        )
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        await settle()
+        #expect(second.model.lastDrops.isEmpty, "no drop counted at launch")
+        #expect(second.backend(.aire).loginCalls.isEmpty)
+        #expect(second.backend(.calder).loginCalls.isEmpty)
+    }
+
     @Test("Relaunch: no drop for a cluster the user disconnected, or with signing in while away off")
     func relaunchNoDrop() async throws {
         let root = try TemporaryProjectRoot()
@@ -568,6 +895,29 @@ struct AutoReconnectModelTests {
         #expect(third.backend(.calder).loginCalls.isEmpty)
     }
 
+    @Test("A record with intents but no run heartbeat (an older build wrote it) counts no drop at launch")
+    func intentsWithoutHeartbeat() async throws {
+        let root = try TemporaryProjectRoot()
+        defer { root.remove() }
+        let first = try ReconnectHarness(away: true, root: root, start: at(2026, 12, 1, 10, 0))
+        try await first.start()
+        try await waitUntil("intents written") { AutoConnectStore(projectRoot: root.path).load().intents.count == 2 }
+        first.stop()
+        // As a build from before the heartbeat writes it.
+        var state = AutoConnectStore(projectRoot: root.path).load()
+        state.lastRunAt = nil
+        let second = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 11, 0), live: false)
+        defer { second.stop() }
+        try await second.start(expectLive: false)
+        await settle()
+        #expect(second.model.lastDrops.isEmpty, "no drop counted at launch")
+        #expect(second.backend(.aire).loginCalls.isEmpty && second.backend(.calder).loginCalls.isEmpty)
+        try await waitUntil("the stale intents gone from the record, the heartbeat written") {
+            let saved = AutoConnectStore(projectRoot: root.path).load()
+            return saved.intents.isEmpty && saved.lastRunAt != nil
+        }
+    }
+
     @Test("Relaunch: a route changed since then means no drop")
     func relaunchOtherRoute() async throws {
         let root = try TemporaryProjectRoot()
@@ -575,6 +925,8 @@ struct AutoReconnectModelTests {
         var state = AutoConnectState()
         state.intents["aire"] = .init(route: .rashJump, username: testUsername, signedInAt: at(2026, 12, 1, 9, 0), droppedAt: nil)
         state.intents["calder"] = .init(route: .directVPN, username: "someone-else", signedInAt: at(2026, 12, 1, 9, 0), droppedAt: nil)
+        // Trusted (this build's heartbeat): the route alone rules it out.
+        state.lastRunAt = Date()
         let h = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 10, 0), route: .directVPN, live: false)
         defer { h.stop() }
         try await h.start(expectLive: false)
@@ -634,7 +986,99 @@ struct AutoReconnectModelTests {
         h.presence.value = true
         h.model.considerAutomaticSignIn()
         try await waitUntil("signed in with the user there") { h.backend(.aire).loginCalls.count == 1 }
-        #expect(h.credentials.promptAllowed.last == true)
+        // That read could ask (a silent check of whether it would still need
+        // to follows it).
+        #expect(h.credentials.promptAllowed.contains(true))
+    }
+
+    @Test("A password a late read found is used by the next automatic sign-in: 'Allow' never prompts twice")
+    func latePasswordReused() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.model.keychainTimeouts = (attended: 0.3, unattended: 0.3)
+        try await h.start()
+        h.presence.value = true
+        h.credentials.holdReads()
+        try await h.drop(.aire)
+        try await waitUntil("the read gave up waiting") { h.model.keychainNeedsUser }
+        #expect(h.backend(.aire).loginCalls.isEmpty)
+        // The user answers the prompt late, with "Allow".
+        h.credentials.releaseReads()
+        try await waitUntil("signed in with what the late read found") { h.backend(.aire).loginCalls.count == 1 }
+        #expect(h.backend(.aire).loginCalls.first?.password == ReconnectHarness.saved)
+        #expect(h.credentials.promptAllowed.filter { $0 }.count == 1, "no second read that could prompt")
+    }
+
+    /// A late read's password, held: the read gave up waiting, the user
+    /// then answered with "Allow", and nobody is at the Mac to sign in.
+    private func holdingALatePassword(away: Bool = false) async throws -> ReconnectHarness {
+        let h = try ReconnectHarness(away: away, start: at(2026, 12, 1, 10, 0))
+        h.model.keychainTimeouts = (attended: 0.3, unattended: 0.3)
+        try await h.start()
+        h.presence.value = true
+        h.credentials.holdReads()
+        try await h.drop(.aire)
+        try await waitUntil("the read gave up waiting") { h.model.keychainNeedsUser }
+        h.presence.value = false
+        h.credentials.releaseReads()
+        try await waitUntil("held") { h.model.holdsLatePassword }
+        return h
+    }
+
+    @Test("A late read's password is dropped by its own 2-minute timer, when a password is forgotten, at a sign-in and at quit")
+    func latePasswordDropped() async throws {
+        do {
+            let h = try await holdingALatePassword()
+            defer { h.stop() }
+            let dropsAt = try #require(h.model.latePasswordDropsAt)
+            #expect(abs(dropsAt.timeIntervalSinceNow - AppModel.latePasswordLifetime) < 5, "a timer of its own, 2 minutes")
+            #expect(h.backend(.aire).loginCalls.isEmpty)
+        }
+        do {
+            let h = try await holdingALatePassword()
+            defer { h.stop() }
+            h.model.forgetSavedPassword()
+            #expect(!h.model.holdsLatePassword)
+            #expect(h.model.latePasswordDropsAt == nil)
+        }
+        do {
+            let h = try await holdingALatePassword()
+            defer { h.stop() }
+            // The user's own sign-in, typed.
+            h.model.password = "typed"
+            h.model.signIn([.calder])
+            try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
+            #expect(!h.model.holdsLatePassword)
+        }
+        do {
+            let h = try await holdingALatePassword()
+            h.stop()
+            #expect(!h.model.holdsLatePassword, "gone at quit")
+        }
+    }
+
+    @Test("A late read that returns after the user signed in with a new password keeps nothing: the old password is never sent")
+    func lateReadAfterANewPassword() async throws {
+        let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0))
+        defer { h.stop() }
+        h.model.keychainTimeouts = (attended: 0.3, unattended: 0.3)
+        try await h.start()
+        h.presence.value = true
+        h.credentials.holdReads()
+        try await h.drop(.aire)
+        try await waitUntil("the read gave up waiting") { h.model.keychainNeedsUser }
+        // Nobody signs in by themselves meanwhile; the user signs Calder in
+        // with a new password (its save waits behind the read).
+        h.presence.value = false
+        h.model.password = "new-password"
+        h.model.signIn([.calder])
+        try await waitUntil("signed in with the new one") { h.backend(.calder).loginCalls.count == 1 && h.session(.calder).isLoggedIn }
+        // Now the prompt is answered: the read finds the old one.
+        h.credentials.releaseReads()
+        try await waitUntil("the late read came back") { !h.model.keychainNeedsUser }
+        await settle()
+        #expect(!h.model.holdsLatePassword, "what may be the old password is not kept")
+        #expect(h.backend(.aire).loginCalls.isEmpty)
     }
 
     @Test("A Keychain prompt nobody answers never holds up a sign-in the user starts")
@@ -955,6 +1399,8 @@ struct AutoReconnectReviewTests {
         defer { root.remove() }
         var state = AutoConnectState()
         state.intents["aire"] = .init(route: .directVPN, username: testUsername, signedInAt: at(2026, 12, 1, 9, 0), droppedAt: nil, controlPath: "/elsewhere/aire.sock")
+        // Trusted (this build's heartbeat): the socket alone rules it out.
+        state.lastRunAt = Date()
         let h = try ReconnectHarness(away: true, root: root, state: state, start: at(2026, 12, 1, 10, 0), live: false)
         defer { h.stop() }
         try await h.start(expectLive: false)
@@ -1080,9 +1526,13 @@ struct AutoReconnectReviewTests {
         h.credentials.failNonInteractiveReads(with: .needsUser)
         try await h.drop(.aire)
         try await waitUntil("waiting for Keychain access") { h.model.keychainNeedsUser }
+        // Typing the password saves it again, from this build: readable
+        // without a prompt from now on, as the silent check that follows
+        // the save confirms.
+        h.credentials.failNonInteractiveReads(with: nil)
         h.model.password = "typed"
         h.model.connect(.aire)
         try await waitUntil("signed in") { h.session(.aire).isLoggedIn }
-        #expect(!h.model.keychainNeedsUser)
+        try await waitUntil("flag cleared and confirmed") { !h.model.keychainNeedsUser && h.model.keychainProbe == .readable }
     }
 }

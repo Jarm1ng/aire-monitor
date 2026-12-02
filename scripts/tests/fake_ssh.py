@@ -88,6 +88,10 @@ Global knobs (a file in <HPC_FAKE_HOME>, its content ignored):
                  and exit 255. Running masters (and their proxies) carry on.
   check_hang     `-O check` never answers (until killed), like a mux socket
                  whose master is too busy to reply.
+  check_answers_after  a number N: every `-O check` is counted (in
+                 <HPC_FAKE_HOME>/check_count), and from the (N+1)th on it
+                 answers "Master running" whatever the socket holds, as if a
+                 master had just started there (the second look).
   log_quiet      ~/.ssh/config says "LogLevel QUIET": a failed `-O check`
                  prints nothing unless its own command line sets LogLevel
                  (the first value ssh obtains wins, and the command line
@@ -209,6 +213,31 @@ def pid_alive(pid):
 def global_knob(name):
     """A global test knob: the file <HPC_FAKE_HOME>/<name> exists."""
     return bool(HOME) and os.path.exists(os.path.join(HOME, name))
+
+
+def global_knob_number(name):
+    """A global knob holding a number, or None."""
+    if not HOME:
+        return None
+    try:
+        with open(os.path.join(HOME, name)) as fh:
+            return int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def bump_counter(name):
+    """Adds one to <HPC_FAKE_HOME>/<name> and returns the new count."""
+    path = os.path.join(HOME, name)
+    try:
+        with open(path) as fh:
+            count = int(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        count = 0
+    count += 1
+    with open(path, "w") as fh:
+        fh.write("%d\n" % count)
+    return count
 
 
 def master_alive(control_path):
@@ -601,6 +630,10 @@ def do_control_command(a):
         if global_knob("check_hang"):
             while True:
                 time.sleep(1)
+        answers_after = global_knob_number("check_answers_after")
+        if answers_after is not None and bump_counter("check_count") > answers_after:
+            sys.stderr.write("Master running (pid=%d)\r\n" % os.getppid())
+            return 0
         if master_alive(cp):
             st = read_state(cp)
             sys.stderr.write("Master running (pid=%d)\r\n" % int(st["pid"]))

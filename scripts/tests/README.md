@@ -59,6 +59,9 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
     `~/.ssh/config`, before it reads any socket (*"Bad configuration
     option"*, exit 255); running masters carry on.
   - `check_hang` — `-O check` never answers.
+  - `check_answers_after` — a number N: every `-O check` is counted, and from
+    the (N+1)th on it answers "Master running" whatever the socket holds, as
+    if a master had just started there (the second look).
   - `log_quiet` — `~/.ssh/config` says `LogLevel QUIET`: a failed `-O check`
     prints nothing unless its own command line sets `LogLevel`.
   A master whose state has `"survive_socket_loss": true` keeps running after
@@ -75,16 +78,31 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
   `MonitorService` does (expect jump leg with `HPC_SKIP_TARGET=1`, then
   `hpc_start_target_master.zsh`; `hpc_stop_master.zsh` to sign out; password
   on stdin; one control socket per cluster *and route*) and checks scenarios
-  S1–S16 and S18–S22. `python3 scripts/tests/test_login_flow.py S13 S19`
+  S1–S16 and S18–S23. `python3 scripts/tests/test_login_flow.py S13 S19`
   runs a subset (S10 needs the shared jump master S1 and S3 build, so run it
   as `S1 S3 S10`).
+
+- `test_hpc_session.py` — drives the real `scripts/hpc-session reconnect`,
+  `auto-connect` and the auto-connect lines of `status` against a fake app (a
+  thread that holds the app's lock under a temporary `HOME`, writes the
+  status file and answers requests in a temporary `HPC_APP_STATE_DIR`), with
+  a temporary `HPC_PROJECT_ROOT` and a fake `ssh` first on PATH that must
+  never run: exit codes (0, 64, 75; a partial or unknown answer is not 0),
+  `--wait` (stopping as soon as the sign-in ended), an app that runs but
+  does not answer (the lock held, no fresh status), a stale or missing app,
+  a request the app does not read (taken back) or reads without answering,
+  the command's wait against the app's deadline, settings through the app
+  or, with the app not running, written atomically to `preferences.json`
+  with every other key and the file mode kept (away mode bringing sharing),
+  and a write that fails without a traceback. About 20 s.
 
 ## Running
 
 ```sh
 python3 scripts/tests/test_login_flow.py    # the login harness alone
+python3 scripts/tests/test_hpc_session.py   # the hpc-session commands alone
 python3 scripts/tests/test_snapshot.py      # the collector tests alone
-scripts/test_all.sh                         # every suite: swift, collector, login
+scripts/test_all.sh                         # every suite: swift, collector, login, cli
 ```
 
 The login harness takes about a minute. It prints a PASS/FAIL table and exits
@@ -157,3 +175,4 @@ sent it, never after a sign-in that merely reused open sessions.
 | S20 | With `HPC_KEEP_LIVE_MASTERS=1` (the app's automatic sign-ins) a jump master that answers `-O check` is never closed: a wedged one (passes the check, carries nothing) is left running, the leg exits 5 with `HPC-DUO: none (jump host)` and no push, and `HPC_RENEW_JUMP_HOST=1` does not override it. A missing jump master is signed in as usual (one push), and without the variable the same wedged master is replaced (as in S5). |
 | S21 | With `HPC_KEEP_LIVE_MASTERS=1`, on both legs and both routes, a master is replaced only once it is proven gone (its check failed with ssh's own socket error, or no socket file, and no process is that socket's master). Left running with exit 5, `HPC-DUO: none`, "left running" on stderr, every socket in place, no master-creating ssh (so no password handed to anything) and no push, even with `HPC_FORCE_RELOGIN=1`: an ssh failing every call the way a broken `~/.ssh/config` does; a live master whose socket file was deleted (a plain forced sign-in, as a control, still replaces it); a check that never answers (bounded at 10 s; the jump leg's health check waits 25 s first). A stale socket with no process behind it is replaced as before, one push per leg, also under a configured `LogLevel QUIET` (the checks set `LogLevel=ERROR`), but not while the check fails for another reason. |
 | S22 | No answer without a record. The `askpass.events` path cannot be written at all: the starter stops before any ssh that could take a password runs (exit 2, `HPC-DUO: none`). The file stops being writable just before the password prompt: askpass gives no password and ends the ssh that asked, so the server receives nothing, not even an empty answer. Just before the Duo prompt: the password went out and is reported, but no Duo option is sent and no push is requested; non-zero exit, `HPC-DUO: none`. In each case no FIFO, ssh or master is left. Run against the scripts from before this rule, it fails in all three. |
+| S23 | With `HPC_KEEP_LIVE_MASTERS=1` both legs look once more right before they clear a stale socket proven gone. A master that starts answering in between (the fake's `check_answers_after`) is left alone: exit 5, `HPC-DUO: none`, the socket file still there, no master-creating ssh, no push. Without the knob the same stale sockets are replaced. Against the jump leg from before the second look, S23 fails. |

@@ -224,7 +224,9 @@ struct PushBudgetTests {
         later.pushUnanswered(at: t0.addingTimeInterval(600))
         #expect(PushBudget.stricter(one, two) == two)
         #expect(PushBudget.stricter(two, one) == two)
-        #expect(PushBudget.stricter(two, stopped) == stopped)
+        // A stop and the other's strikes: both kept.
+        let stoppedTwo = PushBudget.stricter(two, stopped)
+        #expect(stoppedTwo.stop == .cancelled && stoppedTwo.unansweredInARow == 2)
         #expect(PushBudget.stricter(stopped, PushBudget()) == stopped)
         #expect(PushBudget.stricter(PushBudget(), one) == one)
         #expect(PushBudget.stricter(one, later) == later)
@@ -232,7 +234,7 @@ struct PushBudgetTests {
         #expect(PushBudget.unreadable.nextPushNotBefore == nil)
         var policy = AutoReconnectPolicy(budget: one)
         policy.adoptStricterBudget(stopped)
-        #expect(policy.budget == stopped)
+        #expect(policy.budget.stop == .cancelled && policy.budget.unansweredInARow == 1)
     }
 
     @Test("The state file keeps the budget, the intents and an automatic sign-in in flight; unreadable intents mean no relaunch drop")
@@ -293,6 +295,137 @@ struct AutoConnectStoreTests {
         // Intents of the wrong shape only mean "no drop at launch".
         try Data(#"{"intents": 7}"#.utf8).write(to: store.url)
         #expect(store.load() == AutoConnectState())
+    }
+
+    @Test("Two records merge field by field: any stop (the stricter reason), the most strikes, the latest strike, requests blocked if either")
+    func mergeFieldByField() {
+        // The review's example: per user {2 strikes, 10:00}, the checkout
+        // {1 strike, 12:00}; a launch at 12:05 waits 3R from 12:00.
+        var user = PushBudget()
+        user.pushUnanswered(at: at(2026, 12, 2, 9, 30))
+        user.pushUnanswered(at: at(2026, 12, 2, 10, 0))
+        var checkout = PushBudget()
+        checkout.pushUnanswered(at: at(2026, 12, 2, 12, 0))
+        for merged in [PushBudget.stricter(user, checkout), PushBudget.stricter(checkout, user)] {
+            #expect(merged.unansweredInARow == 2)
+            #expect(merged.lastUnansweredAt == at(2026, 12, 2, 12, 0))
+            #expect(merged.nextPushNotBefore(retryWait: 15 * 60) == at(2026, 12, 2, 12, 45))
+            var policy = AutoReconnectPolicy(budget: merged)
+            policy.sessionDropped(.aire, at: at(2026, 12, 2, 12, 5))
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 12, 5))) == .blocked(.pushBudget, until: at(2026, 12, 2, 12, 45)))
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 12, 44))) != .allowed)
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 12, 45))) == .allowed)
+        }
+        // The same through the two records at launch.
+        var userState = AutoConnectState()
+        userState.budget = user
+        var rootState = AutoConnectState()
+        rootState.budget = checkout
+        let launched = AutoConnectStore.merged(root: rootState, user: userState).budget
+        #expect(launched.unansweredInARow == 2 && launched.lastUnansweredAt == at(2026, 12, 2, 12, 0))
+        // Stops: the stricter reason, whichever side.
+        let reasons: [PushBudget.Stop] = [.unanswered, .stateUnreadable, .cancelled, .declined]
+        for first in reasons {
+            for second in reasons {
+                var a = PushBudget()
+                a.stop(first)
+                var b = PushBudget()
+                b.stop(second)
+                b.blockRequests()
+                let merged = PushBudget.stricter(a, b)
+                #expect(merged.stop == (first.strictness >= second.strictness ? first : second))
+                #expect(merged.requestsBlocked)
+            }
+        }
+        // Random records: never less strict than either, in any field.
+        var rng = LCG(state: 99)
+        for _ in 0..<500 {
+            func random() -> PushBudget {
+                var budget = PushBudget()
+                for _ in 0..<rng.int(0...3) {
+                    budget.pushUnanswered(at: t0.addingTimeInterval(TimeInterval(rng.int(0...7200))), approved: rng.chance(30))
+                }
+                if rng.chance(25) {
+                    budget.stop(reasons[rng.int(0...3)])
+                }
+                if rng.chance(20) {
+                    budget.blockRequests()
+                }
+                return budget
+            }
+            let a = random(), b = random()
+            let merged = PushBudget.stricter(a, b)
+            for side in [a, b] {
+                #expect(merged.unansweredInARow >= side.unansweredInARow)
+                #expect((merged.lastUnansweredAt ?? .distantPast) >= (side.lastUnansweredAt ?? .distantPast))
+                if let stop = side.stop {
+                    #expect((merged.stop?.strictness ?? -1) >= stop.strictness)
+                }
+                #expect(!side.requestsBlocked || merged.requestsBlocked)
+                for minutes in PushBudget.retryWaitChoices {
+                    let wait = TimeInterval(minutes * 60)
+                    switch (merged.nextPushNotBefore(retryWait: wait), side.nextPushNotBefore(retryWait: wait)) {
+                    case (nil, _):
+                        break
+                    case (let mine?, let theirs?):
+                        #expect(mine >= theirs)
+                    case (_?, nil):
+                        Issue.record("the merge may push where \(side) may not")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("The per-user record and the checkout's merge to the stricter: a checkout never refills the budget")
+    func mergedRecords() throws {
+        var requested = AutoConnectState()
+        requested.requestedSignInSince = t0
+        requested.lastRequestAcceptedAt = t0
+        let decoded = try JSONDecoder().decode(AutoConnectState.self, from: JSONEncoder().encode(requested))
+        #expect(decoded == requested)
+        var later = AutoConnectState()
+        later.lastRequestAcceptedAt = t0.addingTimeInterval(60)
+        let both = AutoConnectStore.merged(root: requested, user: later)
+        #expect(both.lastRequestAcceptedAt == t0.addingTimeInterval(60))
+        #expect(both.requestedSignInSince == t0)
+        var root = AutoConnectState()
+        root.intents["aire"] = .init(route: .directVPN, username: "u", signedInAt: t0, droppedAt: nil, controlPath: "/tmp/ctl/a.sock")
+        var user = AutoConnectState()
+        user.budget.stop(.declined)
+        user.keychainDenied = true
+        user.automaticSignInSince = t0
+        let merged = AutoConnectStore.merged(root: root, user: user)
+        #expect(merged.budget.stop == .declined)
+        #expect(merged.keychainDenied)
+        #expect(merged.automaticSignInSince == t0)
+        #expect(merged.intents == root.intents, "intents belong to the checkout")
+        var strike = AutoConnectState()
+        strike.budget.pushUnanswered(at: t0)
+        #expect(AutoConnectStore.merged(root: strike, user: AutoConnectState()).budget.unansweredInARow == 1)
+        #expect(AutoConnectStore.merged(root: AutoConnectState(), user: strike).budget.unansweredInARow == 1)
+        let folder = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(AutoConnectStore(userDirectory: folder).url.lastPathComponent == "push_budget.json")
+    }
+
+    @Test("The per-user folder is 0700 before the per-user record is written into it, whoever made it first")
+    func privateFolderMode() throws {
+        let parent = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        // Made by an older build's instance guard, with the default mode.
+        let existing = parent.appendingPathComponent("existing", isDirectory: true)
+        try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try AutoConnectStore(userDirectory: existing).save(AutoConnectState())
+        #expect(try FileManager.default.attributesOfItem(atPath: existing.path)[.posixPermissions] as? Int == 0o700)
+        let record = existing.appendingPathComponent("push_budget.json").path
+        #expect(try FileManager.default.attributesOfItem(atPath: record)[.posixPermissions] as? Int == 0o600)
+        // Not there yet: made 0700.
+        let fresh = parent.appendingPathComponent("fresh/LeedsHPCMonitor", isDirectory: true)
+        try AutoConnectStore(userDirectory: fresh).save(AutoConnectState())
+        #expect(try FileManager.default.attributesOfItem(atPath: fresh.path)[.posixPermissions] as? Int == 0o700)
+        // Every store answers the no-prompt read itself (no default).
+        #expect(EmptyCredentialStore().password(for: "x", allowingUI: false) == .success(nil))
     }
 
     @Test("The app creates .runtime 0700 and writes the record 0600, leaving no temporary file")
@@ -445,6 +578,89 @@ struct AutoReconnectTransitionTests {
         policy.record(outcome, for: id, automatic: true, at: date, duo: duo, mode: mode)
     }
 
+    /// An automatic attempt of `id` charged with `outcome`/`duo`, as the app
+    /// records it for a late success.
+    private func charged(_ policy: inout AutoReconnectPolicy, _ id: ClusterID, at date: Date, outcome: LoginOutcome = .failed,
+                         duo: DuoPush = .approved, identity: String = "aire-socket") -> AutoReconnectPolicy.ChargedAttempt {
+        policy.attemptStarted(id, at: date)
+        let before = policy.budget
+        policy.record(outcome, for: id, automatic: true, at: date, duo: duo, mode: .alsoWhileAway)
+        return AutoReconnectPolicy.ChargedAttempt(at: date, identity: identity, budgetBefore: before, budgetAfter: policy.budget)
+    }
+
+    @Test("A late success takes back exactly its attempt's charge, for the identity it signed in, and nothing once anything changed since")
+    func lateSuccessTakesBackOnlyItsCharge() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        let charge = charged(&policy, .aire, at: t0)
+        #expect(policy.budget.unansweredInARow == 1)
+        // Another identity (an edited account, a terminal's own sign-in):
+        // nothing.
+        var other = policy
+        let took1 = other.lateSuccess(.aire, of: charge, identity: "someone-else", at: t0.addingTimeInterval(60))
+        #expect(!took1)
+        #expect(other.budget == charge.budgetAfter)
+        // Nothing since: exactly the charge comes off; a quick drop puts it back.
+        var same = policy
+        let took2 = same.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(60))
+        #expect(took2)
+        #expect(same.budget == charge.budgetBefore)
+        same.sessionDropped(.aire, at: t0.addingTimeInterval(120))
+        #expect(same.budget.unansweredInARow == 1)
+        // A cancel since: it stands, nothing taken back.
+        var cancelled = policy
+        cancelled.userCancelledEverything(at: t0.addingTimeInterval(30))
+        let took3 = cancelled.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(60))
+        #expect(!took3)
+        #expect(cancelled.budget.stop == .cancelled)
+        #expect(cancelled.budget.unansweredInARow == 1)
+        // Another strike since: neither comes off.
+        var twice = policy
+        twice.sessionDropped(.calder, at: t0)
+        _ = charged(&twice, .calder, at: t0.addingTimeInterval(300), duo: .unanswered)
+        let took4 = twice.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(360))
+        #expect(!took4)
+        #expect(twice.budget.unansweredInARow == 2)
+        // The pause the charge alone caused (the third strike) goes with it.
+        var paused = AutoReconnectPolicy()
+        paused.sessionDropped(.aire, at: t0)
+        unansweredAt(&paused, t0)
+        unansweredAt(&paused, t0.addingTimeInterval(900))
+        let third = charged(&paused, .aire, at: t0.addingTimeInterval(3600), duo: .unanswered)
+        #expect(paused.budget.stop == .unanswered)
+        let took5 = paused.lateSuccess(.aire, of: third, identity: "aire-socket", at: t0.addingTimeInterval(3660))
+        #expect(took5)
+        #expect(paused.budget.stop == nil)
+        #expect(paused.budget.unansweredInARow == 2)
+    }
+
+    @Test("The review's sequence (away, R = 5): AIRE charged at 14:04, Calder declined at 14:09, AIRE found live at 14:11: the decline stands and Calder gets no push")
+    func lateSuccessNeverLiftsALaterDecline() {
+        let start = at(2026, 12, 1, 14, 0)
+        func ctx(_ minutes: Double) -> AutoReconnectPolicy.Context {
+            var context = away(start.addingTimeInterval(minutes * 60))
+            context.retryWait = 5 * 60
+            return context
+        }
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: start)
+        let aire = charged(&policy, .aire, at: start.addingTimeInterval(4 * 60))
+        policy.sessionDropped(.calder, at: start.addingTimeInterval(4 * 60))
+        #expect(policy.mayStartAutomaticPush(for: .calder, in: ctx(9)) == .allowed)
+        attempt(&policy, .calder, at: start.addingTimeInterval(9 * 60), outcome: .duoNotApproved, duo: .declined)
+        #expect(policy.budget.stop == .declined)
+        let took6 = policy.lateSuccess(.aire, of: aire, identity: "aire-socket", at: start.addingTimeInterval(11 * 60))
+        #expect(!took6)
+        #expect(policy.budget.stop == .declined)
+        for minutes: Double in [11, 12.5, 60, 1440] {
+            #expect(policy.mayStartAutomaticPush(for: .calder, in: ctx(minutes)) == .blocked(.budgetStopped(.declined), until: nil))
+        }
+    }
+
+    private func unansweredAt(_ policy: inout AutoReconnectPolicy, _ date: Date) {
+        attempt(&policy, .aire, at: date, outcome: .duoNotApproved, duo: .unanswered)
+    }
+
     @Test("A declined push (or one that ended for no known reason) stops every cluster until the user signs in")
     func declinedStops() {
         for evidence in [DuoPush.declined, .unknown] {
@@ -577,7 +793,7 @@ struct AutoReconnectTransitionTests {
         // Ten minutes later (where the old sweep sent Calder off) nothing
         // may start; the next push of either waits for the budget.
         let tenMinutes = end.addingTimeInterval(600)
-        policy.sweepLostAttempts(at: tenMinutes, mode: .alsoWhileAway)
+        policy.sweepLostAttempts(at: tenMinutes, uptime: 600, mode: .alsoWhileAway)
         #expect(policy.decide(away(tenMinutes)) == .init(start: [], nextCheck: end.addingTimeInterval(15 * 60), nextAttempt: end.addingTimeInterval(15 * 60)))
         #expect(policy.decide(away(end.addingTimeInterval(15 * 60))).start == [.aire, .calder])
         #expect(policy.plan(of: .calder)?.attempts == 0, "Calder never ran, so no attempt is spent")
@@ -595,7 +811,7 @@ struct AutoReconnectTransitionTests {
             policy.notAttempted(.calder, at: t0)
             #expect(policy.budget.stop == stop, "\(evidence)")
             let later = t0.addingTimeInterval(3600)
-            policy.sweepLostAttempts(at: later)
+            policy.sweepLostAttempts(at: later, uptime: 3600)
             #expect(policy.decide(present(later)).start.isEmpty, "\(evidence)")
             for id in [ClusterID.aire, .calder] {
                 #expect(policy.mayStartAutomaticPush(for: id, in: present(later)) == .blocked(.budgetStopped(stop), until: nil))
@@ -800,24 +1016,265 @@ struct AutoReconnectTransitionTests {
         #expect(policy.mayStartAutomaticPush(for: .aire, in: present(t0, busy: true)) == .blocked(.signingIn, until: nil))
     }
 
+    @Test("Only an attempt whose helper ran is a lost push, and only after 10 minutes awake: none before its helper, none for time asleep")
+    func lostAttemptsNeedAHelperAndAwakeTime() {
+        for mode in [AutoReconnectPolicy.Mode.whilePresent, .alsoWhileAway] {
+            // Asleep through the check of the old session: no helper ran.
+            var checking = AutoReconnectPolicy()
+            checking.sessionDropped(.aire, at: t0)
+            checking.attemptStarted(.aire, at: t0)
+            checking.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 30, mode: mode)
+            #expect(checking.budget == PushBudget(), "\(mode): no push could have gone out")
+            #expect(checking.state(of: .aire) == .pending(attempts: 0, notBefore: t0.addingTimeInterval(3600)), "no try spent")
+            // A helper ran, then the Mac slept: an hour on the wall clock is
+            // 5 minutes awake.
+            var slept = AutoReconnectPolicy()
+            slept.sessionDropped(.aire, at: t0)
+            slept.attemptStarted(.aire, at: t0)
+            slept.helperStarted(.aire, uptime: 100)
+            slept.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 400, mode: mode)
+            #expect(slept.budget == PushBudget(), "\(mode)")
+            #expect(slept.state(of: .aire) == .attempting(attempts: 1, since: t0))
+            slept.sweepLostAttempts(at: t0.addingTimeInterval(3700), uptime: 700, mode: mode)
+            #expect(slept.budget.unansweredInARow == 1, "\(mode): 10 minutes awake")
+        }
+    }
+
     @Test("A lost attempt counts as a push in either mode, and stops everything at the Mac; one still queued or running is never swept")
     func lostAttempts() {
         var policy = AutoReconnectPolicy()
         policy.sessionDropped(.aire, at: t0)
         policy.attemptStarted(.aire, at: t0)
-        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), mode: .alsoWhileAway, stillRunning: [.aire])
+        policy.helperStarted(.aire, uptime: 1000)
+        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 4600, mode: .alsoWhileAway, stillRunning: [.aire])
         #expect(policy.state(of: .aire) == .attempting(attempts: 1, since: t0))
-        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), mode: .alsoWhileAway)
+        policy.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 4600, mode: .alsoWhileAway)
         #expect(policy.budget.unansweredInARow == 1)
         #expect(policy.state(of: .aire) == .pending(attempts: 1, notBefore: t0.addingTimeInterval(3600)))
         var atTheMac = AutoReconnectPolicy()
         atTheMac.sessionDropped(.aire, at: t0)
         atTheMac.attemptStarted(.aire, at: t0)
-        atTheMac.sweepLostAttempts(at: t0.addingTimeInterval(3600))
+        atTheMac.helperStarted(.aire, uptime: 0)
+        atTheMac.sweepLostAttempts(at: t0.addingTimeInterval(3600), uptime: 3600)
         #expect(atTheMac.budget.unansweredInARow == 1)
         #expect(atTheMac.budget.stop == .unanswered, "as a push reported unanswered at the Mac")
         #expect(atTheMac.mayStartAutomaticPush(for: .aire, in: present(t0.addingTimeInterval(3700))) == .blocked(.budgetStopped(.unanswered), until: nil))
         #expect(policy.budget.stop == nil, "while away it is one strike of three")
+    }
+
+    @Test("One sign-in round that brought two clusters back and loses both quickly costs one strike, not two; separate rounds cost one each")
+    func quickRedropPerRound() {
+        var before = PushBudget()
+        before.pushUnanswered(at: t0)
+        func round(_ policy: inout AutoReconnectPolicy, at start: Date, ids: [ClusterID]) {
+            for id in ids {
+                policy.attemptStarted(id, at: start)
+            }
+            for (index, id) in ids.enumerated() {
+                policy.record(.succeeded(passwordVerified: true), for: id, automatic: true, at: start.addingTimeInterval(TimeInterval(20 * (index + 1))), duo: .approved, mode: .alsoWhileAway)
+            }
+        }
+        // One round signs both in; both are lost in one event.
+        var one = AutoReconnectPolicy(budget: before)
+        one.sessionDropped(.aire, at: t0.addingTimeInterval(3600))
+        one.sessionDropped(.calder, at: t0.addingTimeInterval(3600))
+        round(&one, at: t0.addingTimeInterval(7200), ids: [.aire, .calder])
+        #expect(one.budget == PushBudget())
+        one.sessionDropped(.aire, at: t0.addingTimeInterval(7200 + 160))
+        one.sessionDropped(.calder, at: t0.addingTimeInterval(7200 + 160))
+        #expect(one.budget.unansweredInARow == 2, "the strike the round wiped, plus one")
+        // Two rounds, each lost quickly: one strike each.
+        var two = AutoReconnectPolicy(budget: before)
+        two.sessionDropped(.aire, at: t0.addingTimeInterval(3600))
+        two.sessionDropped(.calder, at: t0.addingTimeInterval(3600))
+        round(&two, at: t0.addingTimeInterval(7200), ids: [.aire])
+        round(&two, at: t0.addingTimeInterval(7260), ids: [.calder])
+        two.sessionDropped(.aire, at: t0.addingTimeInterval(7200 + 160))
+        two.sessionDropped(.calder, at: t0.addingTimeInterval(7200 + 170))
+        #expect(two.budget.unansweredInARow == 3)
+        // A round whose second cluster came up late (a late success) is
+        // still one round.
+        var late = AutoReconnectPolicy()
+        late.sessionDropped(.aire, at: t0)
+        late.sessionDropped(.calder, at: t0)
+        let start = t0.addingTimeInterval(3600)
+        late.attemptStarted(.aire, at: start)
+        late.attemptStarted(.calder, at: start)
+        late.record(.succeeded(passwordVerified: true), for: .aire, automatic: true, at: start.addingTimeInterval(20), duo: .approved, mode: .alsoWhileAway)
+        let beforeCharge = late.budget
+        late.record(.failed, for: .calder, automatic: true, at: start.addingTimeInterval(60), duo: .approved, mode: .alsoWhileAway)
+        let charge = AutoReconnectPolicy.ChargedAttempt(
+            at: start.addingTimeInterval(60), identity: "calder-socket", budgetBefore: beforeCharge, budgetAfter: late.budget,
+            chain: late.plan(of: .calder)?.lastAttemptAt
+        )
+        let took = late.lateSuccess(.calder, of: charge, identity: "calder-socket", at: start.addingTimeInterval(120))
+        #expect(took)
+        late.sessionDropped(.aire, at: start.addingTimeInterval(200))
+        late.sessionDropped(.calder, at: start.addingTimeInterval(200))
+        #expect(late.budget.unansweredInARow == 1, "one round, one strike")
+        // The successes survive the record's round trip.
+        var state = AutoConnectState()
+        state.provisionalSuccesses = ["aire": .init(at: t0, budgetBefore: before, chain: t0)]
+        let decoded = try? JSONDecoder().decode(AutoConnectState.self, from: JSONEncoder().encode(state))
+        #expect(decoded?.provisionalSuccesses == state.provisionalSuccesses)
+        // Two copies: the later success, the stricter budget it restores.
+        var other = AutoConnectState()
+        var worse = before
+        worse.pushUnanswered(at: t0.addingTimeInterval(60))
+        other.provisionalSuccesses = ["aire": .init(at: t0.addingTimeInterval(30), budgetBefore: worse, chain: t0.addingTimeInterval(30)),
+                                      "calder": .init(at: t0, budgetBefore: before, chain: t0)]
+        let merged = AutoConnectStore.merged(root: state, user: other).provisionalSuccesses
+        #expect(merged["aire"]?.at == t0.addingTimeInterval(30))
+        #expect(merged["aire"]?.budgetBefore == PushBudget.stricter(before, worse))
+        #expect(merged["calder"] != nil)
+    }
+
+    @Test("A session that drops within 5 minutes of an automatic sign-in is a strike; one that stands confirms the success")
+    func quickRedrop() {
+        // An authenticate-then-die loop: approved, up two minutes, dropped.
+        var policy = AutoReconnectPolicy()
+        var now = t0
+        policy.sessionDropped(.aire, at: now)
+        for round in 1...3 {
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: away(now)) == .allowed, "round \(round)")
+            attempt(&policy, .aire, at: now, outcome: .succeeded(passwordVerified: true), duo: .approved)
+            now = now.addingTimeInterval(120)
+            policy.sessionDropped(.aire, at: now)
+            #expect(policy.budget.unansweredInARow == round)
+            #expect(policy.budget.approvedButFailed == round)
+            if let next = policy.budget.nextPushNotBefore, next > now {
+                now = next
+            }
+        }
+        #expect(policy.budget.stop == .unanswered, "three quick re-drops stop it")
+
+        // A success starts the budget over at once, as before; a drop after
+        // the window is a fresh start, and one within it brings the wiped
+        // strikes back, plus one.
+        var stable = AutoReconnectPolicy()
+        stable.sessionDropped(.aire, at: t0)
+        attempt(&stable, .aire, at: t0, outcome: .failed, duo: .unanswered)
+        #expect(stable.budget.unansweredInARow == 1)
+        let later = stable.budget.nextPushNotBefore ?? t0
+        var quick = stable
+        attempt(&stable, .aire, at: later, outcome: .succeeded(passwordVerified: true), duo: .approved)
+        #expect(stable.budget == PushBudget())
+        stable.confirmSuccesses(at: later.addingTimeInterval(300))
+        stable.sessionDropped(.aire, at: later.addingTimeInterval(3600))
+        #expect(stable.budget == PushBudget())
+        attempt(&quick, .aire, at: later, outcome: .succeeded(passwordVerified: true), duo: .approved)
+        quick.sessionDropped(.aire, at: later.addingTimeInterval(60))
+        #expect(quick.budget.unansweredInARow == 2)
+        // A stop since the success is never lifted by it.
+        var stopped = AutoReconnectPolicy()
+        stopped.sessionDropped(.aire, at: t0)
+        attempt(&stopped, .aire, at: t0, outcome: .succeeded(passwordVerified: true), duo: .approved)
+        stopped.userCancelledEverything(at: t0.addingTimeInterval(10))
+        stopped.confirmSuccesses(at: t0.addingTimeInterval(600))
+        #expect(stopped.budget.stop == .cancelled)
+        // The user's own sign-in resets at once, as before.
+        var manual = AutoReconnectPolicy()
+        manual.sessionDropped(.aire, at: t0)
+        attempt(&manual, .aire, at: t0, outcome: .failed, duo: .unanswered)
+        manual.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: t0, duo: .approved, mode: .alsoWhileAway)
+        #expect(manual.budget == PushBudget())
+    }
+
+    @Test("A requested push lost to a quit or a crash is a strike and blocks further requests; none is taken while the record cannot be saved")
+    func requestLost() {
+        var whileAway = AutoReconnectPolicy()
+        whileAway.requestLost(at: t0, mode: .alsoWhileAway)
+        #expect(whileAway.budget.unansweredInARow == 1)
+        #expect(whileAway.budget.requestsBlocked)
+        #expect(whileAway.mayAcceptRequest(in: away(t0)) == .blocked)
+        var atTheMac = AutoReconnectPolicy()
+        atTheMac.requestLost(at: t0, mode: .whilePresent)
+        #expect(atTheMac.budget.stop == .unanswered)
+        var unsaved = away(t0)
+        unsaved.isStateUnsaved = true
+        #expect(AutoReconnectPolicy().mayAcceptRequest(in: unsaved) == .stateUnsaved)
+        // The spacing comes back with the policy.
+        let restored = AutoReconnectPolicy(lastRequestAcceptedAt: t0)
+        #expect(restored.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
+    }
+
+    @Test("The 10 minutes before quiet hours are looked at whole: a window shorter than that is never stepped over")
+    func preQuietMarginWhole() {
+        let short = QuietHours(isEnabled: true, start: 2 * 60, end: 2 * 60 + 5)
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: at(2026, 12, 2, 1, 0))
+        // 01:57: 02:00-02:05 lies inside the next 10 minutes.
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 1, 57), quiet: short))
+            == .blocked(.quietHours, until: at(2026, 12, 2, 2, 5)))
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 1, 50), quiet: short))
+            == .blocked(.quietHours, until: at(2026, 12, 2, 2, 5)))
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 1, 49), quiet: short)) == .allowed)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(at(2026, 12, 2, 2, 5), quiet: short)) == .allowed)
+        // Every window and minute: allowed only with no quiet minute in the
+        // next 10 (counted independently, minute by minute).
+        var rng = LCG(state: 5)
+        for _ in 0..<400 {
+            let quiet = QuietHours(isEnabled: true, start: rng.int(0...1439), end: rng.int(0...1439))
+            let now = at(2026, 12, 2, 0, 0).addingTimeInterval(TimeInterval(rng.int(0...(2 * 1440)) * 60 + rng.int(0...59)))
+            var fresh = AutoReconnectPolicy()
+            fresh.sessionDropped(.aire, at: now.addingTimeInterval(-3600))
+            let quietSoon = (0...10).contains { minutes in
+                quiet.contains(now.addingTimeInterval(TimeInterval(minutes * 60)), calendar: london)
+            } || quiet.contains(now, calendar: london)
+            let gate = fresh.mayStartAutomaticPush(for: .aire, in: away(now, quiet: quiet))
+            if quietSoon {
+                #expect(gate != .allowed, "\(quiet) at \(now)")
+            } else {
+                #expect(gate == .allowed, "\(quiet) at \(now)")
+            }
+        }
+    }
+
+    @Test("Nothing automatic starts while the Mac sleeps or is in a dark wake")
+    func asleep() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        var dark = away(t0)
+        dark.isSystemAwake = false
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: dark) == .blocked(.asleep, until: nil))
+        #expect(policy.nextStep(for: .aire, in: dark, isSigningIn: false) == .whenAwake)
+        #expect(ReconnectNext.whenAwake.text(now: t0) == "signs in again once the Mac is awake")
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(t0)) == .allowed)
+    }
+
+    @Test("No automatic sign-in starts in the last 10 minutes before quiet hours: it waits for their end")
+    func quietHoursLead() {
+        var policy = AutoReconnectPolicy()
+        let lateEvening = at(2026, 12, 1, 23, 52)
+        policy.sessionDropped(.aire, at: lateEvening)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(lateEvening)) == .blocked(.quietHours, until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.nextStep(for: .aire, in: away(lateEvening), isSigningIn: false) == .quietHoursUntil(at(2026, 12, 2, 8, 0)))
+        let earlier = at(2026, 12, 1, 23, 49)
+        var before = AutoReconnectPolicy()
+        before.sessionDropped(.aire, at: earlier)
+        #expect(before.mayStartAutomaticPush(for: .aire, in: away(earlier)) == .allowed)
+    }
+
+    @Test("A cluster the queue stopped before its turn takes the failed cluster's wait, in both modes")
+    func notAttemptedTakesTheWait() {
+        let wait = t0.addingTimeInterval(150)
+        var away = AutoReconnectPolicy()
+        away.sessionDropped(.calder, at: t0)
+        away.attemptStarted(.calder, at: t0)
+        away.notAttempted(.calder, at: t0, mode: .alsoWhileAway, notBefore: wait)
+        #expect(away.plan(of: .calder)?.stage == .pending(notBefore: wait))
+        #expect(away.plan(of: .calder)?.attempts == 0)
+        var atTheMac = AutoReconnectPolicy()
+        atTheMac.sessionDropped(.calder, at: t0)
+        atTheMac.attemptStarted(.calder, at: t0)
+        atTheMac.notAttempted(.calder, at: t0, mode: .whilePresent, notBefore: t0.addingTimeInterval(600))
+        #expect(atTheMac.plan(of: .calder)?.stage == .pending(notBefore: t0.addingTimeInterval(600)))
+        // Without a failed cluster's wait: as before.
+        var plain = AutoReconnectPolicy()
+        plain.sessionDropped(.calder, at: t0)
+        plain.attemptStarted(.calder, at: t0)
+        plain.notAttempted(.calder, at: t0, mode: .alsoWhileAway)
+        #expect(plain.plan(of: .calder)?.stage == .pending(notBefore: t0))
     }
 
     @Test("An old session that still answers is waited for, not counted")
@@ -1074,13 +1531,35 @@ private struct LCG {
 
 /// One Duo push the simulated phone saw.
 private struct SimPush {
+    enum Kind: Equatable {
+        /// The app by itself.
+        case automatic
+        /// The user's own Connect.
+        case manual
+        /// `hpc-session reconnect`, accepted at `acceptedAt`.
+        case requested(acceptedAt: Date, userAskedNow: Bool)
+    }
+
     let start: Date
     let end: Date
     let answer: DuoPush
-    /// Started by the app (not by the user's own Connect).
-    var automatic = true
+    var kind: Kind = .automatic
     var mode: AutoReconnectPolicy.Mode = .alsoWhileAway
     var userPresent = false
+
+    var isAutomatic: Bool {
+        if case .automatic = kind {
+            return true
+        }
+        return false
+    }
+}
+
+/// Who signed in, starting the count over.
+private enum SimReset {
+    case manual
+    case automatic
+    case requested
 }
 
 /// What changes the world from outside the policy.
@@ -1102,6 +1581,11 @@ private enum SimEvent {
     case userAtMac(Bool)
     /// Cancel sign-in.
     case cancel
+    /// `hpc-session reconnect` for these clusters; `userAskedNow`: with
+    /// `--now-in-quiet-hours`.
+    case request([ClusterID], userAskedNow: Bool = false)
+    /// Keyboard or mouse input after a long absence.
+    case userReturns
 }
 
 /// Two clusters, one route, a phone that approves, declines or ignores
@@ -1120,6 +1604,8 @@ private struct Timeline {
     var now: Date
     var mode: AutoReconnectPolicy.Mode = .alsoWhileAway
     var userPresent = false
+    /// R, the retry wait.
+    var retryWait = PushBudget.defaultRetryWait
     var live: Set<ClusterID> = [.aire, .calder]
     var droppedAt: [ClusterID: Date] = [:]
     var jumpAlive = true
@@ -1127,18 +1613,24 @@ private struct Timeline {
     var vpnUp = true
     var pushes: [SimPush] = []
     /// When the count of unanswered pushes legitimately starts over, and
-    /// whether the user signed in (only that lifts a cancel).
-    var resets: [(Date, manual: Bool)] = []
+    /// who signed in (only the user's own sign-in lifts a cancel, and only
+    /// theirs or an automatic one lifts a decline).
+    var resets: [(Date, SimReset)] = []
     /// When the user cancelled.
     var cancels: [Date] = []
+    /// When a return let the next push skip its wait.
+    var returns: [Date] = []
     var quietDeferrals = 0
     var budgetWaits = 0
     var modeSwitches = 0
+    var acceptedRequests = 0
+    var refusedRequests = 0
 
     var context: AutoReconnectPolicy.Context {
         AutoReconnectPolicy.Context(
             now: now, mode: mode, quietHours: quiet, calendar: london,
-            isUserPresent: userPresent, isNetworkAvailable: networkUp
+            isUserPresent: userPresent, isNetworkAvailable: networkUp,
+            retryWait: retryWait
         )
     }
 
@@ -1198,7 +1690,10 @@ private struct Timeline {
             // drop for every cluster still signed out, from its recorded
             // drop time.
             let data = try! JSONEncoder().encode(policy.budget)
-            policy = AutoReconnectPolicy(budget: try! JSONDecoder().decode(PushBudget.self, from: data))
+            policy = AutoReconnectPolicy(
+                budget: try! JSONDecoder().decode(PushBudget.self, from: data),
+                lastRequestAcceptedAt: policy.lastRequestAcceptedAt
+            )
             for id in clusters where !live.contains(id) {
                 policy.sessionDropped(id, at: droppedAt[id] ?? now)
             }
@@ -1211,7 +1706,7 @@ private struct Timeline {
                 jumpAlive = true
             }
             policy.record(.succeeded(passwordVerified: true), for: id, automatic: false, at: now, duo: .approved, mode: mode)
-            resets.append((now, manual: true))
+            resets.append((now, .manual))
         case .manualPushFails(let id, let answer):
             let attempting: Bool
             if case .attempting? = policy.plan(of: id)?.stage {
@@ -1223,7 +1718,7 @@ private struct Timeline {
                 return
             }
             let length: TimeInterval = answer == .unanswered ? 180 : 10
-            pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, automatic: false, mode: mode, userPresent: userPresent))
+            pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, kind: .manual, mode: mode, userPresent: userPresent))
             now = now.addingTimeInterval(length)
             policy.record(answer == .declined ? .duoNotApproved : .timedOut, for: id, automatic: false, at: now, duo: answer, mode: mode)
         case .awayMode(let on):
@@ -1237,6 +1732,47 @@ private struct Timeline {
         case .cancel:
             policy.userCancelledEverything(at: now)
             cancels.append(now)
+        case .request(let ids, let userAskedNow):
+            guard policy.mayAcceptRequest(in: context, userAskedNow: userAskedNow) == nil else {
+                refusedRequests += 1
+                return
+            }
+            acceptedRequests += 1
+            let acceptedAt = now
+            policy.requestAccepted(at: now)
+            // No names: every dropped cluster, as the app does.
+            let targets = ids.isEmpty ? clusters.filter { policy.plan(of: $0) != nil } : ids
+            for id in targets where !live.contains(id) {
+                // As the app does: asked again before every cluster, and
+                // "stopped" as of this cluster's helper.
+                guard policy.mayContinueRequest(in: context, userAskedNow: userAskedNow) == nil else {
+                    return
+                }
+                let whileStopped = policy.budget.stop != nil
+                var legs: [DuoPush] = []
+                if route == .rashJump, !jumpAlive {
+                    let rash = push(kind: .requested(acceptedAt: acceptedAt, userAskedNow: userAskedNow))
+                    legs.append(rash)
+                    guard rash == .approved else {
+                        policy.recordRequested(.duoNotApproved, for: id, at: now, duo: DuoPush.combined(legs), mode: mode, whileStopped: whileStopped)
+                        return
+                    }
+                    jumpAlive = true
+                }
+                let answer = push(kind: .requested(acceptedAt: acceptedAt, userAskedNow: userAskedNow))
+                legs.append(answer)
+                guard answer == .approved else {
+                    policy.recordRequested(.duoNotApproved, for: id, at: now, duo: DuoPush.combined(legs), mode: mode, whileStopped: whileStopped)
+                    return
+                }
+                live.insert(id)
+                policy.recordRequested(.succeeded(passwordVerified: true), for: id, at: now, duo: .approved, mode: mode, whileStopped: whileStopped)
+                resets.append((now, .requested))
+            }
+        case .userReturns:
+            if policy.userReturned(in: context) {
+                returns.append(now)
+            }
         }
     }
 
@@ -1248,10 +1784,10 @@ private struct Timeline {
         return roll < approvePercent + declinePercent ? .declined : .unanswered
     }
 
-    private mutating func push() -> DuoPush {
+    private mutating func push(kind: SimPush.Kind = .automatic) -> DuoPush {
         let answer = phone()
         let length: TimeInterval = answer == .unanswered ? 180 : (answer == .approved ? 20 : 10)
-        pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, mode: mode, userPresent: userPresent))
+        pushes.append(SimPush(start: now, end: now.addingTimeInterval(length), answer: answer, kind: kind, mode: mode, userPresent: userPresent))
         now = now.addingTimeInterval(length)
         return answer
     }
@@ -1292,7 +1828,7 @@ private struct Timeline {
             }
             live.insert(id)
             policy.record(.succeeded(passwordVerified: true), for: id, automatic: true, at: now, duo: .approved, mode: mode)
-            resets.append((now, manual: false))
+            resets.append((now, .automatic))
         }
     }
 
@@ -1303,46 +1839,81 @@ private struct Timeline {
         }
     }
 
-    /// Every automatic push against the budget's rules, whichever mode was
-    /// on: one push at a time; none in quiet hours while away, none without
-    /// someone at the Mac otherwise; none after a decline, a cancel, a push
-    /// nobody answered at the Mac, or three unanswered in a row (manual
-    /// pushes included), until a sign-in resets the count; and the 15/45
-    /// minute waits after the first and second unanswered. Returns the
-    /// problems found.
+    /// Every push against the budget's rules, whichever mode was on.
+    /// - Automatic pushes: one at a time; none in quiet hours while away,
+    ///   none without someone at the Mac otherwise; none after a decline, a
+    ///   cancel, a push nobody answered at the Mac, or three unanswered in a
+    ///   row (anyone's), until a sign-in resets the count; and the R / 3R
+    ///   waits after the first and second unanswered, unless the user came
+    ///   back meanwhile (once per return).
+    /// - Requested pushes (`hpc-session reconnect`): accepted at least 120 s
+    ///   apart; none after one failed while automatic sign-in was stopped,
+    ///   until a reset; none after a decline or a cancel until the user
+    ///   signs in (a requested success lifts neither).
+    /// - At most `limit + 1` (4) unanswered automatic or requested pushes in
+    ///   a row.
+    /// Returns the problems found.
     func violations() -> [String] {
         var problems: [String] = []
-        var unansweredInARow = 0
-        var lastUnansweredEnd: Date?
+        var strikes = 0
+        var lastStrikeEnd: Date?
         var stopped = false
         var cancelled = false
+        /// A decline nobody's own sign-in has lifted yet.
+        var declined = false
+        var returned = false
+        var unansweredInARow = 0
+        var requestFailedWhileStopped = false
+        var lastAccepted: Date?
+        /// The request whose push did not end in a session: none of its
+        /// clusters may push again.
+        var failedRequest: Date?
         var resets = self.resets.sorted { $0.0 < $1.0 }
         var cancels = self.cancels.sorted()
+        var returns = self.returns.sorted()
         var previousEnd: Date?
+        let waits = PushBudget.waits(retryWait: retryWait)
         for push in pushes {
-            // Resets and cancels that happened before this push, in order.
+            // Resets, cancels and returns before this push, in order.
             while true {
                 let reset = resets.first.flatMap { $0.0 <= push.start ? $0 : nil }
                 let cancel = cancels.first.flatMap { $0 <= push.start ? $0 : nil }
-                if let reset, cancel == nil || reset.0 <= cancel! {
+                let back = returns.first.flatMap { $0 <= push.start ? $0 : nil }
+                let earliest = [reset?.0, cancel, back].compactMap { $0 }.min()
+                guard let earliest else {
+                    break
+                }
+                if let reset, reset.0 == earliest {
                     resets.removeFirst()
-                    unansweredInARow = 0
-                    lastUnansweredEnd = nil
+                    if reset.1 == .requested, declined || cancelled {
+                        // Never lifts the user's own stop.
+                        continue
+                    }
+                    strikes = 0
+                    lastStrikeEnd = nil
                     stopped = false
-                    if reset.manual {
+                    returned = false
+                    unansweredInARow = 0
+                    requestFailedWhileStopped = false
+                    if reset.1 != .requested {
+                        declined = false
+                    }
+                    if reset.1 == .manual {
                         cancelled = false
                     }
-                } else if cancel != nil {
+                } else if let cancel, cancel == earliest {
                     cancels.removeFirst()
                     cancelled = true
                 } else {
-                    break
+                    returns.removeFirst()
+                    returned = true
                 }
             }
             if let previousEnd, push.start < previousEnd {
                 problems.append("push at \(push.start) overlaps the one before")
             }
-            if push.automatic {
+            switch push.kind {
+            case .automatic:
                 switch push.mode {
                 case .alsoWhileAway:
                     if quiet.contains(push.start, calendar: london) {
@@ -1356,22 +1927,61 @@ private struct Timeline {
                 if stopped || cancelled {
                     problems.append("push at \(push.start) after the budget stopped")
                 }
-                if let lastUnansweredEnd, unansweredInARow > 0, unansweredInARow < PushBudget.limit {
-                    let wait = PushBudget.waits[unansweredInARow - 1]
-                    if push.start < lastUnansweredEnd.addingTimeInterval(wait) {
-                        problems.append("push at \(push.start) only \(Int(push.start.timeIntervalSince(lastUnansweredEnd))) s after unanswered push \(unansweredInARow)")
+                if let lastStrikeEnd, strikes > 0, strikes < PushBudget.limit, !returned {
+                    let wait = waits[strikes - 1]
+                    if push.start < lastStrikeEnd.addingTimeInterval(wait) {
+                        problems.append("push at \(push.start) only \(Int(push.start.timeIntervalSince(lastStrikeEnd))) s after unanswered push \(strikes)")
                     }
                 }
+                returned = false
+            case .requested(let acceptedAt, let userAskedNow):
+                if !userAskedNow, quiet.end(ofStretchTouching: push.start, through: push.start.addingTimeInterval(AutoReconnectPolicy.quietHoursLead), calendar: london) != nil {
+                    problems.append("requested push at \(push.start) inside quiet hours or the 10 minutes before them, without --now-in-quiet-hours")
+                }
+                if requestFailedWhileStopped {
+                    problems.append("requested push at \(push.start) after a requested push failed while stopped")
+                }
+                if declined || cancelled {
+                    problems.append("requested push at \(push.start) after a decline or a cancel, before the user signed in")
+                }
+                if failedRequest == acceptedAt {
+                    problems.append("requested push at \(push.start): a second push of one request after one that failed")
+                }
+                if push.answer != .approved {
+                    failedRequest = acceptedAt
+                }
+                if let lastAccepted, acceptedAt != lastAccepted, acceptedAt < lastAccepted.addingTimeInterval(AutoReconnectPolicy.requestSpacing) {
+                    problems.append("request accepted at \(acceptedAt) only \(Int(acceptedAt.timeIntervalSince(lastAccepted))) s after the one before")
+                }
+                lastAccepted = acceptedAt
+            case .manual:
+                break
             }
+            let wasStopped = stopped || cancelled
             switch push.answer {
             case .unanswered:
-                unansweredInARow += 1
-                lastUnansweredEnd = push.end
-                if unansweredInARow >= PushBudget.limit || push.mode == .whilePresent {
+                strikes += 1
+                lastStrikeEnd = push.end
+                returned = false
+                if !(push.kind == .manual) {
+                    unansweredInARow += 1
+                    if unansweredInARow > PushBudget.limit + 1 {
+                        problems.append("push at \(push.start) is unanswered number \(unansweredInARow) in a row")
+                    }
+                }
+                if strikes >= PushBudget.limit || push.mode == .whilePresent {
                     stopped = true
+                }
+                if case .requested = push.kind, wasStopped {
+                    requestFailedWhileStopped = true
                 }
             case .declined:
                 stopped = true
+                declined = true
+                returned = false
+                if case .requested = push.kind, wasStopped {
+                    requestFailedWhileStopped = true
+                }
             default:
                 break
             }
@@ -1402,17 +2012,17 @@ struct AutoReconnectTimelineTests {
         timeline.run(until: at(2026, 12, 3, 9, 0))
         #expect(timeline.violations().isEmpty, "\(timeline.violations())")
         // 23:40 is outside 00:00-08:00: a rash push at once, unanswered
-        // until 23:43; the next 15 min later, at 23:58, still before
-        // midnight; unanswered until 00:01, so the third waits 45 min, to
-        // 00:46, which is in quiet hours: 08:00. That one stops everything,
-        // and the relaunch at 09:00 does not refill the budget. The manual
-        // sign-in at 18:00 does: Calder goes at once, then 15 and 45 min
-        // after each unanswered push, and stops again.
+        // until 23:43. The next would be 15 min later, at 23:58, but that is
+        // within 10 min of quiet hours, so it waits for their end: 08:00,
+        // unanswered until 08:03; the third waits 45 min, to 08:48, and
+        // stops everything. The relaunch at 09:00 does not refill the
+        // budget. The manual sign-in at 18:00 does: Calder goes at once,
+        // then 15 and 45 min after each unanswered push, and stops again.
         let starts = timeline.pushes.map(\.start)
         #expect(starts == [
             at(2026, 12, 1, 23, 40),
-            at(2026, 12, 1, 23, 58),
             at(2026, 12, 2, 8, 0),
+            at(2026, 12, 2, 8, 48),
             at(2026, 12, 2, 18, 0),
             at(2026, 12, 2, 18, 18),
             at(2026, 12, 2, 19, 6)
@@ -1463,6 +2073,7 @@ struct AutoReconnectTimelineTests {
             declinePercent: UInt64(rng.int(0...25)),
             now: start
         )
+        timeline.retryWait = TimeInterval(PushBudget.retryWaitChoices[rng.int(0...(PushBudget.retryWaitChoices.count - 1))] * 60)
         timeline.run(until: start.addingTimeInterval(7 * 24 * 3600))
         #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
     }
@@ -1502,6 +2113,84 @@ struct AutoReconnectTimelineTests {
         timeline.userPresent = rng.chance(50)
         timeline.run(until: start.addingTimeInterval(5 * 24 * 3600))
         #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
+    }
+
+    @Test("Random weeks with hpc-session reconnect and returns to the Mac: at most four unanswered pushes in a row", arguments: Array(1...24))
+    func randomWithRequests(seed: Int) {
+        var rng = LCG(state: UInt64(seed) &* 69069 &+ 1)
+        let start = at(2026, 11, 30, rng.int(0...23), rng.int(0...59))
+        var events: [(Date, SimEvent)] = [(start.addingTimeInterval(60), .drop([.aire, .calder], jumpToo: true))]
+        var time = start
+        for _ in 0..<rng.int(20...40) {
+            time = time.addingTimeInterval(TimeInterval(rng.int(1...90) * 60))
+            switch rng.next() % 10 {
+            case 0:
+                events.append((time, .drop([.aire, .calder], jumpToo: rng.chance(50))))
+            case 1, 2, 3:
+                // A Claude session asked, often in bursts.
+                events.append((time, .request(rng.chance(50) ? [] : [rng.chance(50) ? .aire : .calder], userAskedNow: rng.chance(20))))
+                events.append((time.addingTimeInterval(TimeInterval(rng.int(10...300))), .request([])))
+            case 4:
+                events.append((time, .userReturns))
+            case 5:
+                events.append((time, .awayMode(rng.chance(70))))
+            case 6:
+                events.append((time, .relaunch))
+            case 7:
+                // The user's no, often while already paused: requests follow.
+                events.append((time, .cancel))
+                events.append((time.addingTimeInterval(TimeInterval(rng.int(130...600))), .request([])))
+            case 8:
+                events.append((time, .manualPushFails(rng.chance(50) ? .aire : .calder, rng.chance(50) ? .declined : .unanswered)))
+                events.append((time.addingTimeInterval(TimeInterval(rng.int(130...600))), .request([])))
+            default:
+                events.append((time, .manualSignIn(rng.chance(50) ? .aire : .calder)))
+            }
+        }
+        var timeline = Timeline(
+            route: rng.chance(50) ? .rashJump : .directVPN,
+            quiet: QuietHours(isEnabled: rng.chance(70), start: rng.int(0...(24 * 60 - 1)), end: rng.int(0...(24 * 60 - 1))),
+            events: events,
+            rng: rng,
+            // Mostly nobody answers: the worst case for the bound.
+            approvePercent: UInt64(rng.int(0...20)),
+            declinePercent: UInt64(rng.int(0...10)),
+            now: start
+        )
+        timeline.retryWait = TimeInterval(PushBudget.retryWaitChoices[rng.int(0...(PushBudget.retryWaitChoices.count - 1))] * 60)
+        timeline.run(until: start.addingTimeInterval(4 * 24 * 3600))
+        #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
+    }
+
+    @Test("The request weeks exercise accepted and refused requests, returns, and a full stop followed by one more push")
+    func requestCoverage() {
+        var accepted = 0, refused = 0, returns = 0, fourthPushes = 0
+        for seed in 1...24 {
+            var rng = LCG(state: UInt64(seed) &* 69069 &+ 1)
+            let start = at(2026, 11, 30, 10, 0)
+            var events: [(Date, SimEvent)] = [(start.addingTimeInterval(60), .drop([.aire, .calder], jumpToo: true))]
+            for minute in stride(from: 5, through: 600, by: rng.int(3...11)) {
+                events.append((start.addingTimeInterval(TimeInterval(minute * 60)), minute % 4 == 0 ? .userReturns : .request([])))
+            }
+            var timeline = Timeline(
+                route: .directVPN, quiet: QuietHours(isEnabled: false, start: 0, end: 0), events: events,
+                rng: rng, approvePercent: 0, declinePercent: 0, now: start
+            )
+            timeline.run(until: start.addingTimeInterval(12 * 3600))
+            #expect(timeline.violations().isEmpty, "seed \(seed): \(timeline.violations())")
+            accepted += timeline.acceptedRequests
+            refused += timeline.refusedRequests
+            returns += timeline.returns.count
+            // Nobody answers: exactly limit + 1 pushes, then nothing more.
+            if timeline.pushes.count == PushBudget.limit + 1 {
+                fourthPushes += 1
+            }
+            #expect(timeline.pushes.count <= PushBudget.limit + 1, "seed \(seed): \(timeline.pushes.count) pushes")
+        }
+        #expect(accepted > 0)
+        #expect(refused > 0)
+        #expect(returns > 0)
+        #expect(fourthPushes > 0)
     }
 
     @Test("The random weeks exercise what they claim to: pushes, stops, budget waits and quiet hours")
@@ -1572,5 +2261,388 @@ struct MenuBarAwaySignInTests {
         #expect(summary.tooltip.contains(away.text))
         let plain = MenuBarMenuLayout.build(digest: MenuBarDigest(clusters: []), now: now)
         #expect(!plain.contains { $0.id == "away.note" })
+    }
+}
+
+@Suite("Away extras: the retry wait, coming back, hpc-session reconnect, armed")
+struct AutoReconnectAwayExtrasTests {
+    private let t0 = at(2026, 12, 1, 10, 0)
+
+    private func unanswered(_ policy: inout AutoReconnectPolicy, _ id: ClusterID = .aire, at date: Date) {
+        policy.attemptStarted(id, at: date)
+        policy.record(.duoNotApproved, for: id, automatic: true, at: date, duo: .unanswered, mode: .alsoWhileAway)
+    }
+
+    @Test("The retry wait R: R after a first unanswered push, 3R after a second; anything else stored reads as 15")
+    func retryWait() throws {
+        for minutes in PushBudget.retryWaitChoices {
+            let r = TimeInterval(minutes * 60)
+            var policy = AutoReconnectPolicy()
+            policy.sessionDropped(.aire, at: t0)
+            unanswered(&policy, at: t0)
+            var context = away(t0)
+            context.retryWait = r
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: context) == .blocked(.pushBudget, until: t0.addingTimeInterval(r)), "\(minutes)")
+            let t1 = t0.addingTimeInterval(r)
+            unanswered(&policy, at: t1)
+            context.now = t1
+            #expect(policy.mayStartAutomaticPush(for: .aire, in: context) == .blocked(.pushBudget, until: t1.addingTimeInterval(3 * r)), "\(minutes)")
+        }
+        #expect(PushBudget.validRetryWaitMinutes(7) == 15)
+        #expect(PushBudget.validRetryWaitMinutes(60) == 60)
+        let odd = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"retryWaitMinutes":7}"#.utf8))
+        #expect(odd.retryWaitMinutes == 15)
+        let thirty = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"retryWaitMinutes":30}"#.utf8))
+        #expect(thirty.retryWaitMinutes == 30)
+        #expect(AppPreferences().retryWaitMinutes == 15)
+    }
+
+    @Test("Back at the Mac during a retry wait: the next push is due at once, once per return; it still counts")
+    func returnWaiver() {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        unanswered(&policy, at: t0)
+        let back = t0.addingTimeInterval(5 * 60)
+        let returned1 = policy.userReturned(in: away(back))
+
+        #expect(returned1)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back, present: true)) == .allowed)
+        let returned2 = policy.userReturned(in: away(back, present: true))
+
+        #expect(!returned2, "once per return")
+        unanswered(&policy, at: back)
+        #expect(!policy.returnWaiver, "the push it let through used it")
+        #expect(policy.budget.unansweredInARow == 2)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(back)) == .blocked(.pushBudget, until: back.addingTimeInterval(45 * 60)))
+    }
+
+    @Test("A return's waiver holds only with someone still at the Mac, and dies with any strike (the review's 09:20 / 09:40 case)")
+    func returnWaiverIsNotBanked() {
+        func day(_ hour: Int, _ minute: Int) -> Date { at(2026, 12, 1, hour, minute) }
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: day(8, 30))
+        unanswered(&policy, at: day(9, 0))
+        unanswered(&policy, at: day(9, 15))
+        #expect(policy.budget.nextPushNotBefore == day(10, 0))
+        // 09:20: back at the Mac with the VPN down: due at once, no network.
+        let back = away(day(9, 20), present: true, network: false)
+        let returned = policy.userReturned(in: back)
+        #expect(returned)
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: back) == .blocked(.network, until: nil))
+        // 09:40: the network is back, the user gone: the wait stands, and
+        // the next look is at its end.
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(day(9, 40))) == .blocked(.pushBudget, until: day(10, 0)))
+        let decision = policy.decide(away(day(9, 40)))
+        #expect(decision.start.isEmpty)
+        #expect(decision.nextCheck == day(10, 0))
+        // Someone at the Mac again: it may go.
+        #expect(policy.mayStartAutomaticPush(for: .aire, in: away(day(9, 45), present: true)) == .allowed)
+        // Any strike or stop ends it, whatever made it.
+        var lost = policy
+        lost.automaticSignInLost(at: day(9, 46), mode: .alsoWhileAway)
+        #expect(!lost.returnWaiver)
+        var request = policy
+        request.requestLost(at: day(9, 46), mode: .alsoWhileAway)
+        #expect(!request.returnWaiver)
+        var swept = policy
+        swept.sessionDropped(.calder, at: day(9, 0))
+        swept.attemptStarted(.calder, at: day(9, 30))
+        swept.helperStarted(.calder, uptime: 0)
+        swept.sweepLostAttempts(at: day(9, 41), uptime: 660, mode: .alsoWhileAway)
+        #expect(!swept.returnWaiver)
+        var cancelled = policy
+        cancelled.userCancelledEverything(at: day(9, 46))
+        #expect(!cancelled.returnWaiver)
+    }
+
+    @Test("A return changes nothing outside a retry wait: at the Mac, nothing unanswered, stopped, or in quiet hours")
+    func returnWaiverConditions() {
+        var noStrike = AutoReconnectPolicy()
+        noStrike.sessionDropped(.aire, at: t0)
+        let returned3 = noStrike.userReturned(in: away(t0))
+
+        #expect(!returned3)
+        var presentMode = AutoReconnectPolicy()
+        presentMode.sessionDropped(.aire, at: t0)
+        presentMode.attemptStarted(.aire, at: t0)
+        presentMode.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .alsoWhileAway)
+        let presentReturn = presentMode.userReturned(in: present(t0.addingTimeInterval(60)))
+        #expect(!presentReturn)
+        var stopped = AutoReconnectPolicy()
+        stopped.sessionDropped(.aire, at: t0)
+        stopped.attemptStarted(.aire, at: t0)
+        stopped.record(.duoNotApproved, for: .aire, automatic: true, at: t0, duo: .declined, mode: .alsoWhileAway)
+        let stoppedReturn = stopped.userReturned(in: away(t0.addingTimeInterval(60)))
+        #expect(!stoppedReturn)
+        let night = at(2026, 12, 2, 1, 0)
+        var quiet = AutoReconnectPolicy()
+        quiet.sessionDropped(.aire, at: night)
+        unanswered(&quiet, at: night)
+        let quietReturn = quiet.userReturned(in: away(night.addingTimeInterval(60)))
+        #expect(!quietReturn)
+    }
+
+    @Test("Table: when hpc-session reconnect is refused")
+    func requestGate() {
+        var policy = AutoReconnectPolicy()
+        let ok = away(t0)
+        #expect(policy.mayAcceptRequest(in: ok) == nil)
+        var missing = ok
+        missing.savedPassword = .missing
+        #expect(policy.mayAcceptRequest(in: missing) == .noSavedPassword)
+        var rejected = ok
+        rejected.savedPassword = .rejected
+        #expect(policy.mayAcceptRequest(in: rejected) == .passwordRejected)
+        for keychain in [away(t0, keychain: true), away(t0, readInFlight: true)] {
+            #expect(policy.mayAcceptRequest(in: keychain) == .keychain)
+        }
+        var unreadable = ok
+        unreadable.isKeychainSilentlyReadable = false
+        #expect(policy.mayAcceptRequest(in: unreadable) == .keychain)
+        #expect(policy.mayAcceptRequest(in: away(t0, busy: true)) == .signingIn)
+        // What only the user can lift is named before what passes by itself.
+        var blocked = PushBudget()
+        blocked.blockRequests()
+        #expect(AutoReconnectPolicy(budget: blocked).mayAcceptRequest(in: away(t0, busy: true)) == .blocked)
+        #expect(AutoReconnectPolicy(budget: blocked).mayAcceptRequest(in: away(t0, keychain: true)) == .blocked)
+        var unsavedBusy = away(t0, busy: true)
+        unsavedBusy.isStateUnsaved = true
+        #expect(policy.mayAcceptRequest(in: unsavedBusy) == .stateUnsaved)
+        // Quiet hours hold it back (naming their end) unless the user asked
+        // for it now; a pause after unanswered pushes and a retry wait do
+        // not: it is a Connect.
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0)), userAskedNow: true) == nil)
+        #expect(policy.mayAcceptRequest(in: present(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)), "in either mode")
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0), quiet: QuietHours(isEnabled: false, start: 0, end: 480))) == nil)
+        // The 10 minutes before them hold it back too, as for automatic sign-in.
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 1, 23, 55))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 1, 23, 49))) == nil)
+        policy.sessionDropped(.aire, at: t0)
+        unanswered(&policy, at: t0)
+        #expect(policy.mayAcceptRequest(in: ok) == nil)
+        // The user's "no", their cancel or an unreadable record: never.
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = stop == .stateUnreadable ? PushBudget.unreadable : PushBudget()
+            budget.stop(stop)
+            #expect(AutoReconnectPolicy(budget: budget).mayAcceptRequest(in: ok) == .stopped(stop))
+            #expect(AutoReconnectPolicy(budget: budget).mayAcceptRequest(in: away(at(2026, 12, 9, 10, 0))) == .stopped(stop), "not even days later")
+        }
+        // At most one every two minutes.
+        policy.requestAccepted(at: t0)
+        #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(60))) == .tooSoon(until: t0.addingTimeInterval(120)))
+        #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(120))) == nil)
+    }
+
+    @Test("Worst case: three automatic pushes unanswered, then one requested push unanswered while stopped, then no more requests until a sign-in")
+    func requestBound() throws {
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        var now = t0
+        let waits: [TimeInterval] = [0, 15 * 60, 45 * 60]
+        for wait in waits {
+            now = now.addingTimeInterval(wait)
+            unanswered(&policy, at: now)
+        }
+        #expect(policy.budget.stop == .unanswered)
+        // Push 4: a request, treated as Connect.
+        now = now.addingTimeInterval(60)
+        #expect(policy.mayAcceptRequest(in: away(now)) == nil)
+        policy.requestAccepted(at: now)
+        let whileStopped = policy.budget.stop != nil
+        #expect(whileStopped)
+        policy.recordRequested(.timedOut, for: .aire, at: now, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
+        #expect(policy.budget.requestsBlocked)
+        #expect(policy.mayAcceptRequest(in: away(now.addingTimeInterval(3600))) == .blocked)
+        // It survives a relaunch.
+        let relaunched = AutoReconnectPolicy(budget: try JSONDecoder().decode(PushBudget.self, from: JSONEncoder().encode(policy.budget)))
+        #expect(relaunched.mayAcceptRequest(in: away(now.addingTimeInterval(3600))) == .blocked)
+        // The user signs in: requests work again.
+        policy.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: now)
+        #expect(policy.mayAcceptRequest(in: away(now.addingTimeInterval(3600))) == nil)
+    }
+
+    @Test("A requested push that fails while automatic sign-in still runs is just a strike")
+    func requestStrike() {
+        var policy = AutoReconnectPolicy()
+        policy.requestAccepted(at: t0)
+        let whileStopped = policy.budget.stop != nil
+        #expect(!whileStopped)
+        policy.recordRequested(.timedOut, for: .aire, at: t0, duo: .unanswered, mode: .alsoWhileAway, whileStopped: whileStopped)
+        #expect(policy.budget.unansweredInARow == 1)
+        #expect(!policy.budget.requestsBlocked)
+        // Declined (or an answer that could not be told): a stop, as for
+        // the user's own push, and no request is taken until they sign in
+        // at the Mac.
+        for answer in [DuoPush.declined, .unknown] {
+            var declined = AutoReconnectPolicy()
+            declined.recordRequested(.duoNotApproved, for: .aire, at: t0, duo: answer, mode: .alsoWhileAway, whileStopped: false)
+            #expect(declined.budget.stop == .declined)
+            #expect(declined.mayAcceptRequest(in: away(t0.addingTimeInterval(3600))) == .stopped(.declined))
+            declined.record(.succeeded(passwordVerified: true), for: .aire, automatic: false, at: t0.addingTimeInterval(3600))
+            #expect(declined.mayAcceptRequest(in: away(t0.addingTimeInterval(3600))) == nil)
+        }
+        // A success resets the count, as the user's own does.
+        policy.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0, duo: .approved, mode: .alsoWhileAway, whileStopped: false)
+        #expect(policy.budget == PushBudget())
+    }
+
+    @Test("A Cancel or a decline while paused after unanswered pushes is kept as the user's no: requests are refused, and no late success lifts it")
+    func usersNoReplacesAPause() {
+        // The stricter reason wins, whatever came first.
+        let reasons: [PushBudget.Stop] = [.unanswered, .stateUnreadable, .cancelled, .declined]
+        for first in reasons {
+            for second in reasons {
+                var budget = PushBudget()
+                budget.stop(first)
+                budget.stop(second)
+                #expect(budget.stop == (first.strictness >= second.strictness ? first : second), "\(first) then \(second)")
+            }
+        }
+        // At the Mac: one unanswered push pauses everything; a request is
+        // taken; the user cancels it: refused from then on.
+        var policy = AutoReconnectPolicy()
+        policy.sessionDropped(.aire, at: t0)
+        policy.attemptStarted(.aire, at: t0)
+        policy.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .whilePresent)
+        #expect(policy.budget.stop == .unanswered)
+        #expect(policy.mayAcceptRequest(in: present(t0.addingTimeInterval(60))) == nil)
+        policy.requestAccepted(at: t0.addingTimeInterval(60))
+        policy.userCancelledEverything(at: t0.addingTimeInterval(70))
+        policy.recordRequested(.cancelled, for: .aire, at: t0.addingTimeInterval(70), duo: DuoPush.none, mode: .whilePresent, whileStopped: true)
+        #expect(policy.budget.stop == .cancelled)
+        #expect(policy.mayAcceptRequest(in: present(t0.addingTimeInterval(3600))) == .stopped(.cancelled))
+        // The user's own push declined while paused: the same.
+        var declined = AutoReconnectPolicy()
+        declined.sessionDropped(.aire, at: t0)
+        declined.attemptStarted(.aire, at: t0)
+        declined.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .whilePresent)
+        declined.record(.duoNotApproved, for: .calder, automatic: false, at: t0.addingTimeInterval(60), duo: .declined, mode: .whilePresent)
+        #expect(declined.budget.stop == .declined)
+        #expect(declined.mayAcceptRequest(in: present(t0.addingTimeInterval(3600))) == .stopped(.declined))
+        // A late success after such a no takes nothing back.
+        var late = AutoReconnectPolicy()
+        late.sessionDropped(.aire, at: t0)
+        late.attemptStarted(.aire, at: t0)
+        let before = late.budget
+        late.record(.timedOut, for: .aire, automatic: true, at: t0, duo: .unanswered, mode: .whilePresent)
+        let charge = AutoReconnectPolicy.ChargedAttempt(at: t0, identity: "aire-socket", budgetBefore: before, budgetAfter: late.budget)
+        late.userCancelledEverything(at: t0.addingTimeInterval(120))
+        let took = late.lateSuccess(.aire, of: charge, identity: "aire-socket", at: t0.addingTimeInterval(180))
+        #expect(!took)
+        #expect(late.budget.stop == .cancelled)
+        // An approved automatic push keeps any stop only the user lifts.
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = PushBudget()
+            budget.stop(stop)
+            budget.pushApproved()
+            #expect(budget.stop == stop)
+        }
+        var paused = PushBudget()
+        paused.stop(.unanswered)
+        paused.pushApproved()
+        #expect(paused.stop == nil)
+    }
+
+    @Test("A requested success starts the count over after unanswered pushes, but never lifts a decline, a cancel or an unreadable record")
+    func requestSuccessKeepsUsersStop() {
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = PushBudget()
+            budget.pushUnanswered(at: t0)
+            budget.stop(stop)
+            budget.blockRequests()
+            var policy = AutoReconnectPolicy(budget: budget)
+            // Stopped while the requested sign-in ran.
+            policy.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0, duo: .approved, mode: .alsoWhileAway, whileStopped: false)
+            #expect(policy.budget == budget, "\(stop)")
+            #expect(policy.mayAcceptRequest(in: away(t0.addingTimeInterval(3600))) == .stopped(stop))
+        }
+        var paused = AutoReconnectPolicy()
+        paused.sessionDropped(.aire, at: t0)
+        for minutes in [0.0, 15, 60] {
+            unanswered(&paused, at: t0.addingTimeInterval(minutes * 60))
+        }
+        #expect(paused.budget.stop == .unanswered)
+        paused.requestAccepted(at: t0.addingTimeInterval(7200))
+        paused.recordRequested(.succeeded(passwordVerified: true), for: .aire, at: t0.addingTimeInterval(7200), duo: .approved, mode: .alsoWhileAway, whileStopped: true)
+        #expect(paused.budget == PushBudget())
+    }
+
+    @Test("Before every cluster of a request: a stop only the user lifts, a blocked request, a rejected password or an unsaved record end it")
+    func requestContinues() {
+        var policy = AutoReconnectPolicy()
+        #expect(policy.mayContinueRequest(in: away(t0)) == nil)
+        // What only holds acceptance does not end a request under way.
+        policy.requestAccepted(at: t0)
+        #expect(policy.mayContinueRequest(in: away(t0, busy: true)) == nil)
+        // Reaching quiet hours (or the 10 minutes before them) ends it,
+        // unless the user asked for it now.
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 1, 23, 52))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0)), userAskedNow: true) == nil)
+        for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
+            var budget = PushBudget()
+            budget.stop(stop)
+            #expect(AutoReconnectPolicy(budget: budget).mayContinueRequest(in: away(t0)) == .stopped(stop))
+        }
+        var unanswered = PushBudget()
+        unanswered.stop(.unanswered)
+        #expect(AutoReconnectPolicy(budget: unanswered).mayContinueRequest(in: away(t0)) == nil)
+        unanswered.blockRequests()
+        #expect(AutoReconnectPolicy(budget: unanswered).mayContinueRequest(in: away(t0)) == .blocked)
+        var rejected = away(t0)
+        rejected.savedPassword = .rejected
+        #expect(policy.mayContinueRequest(in: rejected) == .passwordRejected)
+        var unsaved = away(t0)
+        unsaved.isStateUnsaved = true
+        #expect(policy.mayContinueRequest(in: unsaved) == .stateUnsaved)
+    }
+
+    @Test("Armed: the mode on, a usable saved password, the Keychain readable without a prompt, sharing on")
+    func readiness() {
+        func make(
+            away: Bool = true,
+            password: AutoReconnectPolicy.Context.SavedPassword = .usable,
+            keychain: KeychainSilentRead? = .readable,
+            needsUser: Bool = false,
+            sharing: Bool = true
+        ) -> AutoConnectReadiness {
+            .make(awayModeOn: away, savedPassword: password, keychain: keychain, keychainNeedsUser: needsUser, sharing: sharing)
+        }
+        #expect(make() == .armed)
+        #expect(make().text == "armed")
+        #expect(make(away: false) == .off)
+        #expect(make(password: .missing) == .notReady([.noSavedPassword]))
+        #expect(make(password: .rejected) == .notReady([.passwordRejected]))
+        #expect(make(keychain: nil) == .notReady([.checkingKeychain]))
+        #expect(make(keychain: .needsUser) == .notReady([.keychainAccess]))
+        #expect(make(keychain: .needsUser).text == "not ready: allow Keychain access once")
+        #expect(make(needsUser: true) == .notReady([.keychainAccess]))
+        #expect(make(keychain: .notFound) == .notReady([.noSavedPassword]))
+        #expect(make(sharing: false) == .notReady([.sharingOff]))
+        #expect(make(keychain: .needsUser, sharing: false).text == "not ready: allow Keychain access once, turn sharing on")
+    }
+
+    @Test("The menu's away line says what is missing before anything else")
+    @MainActor
+    func awayLineNotReady() {
+        let now = at(2026, 12, 1, 23, 50)
+        let line = MenuBarAwaySignIn(
+            budget: PushBudget(), quietHours: .standard, readiness: .notReady([.keychainAccess]),
+            waiting: [], now: now, calendar: londonEnGB
+        )
+        #expect(line.text == "Away sign-in is not ready: allow Keychain access once")
+        #expect(line.tone == .warning)
+        let checking = MenuBarAwaySignIn(budget: PushBudget(), quietHours: .standard, readiness: .notReady([.checkingKeychain]), waiting: [], now: now, calendar: londonEnGB)
+        #expect(checking.text == "Away sign-in on · quiet hours 00:00–08:00", "a check still running is no warning")
+    }
+
+    @Test("The Sessions card's budget line follows R")
+    @MainActor
+    func budgetNoteWithR() {
+        var budget = PushBudget()
+        budget.pushUnanswered(at: t0)
+        let note = SessionsCard.budgetNote(budget, retryWait: 5 * 60, now: t0, calendar: londonEnGB)
+        #expect(note == "1 Duo push went unanswered: no automatic push before 10:05.")
     }
 }
