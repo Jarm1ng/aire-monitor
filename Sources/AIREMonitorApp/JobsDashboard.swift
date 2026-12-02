@@ -31,14 +31,24 @@ struct JobsDashboard: View {
         let items = JobListItem.items(for: jobs, profile: profile, usage: usage, collectedAt: collectedAt)
         let sections = JobListSection.sections(items, sort: dashboard.jobSort, filter: dashboard.jobFilter)
         let layout = JobListLayout(width: listWidth, showsUsage: isSampling, showsCluster: false)
+        let header = JobsPageHeader(
+            hasJobs: !items.isEmpty,
+            historyHasPoints: CaptionedTrendChart.drawsPlot(
+                QueueHistoryChart.series(TrendTimeline.cached(for: history).slice(trendWindow))
+            )
+        )
 
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    JobsSummaryLineView(line: JobsSummaryLine(items: items))
-                        .padding(.bottom, Spacing.groupLarge)
-                    QueueHistoryChart(history: history, window: trendWindow)
-                        .padding(.bottom, Spacing.groupLarge)
+                    if header.showsSummary {
+                        JobsSummaryLineView(line: JobsSummaryLine(items: items))
+                            .padding(.bottom, Spacing.groupLarge)
+                    }
+                    if header.showsQueueHistory {
+                        QueueHistoryChart(history: history, window: trendWindow)
+                            .padding(.bottom, Spacing.groupLarge)
+                    }
 
                     if items.isEmpty {
                         EmptyStateView(content: EmptyStateContent(

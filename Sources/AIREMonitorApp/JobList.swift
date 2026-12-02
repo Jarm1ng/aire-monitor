@@ -541,6 +541,22 @@ struct JobListFilter: Equatable, Sendable {
     }
 }
 
+// MARK: - Page header
+
+/// What the Jobs page shows above its list. With no job in the queue the
+/// summary line goes (its zeros and dash say what the empty state says),
+/// and the queue chart stays only while its window has points; with jobs,
+/// both show, the chart as its caption alone when the window is empty.
+struct JobsPageHeader: Equatable, Sendable {
+    let showsSummary: Bool
+    let showsQueueHistory: Bool
+
+    init(hasJobs: Bool, historyHasPoints: Bool) {
+        showsSummary = hasJobs
+        showsQueueHistory = hasJobs || historyHasPoints
+    }
+}
+
 // MARK: - Summary line
 
 /// The line above the list: Running, Pending (and Held when any), the GPUs

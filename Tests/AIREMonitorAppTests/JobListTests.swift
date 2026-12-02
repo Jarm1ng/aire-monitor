@@ -397,6 +397,19 @@ struct JobsSummaryLineTests {
         #expect(line.soonestEndFigure(now: now.addingTimeInterval(3000)) == "now")
         #expect(JobsSummaryLine(items: items([pending("3")])).soonestEndFigure(now: now) == "—")
     }
+
+    @Test("No job in the queue: no summary line, and the queue chart only while its window has points")
+    func pageHeader() {
+        let busy = JobsPageHeader(hasJobs: true, historyHasPoints: true)
+        #expect(busy.showsSummary && busy.showsQueueHistory)
+        // With jobs, the chart stays (as its caption alone).
+        let busyNoPoints = JobsPageHeader(hasJobs: true, historyHasPoints: false)
+        #expect(busyNoPoints.showsSummary && busyNoPoints.showsQueueHistory)
+        let emptyWithHistory = JobsPageHeader(hasJobs: false, historyHasPoints: true)
+        #expect(!emptyWithHistory.showsSummary && emptyWithHistory.showsQueueHistory)
+        let empty = JobsPageHeader(hasJobs: false, historyHasPoints: false)
+        #expect(!empty.showsSummary && !empty.showsQueueHistory)
+    }
 }
 
 @Suite("Inspector width rule")
