@@ -844,7 +844,10 @@ struct InstallScriptTests {
         let workspace = try Workspace()
         defer { workspace.remove() }
         try workspace.makeSource(stamp: "one")
-        let result = try workspace.install(["--skip-build"], environment: callerExports.mapValues { Optional($0) })
+        // The caller's temporary folder is another one than the account's.
+        var exports = callerExports.mapValues { Optional($0) }
+        exports["TMPDIR"] = "/private/tmp"
+        let result = try workspace.install(["--skip-build"], environment: exports)
         #expect(result.status == 0, "\(result.stderr)")
         #expect(workspace.openCalls == [workspace.target])
         let environment = workspace.stubs.openEnvironment
@@ -854,6 +857,11 @@ struct InstallScriptTests {
         #expect(environment["HPC_INSTALL_DIR"] == nil, "nor what the script itself was given")
         #expect(environment["PATH"] == systemPath)
         #expect(environment["HOME"] == ProcessInfo.processInfo.environment["HOME"])
+        // The account's own temporary folder, not the caller's.
+        let systemTemporary = try runCommand("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"]).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(!systemTemporary.isEmpty)
+        #expect(environment["TMPDIR"] == systemTemporary, "the caller's TMPDIR reached the app")
         let unexpected = Set(environment.keys).subtracting(launchEnvironmentNames).subtracting(shellAddedNames)
         #expect(unexpected.isEmpty, "unexpected: \(unexpected.sorted())")
     }

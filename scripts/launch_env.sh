@@ -24,12 +24,18 @@ run_with_launch_env() {
     fi
     shift
     local user="${USER:-$(/usr/bin/id -un)}"
+    # The account's own temporary folder, as launchd gives it, not the
+    # caller's TMPDIR: a tool that runs this script may point TMPDIR at a
+    # folder it deletes when it ends, or at a shared one, and the app keeps
+    # its sign-in FIFOs there. The caller's only when the system has none.
+    local temporary
+    temporary="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"
     local -a variables=(
         "USER=$user"
         "LOGNAME=${LOGNAME:-$user}"
         "SHELL=${SHELL:-/bin/zsh}"
         "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
-        "TMPDIR=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}"
+        "TMPDIR=${temporary:-${TMPDIR:-/tmp}}"
     )
     if [[ -n "${HOME:-}" ]]; then
         variables+=("HOME=$HOME")
