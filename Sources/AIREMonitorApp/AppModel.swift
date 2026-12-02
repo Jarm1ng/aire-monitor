@@ -2927,11 +2927,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     }
 
     /// `hpc-session reconnect`: treated as pressing Connect with the saved
-    /// password (allowed in quiet hours, during a retry wait and while
-    /// paused), within `AutoReconnectPolicy.mayAcceptRequest`'s limits. A
-    /// cluster that is live, or whose master still answers, is reported as
-    /// already signed in and never touched; one whose old master cannot be
-    /// told gone is not signed in either (`MasterState`).
+    /// password (allowed during a retry wait and while paused after
+    /// unanswered pushes; refused after the user's "no", and in quiet hours
+    /// or the 10 minutes before them unless the user asked for it now),
+    /// within `AutoReconnectPolicy.mayAcceptRequest`'s limits. Only what
+    /// dropped is signed in again (`requestHold`). A cluster that is live,
+    /// or whose master still answers, is reported as already signed in and
+    /// never touched; one whose old master cannot be told gone is not
+    /// signed in either (`MasterState`).
     private func answerReconnect(_ request: AppStateChannel.Request) async -> AppStateChannel.Response {
         func refused(_ message: String) -> AppStateChannel.Response {
             Log.sharing.info("hpc-session reconnect refused: \(message, privacy: .public)")
@@ -3120,7 +3123,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             return "Automatic sign-in is paused: sign in from Leeds HPC Monitor at the Mac."
         case .quietHours(let until):
             let end = until.map { ReconnectNext.clock($0, now: clock(), calendar: calendar()) } ?? "the end of quiet hours"
-            return "Quiet hours until \(end): no Duo push is sent while you may be asleep. Only if you yourself asked for this sign-in now: hpc-session reconnect --now-in-quiet-hours."
+            return "Quiet hours (or the 10 minutes before them) until \(end): no Duo push is sent while you may be asleep. Only if you yourself asked for this sign-in now: hpc-session reconnect --now-in-quiet-hours."
         }
     }
 

@@ -1915,8 +1915,8 @@ private struct Timeline {
                 }
                 returned = false
             case .requested(let acceptedAt, let userAskedNow):
-                if !userAskedNow, quiet.contains(push.start, calendar: london) {
-                    problems.append("requested push at \(push.start) inside quiet hours, without --now-in-quiet-hours")
+                if !userAskedNow, quiet.end(ofStretchTouching: push.start, through: push.start.addingTimeInterval(AutoReconnectPolicy.quietHoursLead), calendar: london) != nil {
+                    problems.append("requested push at \(push.start) inside quiet hours or the 10 minutes before them, without --now-in-quiet-hours")
                 }
                 if requestFailedWhileStopped {
                     problems.append("requested push at \(push.start) after a requested push failed while stopped")
@@ -2387,6 +2387,9 @@ struct AutoReconnectAwayExtrasTests {
         #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0)), userAskedNow: true) == nil)
         #expect(policy.mayAcceptRequest(in: present(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)), "in either mode")
         #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 2, 3, 0), quiet: QuietHours(isEnabled: false, start: 0, end: 480))) == nil)
+        // The 10 minutes before them hold it back too, as for automatic sign-in.
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 1, 23, 55))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayAcceptRequest(in: away(at(2026, 12, 1, 23, 49))) == nil)
         policy.sessionDropped(.aire, at: t0)
         unanswered(&policy, at: t0)
         #expect(policy.mayAcceptRequest(in: ok) == nil)
@@ -2544,8 +2547,10 @@ struct AutoReconnectAwayExtrasTests {
         // What only holds acceptance does not end a request under way.
         policy.requestAccepted(at: t0)
         #expect(policy.mayContinueRequest(in: away(t0, busy: true)) == nil)
-        // Reaching quiet hours ends it, unless the user asked for it now.
+        // Reaching quiet hours (or the 10 minutes before them) ends it,
+        // unless the user asked for it now.
         #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
+        #expect(policy.mayContinueRequest(in: away(at(2026, 12, 1, 23, 52))) == .quietHours(until: at(2026, 12, 2, 8, 0)))
         #expect(policy.mayContinueRequest(in: away(at(2026, 12, 2, 3, 0)), userAskedNow: true) == nil)
         for stop in [PushBudget.Stop.declined, .cancelled, .stateUnreadable] {
             var budget = PushBudget()

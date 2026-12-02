@@ -1296,12 +1296,19 @@ struct AutoReconnectPolicy: Equatable {
 
     /// Quiet hours are the user's sleep: a request is no reason to push
     /// their phone then, unless they asked for it now themselves. They hold
-    /// in either mode.
+    /// in either mode, with the lead automatic sign-ins keep: none starts
+    /// in the last `quietHoursLead` before they begin either (the rash leg,
+    /// then the cluster's, could still push well into them).
     private static func quietHoursRefusal(in context: Context, userAskedNow: Bool) -> RequestRefusal? {
-        guard !userAskedNow, context.quietHours.contains(context.now, calendar: context.calendar) else {
+        guard !userAskedNow,
+              let end = context.quietHours.end(
+                  ofStretchTouching: context.now,
+                  through: context.now.addingTimeInterval(Self.quietHoursLead),
+                  calendar: context.calendar
+              ) else {
             return nil
         }
-        return .quietHours(until: context.quietHours.end(after: context.now, calendar: context.calendar))
+        return .quietHours(until: end)
     }
 
     /// How a sign-in asked for with `hpc-session reconnect` ended: a

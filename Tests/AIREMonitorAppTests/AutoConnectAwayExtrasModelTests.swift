@@ -566,7 +566,7 @@ struct AutoConnectAwayExtrasModelTests {
             let reads = h.credentials.reads.count
             let asleep = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"], "nowInQuietHours": false])
             #expect(asleep["result"] as? String == "refused")
-            #expect((asleep["message"] as? String)?.contains("Quiet hours until 08:00") == true)
+            #expect((asleep["message"] as? String)?.contains("until 08:00") == true)
             #expect((asleep["message"] as? String)?.contains("--now-in-quiet-hours") == true)
             await settle()
             #expect(h.backend(.calder).loginCalls.isEmpty)
@@ -577,28 +577,39 @@ struct AutoConnectAwayExtrasModelTests {
             #expect(asked["result"] as? String == "accepted")
             try await waitUntil("signed in") { h.backend(.calder).loginCalls.count == 1 }
         }
-        // A request made just before quiet hours stops at them.
+        // In the 10 minutes before quiet hours: refused too. A request made
+        // before them stops there.
         do {
             let folder = try stateFolder()
             defer { try? FileManager.default.removeItem(at: folder) }
-            // 23:55: no automatic start in the 10 minutes before quiet hours.
-            let h = try ReconnectHarness(away: true, start: at(2026, 12, 1, 23, 55), appStateDirectory: folder)
+            // Paused, so nothing automatic runs alongside; a request may pass that.
+            var state = AutoConnectState()
+            for minutes in [0.0, 15, 60] {
+                state.budget.pushUnanswered(at: at(2026, 12, 1, 20, 0).addingTimeInterval(minutes * 60))
+            }
+            let h = try ReconnectHarness(away: true, state: state, start: at(2026, 12, 1, 23, 40), appStateDirectory: folder)
             defer { h.stop() }
             try await h.start()
             try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
             try await h.drop(.aire)
             try await h.drop(.calder)
-            #expect(h.backend(.aire).loginCalls.isEmpty && h.backend(.calder).loginCalls.isEmpty)
             h.backend(.aire).holdLogins(true)
             let answer = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": [String](), "nowInQuietHours": false])
             #expect(answer["result"] as? String == "accepted")
             try await waitUntil("AIRE pushing") { h.backend(.aire).loginCalls.count == 1 }
-            h.clock.advance(6 * 60)
+            // AIRE's sign-in takes until 23:52: Calder's would start within
+            // 10 minutes of quiet hours.
+            h.clock.advance(12 * 60)
             h.backend(.aire).releaseLogins()
             try await h.waitForChain()
             #expect(h.session(.aire).isLoggedIn)
-            #expect(h.backend(.calder).loginCalls.isEmpty, "00:01 is quiet: Calder waits")
+            #expect(h.backend(.calder).loginCalls.isEmpty, "23:52 is too close to quiet hours: Calder waits")
             #expect(h.model.autoConnectStatus().request?.clusters["calder"] == "not-attempted")
+            // A new request now, without the flag: refused.
+            h.clock.advance(3 * 60)
+            let late = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"], "nowInQuietHours": false])
+            #expect(late["result"] as? String == "refused")
+            #expect((late["message"] as? String)?.contains("10 minutes before them") == true)
         }
     }
 
