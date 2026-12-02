@@ -381,20 +381,30 @@ struct CapacityNodeMapSection: View {
         }
     }
 
+    /// The class switch, the name filter and Map / List. Where the row does
+    /// not fit (AIRE's four classes at the minimum window, or beside the
+    /// inspector) the classes become a pop-up, then Map / List icons.
     private func controls(classes: Set<PartitionRole>) -> some View {
         let present = NodeClass.displayOrder.filter(classes.contains)
-        return HStack(spacing: Spacing.item) {
+        return ViewThatFits(in: .horizontal) {
+            controlsRow(present: present, classesAsMenu: false, viewIconsOnly: false)
+            controlsRow(present: present, classesAsMenu: true, viewIconsOnly: false)
+            controlsRow(present: present, classesAsMenu: true, viewIconsOnly: true)
+        }
+    }
+
+    private func controlsRow(present: [PartitionRole], classesAsMenu: Bool, viewIconsOnly: Bool) -> some View {
+        HStack(spacing: Spacing.item) {
             if present.count > 1 {
-                Picker("Class", selection: $filter.role) {
-                    Text("All").tag(PartitionRole?.none)
-                    ForEach(present, id: \.self) { role in
-                        Text(NodeClass.shortTitle(for: role)).tag(PartitionRole?.some(role))
-                    }
+                if classesAsMenu {
+                    classPicker(present, allTitle: "All classes")
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                } else {
+                    classPicker(present, allTitle: "All")
+                        .pickerStyle(.segmented)
+                        .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .help("Show one class of nodes")
             }
             TextField("Node name", text: $filter.name, prompt: Text("Filter nodes"))
                 .textFieldStyle(.roundedBorder)
@@ -413,15 +423,36 @@ struct CapacityNodeMapSection: View {
                 .help("Show every partition's nodes")
             }
             Spacer(minLength: 0)
-            Picker("View", selection: $showsList) {
-                Label("Map", systemImage: "square.grid.3x3").tag(false)
-                Label("List", systemImage: "list.bullet").tag(true)
+            Group {
+                if viewIconsOnly {
+                    viewPicker.labelStyle(.iconOnly)
+                } else {
+                    viewPicker
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             .fixedSize()
-            .help("The nodes as a map or as a sortable list")
         }
+    }
+
+    private func classPicker(_ present: [PartitionRole], allTitle: String) -> some View {
+        Picker("Class", selection: $filter.role) {
+            Text(allTitle).tag(PartitionRole?.none)
+            ForEach(present, id: \.self) { role in
+                Text(NodeClass.shortTitle(for: role)).tag(PartitionRole?.some(role))
+            }
+        }
+        .labelsHidden()
+        .help("Show one class of nodes")
+    }
+
+    private var viewPicker: some View {
+        Picker("View", selection: $showsList) {
+            Label("Map", systemImage: "square.grid.3x3").tag(false)
+            Label("List", systemImage: "list.bullet").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .help("The nodes as a map or as a sortable list")
     }
 }
 
