@@ -532,10 +532,12 @@ struct InstallScriptTests {
             let manager = FileManager.default
             try makeCheckout(at: checkout)
             try manager.createDirectory(atPath: checkout + "/.runtime", withIntermediateDirectories: true)
-            try manager.copyItem(
-                atPath: repositoryRoot.appendingPathComponent("scripts/install_app.sh").path,
-                toPath: checkout + "/scripts/install_app.sh"
-            )
+            for name in ["install_app.sh", "launch_env.sh"] {
+                try manager.copyItem(
+                    atPath: repositoryRoot.appendingPathComponent("scripts/\(name)").path,
+                    toPath: checkout + "/scripts/\(name)"
+                )
+            }
             // --skip-build must never build: this stand-in only leaves a mark.
             try writeExecutable(checkout + "/scripts/build_bundle.sh", """
             #!/usr/bin/env bash
@@ -1789,7 +1791,7 @@ struct BuildBundleInstallSourceTests {
             let manager = FileManager.default
             try makeCheckout(at: checkout)
             // build_bundle.sh sources swiftpm_toolchain.sh.
-            for name in ["build_bundle.sh", "install_app.sh", "swiftpm_toolchain.sh"] {
+            for name in ["build_bundle.sh", "install_app.sh", "swiftpm_toolchain.sh", "launch_env.sh"] {
                 try manager.copyItem(
                     atPath: repositoryRoot.appendingPathComponent("scripts/\(name)").path,
                     toPath: checkout + "/scripts/\(name)"

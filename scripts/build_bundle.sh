@@ -71,6 +71,10 @@ RUNTIME_DIR="$ROOT_DIR/.runtime"
 # hpc_swiftpm_select_sdk below).
 # shellcheck source=swiftpm_toolchain.sh
 source "$ROOT_DIR/scripts/swiftpm_toolchain.sh"
+# run_with_launch_env: the bundles are opened with a clean environment,
+# never the caller's (see the file).
+# shellcheck source=launch_env.sh
+source "$ROOT_DIR/scripts/launch_env.sh"
 
 # Marketing version (CFBundleShortVersionString) until the repository carries
 # a vX.Y.Z tag; from then on the newest such tag wins. It stays numeric
@@ -187,14 +191,15 @@ stop_instances() {
 # Opens a bundle through LaunchServices. When that is unavailable (for
 # example error -600 from a non-GUI session), starts the executable directly,
 # detached from this script's terminal; the bundle layout still lets it find
-# its resources and the project root.
+# its resources and the project root. Either way with a clean environment,
+# not this shell's (scripts/launch_env.sh).
 launch_bundle() {
     local bundle="$1" product="$2"
-    if open "$bundle"; then
+    if run_with_launch_env open "$bundle"; then
         return 0
     fi
     echo "macOS open failed; starting $product directly." >&2
-    nohup "$bundle/Contents/MacOS/$product" </dev/null >/dev/null 2>&1 &
+    run_with_launch_env nohup "$bundle/Contents/MacOS/$product" </dev/null >/dev/null 2>&1 &
 }
 
 # True when PRODUCT's bundle is only the source of an install (see the
