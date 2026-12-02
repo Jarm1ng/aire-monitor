@@ -39,6 +39,24 @@ struct EmptyCredentialStore: CredentialStore {
     func exists(account: String) -> Bool { false }
 }
 
+/// A Connect chosen in the menu bar while the dashboard window did not
+/// exist. The window takes it as it appears. It lasts only as long as
+/// showing a window takes: a sign-in, and the Duo push it may send, has to
+/// follow the click that asked for it, never arrive later out of nowhere.
+struct PendingConnect: Equatable, Sendable {
+    let ids: [ClusterID]
+    let askedAt: Date
+
+    static let lifetime: TimeInterval = 10
+
+    /// The clusters to connect, or nil once the request is stale (or the
+    /// clock went backwards).
+    func ids(at now: Date) -> [ClusterID]? {
+        let age = now.timeIntervalSince(askedAt)
+        return age >= 0 && age <= Self.lifetime ? ids : nil
+    }
+}
+
 /// App-wide coordinator. Owns the shared sign-in state (one university
 /// account, one route, one Keychain item), the per-cluster sessions, the
 /// serialized login chain and persistence. Everything cluster-specific
@@ -92,20 +110,29 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// menu bar's Connect takes the same path, never a second one.
     weak var windowSignInFlow: SignInFlow?
     /// A Connect asked for before the window's flow existed; the window
-    /// takes it when it appears.
-    var pendingConnect: [ClusterID]?
+    /// takes it when it appears (`takePendingConnect`).
+    private(set) var pendingConnect: PendingConnect?
 
     /// Connect through the window's own flow (`SignInFlow`). true when the
     /// window has to be shown: its sign-in sheet or a question waits there,
     /// or the window has not been made yet.
     @discardableResult
-    func connectThroughWindow(_ ids: [ClusterID]) -> Bool {
+    func connectThroughWindow(_ ids: [ClusterID], now: Date = Date()) -> Bool {
         guard let flow = windowSignInFlow else {
-            pendingConnect = ids
+            pendingConnect = PendingConnect(ids: ids, askedAt: now)
             return true
         }
+        pendingConnect = nil
         flow.connect(ids)
         return flow.sheet != nil || flow.confirmation != nil
+    }
+
+    /// The Connect that waited for the window, once, and only while it is
+    /// fresh: a request the window never took is dropped, not kept for the
+    /// next time the window happens to open.
+    func takePendingConnect(now: Date = Date()) -> [ClusterID]? {
+        defer { pendingConnect = nil }
+        return pendingConnect?.ids(at: now)
     }
     /// App-level problems (bad project root, widget build failure, a cache
     /// that cannot be written, sign-in input errors). Cluster problems live

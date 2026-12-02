@@ -147,12 +147,23 @@ struct SignInFlowTests {
         saved.model.refreshSavedPasswordStatus()
         try await waitUntil("saved password found") { saved.model.hasSavedPassword }
         // Before the window exists, the request waits for it.
-        #expect(saved.model.connectThroughWindow([.aire]))
-        #expect(saved.model.pendingConnect == [.aire])
+        let asked = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(saved.model.connectThroughWindow([.aire], now: asked))
+        #expect(saved.model.pendingConnect?.ids == [.aire])
+        #expect(!saved.model.isAnyLoginActive)
+        // The window never appeared: a minute later the request is gone,
+        // and it is not kept for the next time the window opens.
+        #expect(saved.model.takePendingConnect(now: asked.addingTimeInterval(60)) == nil)
+        #expect(saved.model.pendingConnect == nil)
+        // Taken as the window appears, once.
+        #expect(saved.model.connectThroughWindow([.aire], now: asked))
+        #expect(saved.model.takePendingConnect(now: asked.addingTimeInterval(1)) == [.aire])
+        #expect(saved.model.takePendingConnect(now: asked.addingTimeInterval(2)) == nil)
+        #expect(PendingConnect(ids: [.calder], askedAt: asked).ids(at: asked.addingTimeInterval(PendingConnect.lifetime)) == [.calder])
+        #expect(PendingConnect(ids: [.calder], askedAt: asked).ids(at: asked.addingTimeInterval(-5)) == nil)
         #expect(!saved.model.isAnyLoginActive)
         // With the window's flow: a usable saved password signs in at once,
         // the window stays as it is.
-        saved.model.pendingConnect = nil
         let flow = SignInFlow(model: saved.model)
         saved.model.windowSignInFlow = flow
         #expect(!saved.model.connectThroughWindow([.aire]))

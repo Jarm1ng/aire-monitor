@@ -106,8 +106,7 @@ struct ContentView: View {
             // The menu bar's Connect goes through this window's flow; one
             // it asked for before the window existed is taken now.
             model.windowSignInFlow = signInFlow
-            if let ids = model.pendingConnect {
-                model.pendingConnect = nil
+            if let ids = model.takePendingConnect() {
                 signInFlow.connect(ids)
             }
         }
