@@ -764,9 +764,9 @@ AIRE 和 Calder 之间：
 本仓库的 macOS 应用 Leeds HPC Monitor（原 AIRE Monitor）同时监控 AIRE 和 Calder，用 `./scripts/run_macos_app.sh` 构建并启动，详细说明见 [MACOS_APP.md](MACOS_APP.md)。这里只说明与 Calder 相关的部分。
 
 - **两个集群并行监控**：每个集群有自己独立的 SSH 控制连接、刷新循环（每 10 秒一次，连续失败时逐步放慢到 60 秒）、快照缓存、历史趋势、作业通知、文件浏览器和终端。总览页、菜单栏和桌面小组件把两个集群放在一起显示，并用各自的集群标识区分；GPU 数量只在集群之间比较、从不相加，因为型号不同（Calder 是 H200 和 L40，AIRE 是 L40S）。
-- **一套账号、一次输入**：用户名、密码（勾选 “Remember in Keychain” 后在 macOS 钥匙串里只存一份，两个集群共用）和连接路线对两个集群通用。路线是全局设置，在侧边栏用 “Direct (VPN)” / “rash jump” 切换：前者直连每个集群，后者经 rash 跳板。
-- **Duo 按集群分别确认**：点 “Connect all” 时各集群依次登录，Duo 推送一个接一个到达。直连路线每个集群一次 Duo；rash 路线先为 rash 确认一次（rash 跳板连接由两个集群共用，健康时直接复用），再为每个集群各确认一次。如果某个集群报告密码错误，排队中的其他集群登录会被取消，避免用同一个错误密码触发账号锁定。
-- **只监控其中一个**：在侧边栏 “Advanced” 中可以关闭 Calder（或 AIRE）的开关，关闭后该集群不再刷新，“Connect all” 也会跳过它；同一处可以修改每个集群的登录主机（Calder 默认 `calder.leeds.ac.uk`）。
+- **一套账号、一次输入**：用户名、密码（勾选 “Remember in Keychain” 后在 macOS 钥匙串里只存一份，两个集群共用）和连接路线对两个集群通用。路线是全局设置，在登录面板或 Settings > Account 里用 “Direct (VPN)” / “Via rash jump host” 切换：前者直连每个集群，后者经 rash 跳板。
+- **Duo 按集群分别确认**：点会话栏（侧边栏底部）的 “Connect” 时各集群依次登录，Duo 推送一个接一个到达。直连路线每个集群一次 Duo；rash 路线先为 rash 确认一次（rash 跳板连接由两个集群共用，健康时直接复用），再为每个集群各确认一次。如果某个集群报告密码错误，排队中的其他集群登录会被取消，避免用同一个错误密码触发账号锁定。
+- **只监控其中一个**：在登录面板的 “Advanced” 中（或 Settings > General）可以关闭 Calder（或 AIRE）的开关，关闭后该集群不再刷新，“Connect” 也会跳过它；登录面板的 “Advanced” 里还可以修改每个集群的登录主机（Calder 默认 `calder.leeds.ac.uk`）。
 - **分区和 GPU**：Calder 的分区卡片使用 2026-11-11 起的新分区名：`gpu_hopper` 显示为 H200 GPU 分区，`cpu_turin` 显示为标准 CPU 分区，`gpu_lovelace` 和 `cpu_genoa` 标注为 Calder 调度器上的 AIRE 同代节点；GPU 池分为 H200（`gpu_hopper`）和 L40（`gpu_lovelace`）。app 没有说明的分区也会按数据归类（有 GPU gres 的算 GPU 分区，其余算 CPU 分区），以后分区再改名，节点也不会从界面上消失。最长运行时间取自 `sinfo`。侧边栏的 “Notify when a GPU frees up” 在某个集群从没有空闲 GPU 变为至少一张空闲时提醒一次，对 Calder 和 AIRE 分别判断。
 - **默认分区**：快照采集脚本会记录 Slurm 的默认分区（`sinfo` 中带 `*` 的那个），“Partitions” 标签页把它标为 “Default”。默认分区没有可用节点时（例如 2026-11-11 Calder 的 `cpu_genoa`），这个标记会变成警告，提示不写 `--partition` 的作业会在那里一直等待。
 - **存储面板**：Calder 显示 Home、Scratch（`/scratch-calder/users/<username>`，兼容 `/scratch-calder/<username>`）和 Flash（`/flash-calder/users/<username>`，目录存在时才显示）。Scratch 和 Flash 先用 `lfs project -d` 找到目录的 project id，再按 project 配额显示，标注为 “Lustre project quota” 和对应的 project id；目录没有 project id 时退回 Lustre 用户配额。Home 标注为所有集群共享，菜单栏只显示一次，不会被重复计算。
