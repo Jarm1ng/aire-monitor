@@ -749,7 +749,19 @@ The app logs to the unified log under its bundle id:
 log stream --predicate 'subsystem == "local.aire.monitor"'
 ```
 
-Categories: `refresh` (attempts, outcomes, storage requested or skipped, backoff, superseded refreshes), `login` (the sign-in chain, cancellation, adoption, master teardown), `cache` (snapshot, history, job baseline, `app_state.json`, preferences), `notifications`, `app` (lifecycle, single-instance guard, widget launcher) and `keychain` (never the secret). Hostnames and usernames are logged as private. For a sign-in, the cluster's `login_debug.log` and `master_ssh.log` hold the transcript; `HPC_SSH_VERBOSE=1` and `HPC_DEBUG=1` add detail when the helpers are run by hand.
+Categories: `refresh` (attempts, outcomes, storage requested or skipped, backoff, superseded refreshes), `login` (the sign-in chain, cancellation, adoption, master teardown), `cache` (snapshot, history, job baseline, `app_state.json`, preferences), `notifications`, `app` (lifecycle, single-instance guard, widget launcher), `keychain` (never the secret) and `sharing` (links, drops, wake and network changes, automatic sign-in). Hostnames and usernames are logged as private.
+
+Most lines are `info`, which macOS keeps in memory only, for hours at most. The lines that have to explain later what happened are `notice`, which it keeps on disk for days:
+
+- the start, with the build: version, build number, source revision and stamp from Info.plist;
+- the automatic sign-in settings loaded at start, and every change of one of them, old and new value, with where it came from (the Sessions card or `hpc-session auto-connect`);
+- each drop, with how long the session lasted and what happens next, and each wake or network change;
+- each sign-in's start and outcome, with where it came from (Connect, Sign In Now, `hpc-session reconnect` or automatic) and the Duo push's fate, and every automatic or requested sign-in held back, with why;
+- each change of whether signing in while away is armed, and each silent Keychain check.
+
+```bash
+log show --last 3d --predicate 'subsystem == "local.aire.monitor"'
+``` For a sign-in, the cluster's `login_debug.log` and `master_ssh.log` hold the transcript; `HPC_SSH_VERBOSE=1` and `HPC_DEBUG=1` add detail when the helpers are run by hand.
 
 ## Tests and Tooling
 

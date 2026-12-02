@@ -11,6 +11,14 @@ import os
 /// Hostnames and usernames are always logged with `privacy: .private`;
 /// error text and cluster ids are public (they never contain secrets — the
 /// password only ever travels on a helper's stdin).
+///
+/// Levels: `info` lines are kept in memory only and are gone within hours;
+/// `notice` and `error` lines are written to disk and kept for days. What
+/// must still explain later what happened is logged at `notice`: the app's
+/// start and build, every change of the automatic sign-in settings and
+/// where it came from, each drop, each sign-in's start and outcome (and an
+/// automatic or requested one held back), and each change of whether
+/// signing in while away is armed.
 enum Log {
     static let subsystem = Bundle.main.bundleIdentifier ?? "local.aire.monitor"
 
@@ -29,4 +37,20 @@ enum Log {
     /// Session sharing links, dropped sessions, wake/network changes and
     /// automatic sign-ins.
     static let sharing = Logger(subsystem: subsystem, category: "sharing")
+}
+
+/// The running build, for the start line: version, build number (the
+/// commit count), source revision and content stamp, as
+/// `scripts/build_bundle.sh` writes them into Info.plist; "unknown" for a
+/// binary run outside a bundle (`swift run`, the tests).
+enum BuildInfo {
+    static func summary(_ info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+        func value(_ key: String) -> String {
+            guard let text = info?[key] as? String, !text.isEmpty else {
+                return "unknown"
+            }
+            return text
+        }
+        return "version \(value("CFBundleShortVersionString")) (build \(value("CFBundleVersion"))), revision \(value("HPCSourceRevision")), stamp \(value("HPCBuildStamp"))"
+    }
 }
