@@ -513,9 +513,10 @@ struct SessionBar: View {
     }
 }
 
-/// One session: a status dot, the name and its age, in the identifier
-/// style (orange once a renewal is due); a drop's reason and next step in
-/// its status colour, truncated (the tooltip has it all).
+/// One session: a status dot, the name, then its age or state in caption
+/// type with monospaced digits (orange once a renewal is due); a drop's
+/// reason and next step in its status colour, truncated (the tooltip has
+/// it all).
 private struct SessionBarLineRow: View {
     let line: SessionBarPresentation.Line
     @Environment(\.colorScheme) private var colorScheme
@@ -527,12 +528,10 @@ private struct SessionBarLineRow: View {
                 .frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             Text(line.name)
-                .font(AppFont.identifier)
+                .font(AppFont.bodyEmphasised)
                 .lineLimit(1)
             Text(line.detail)
-                // A drop's reason and next step are a sentence: the narrower
-                // text face shows more of it before it truncates.
-                .font(line.tone == .dropped ? AppFont.caption : AppFont.identifier)
+                .font(AppFont.caption.monospacedDigit())
                 .foregroundStyle(line.tone == .dropped || line.tone == .aging ? color.legibleText(in: colorScheme) : AppColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)

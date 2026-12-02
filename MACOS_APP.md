@@ -736,7 +736,7 @@ The dashboard window is a `NavigationSplitView` under a unified toolbar: `Dashbo
 
 **Session bar** (`SessionBar.swift`), pinned at the bottom of the sidebar and drawn from `SessionBarPresentation`, a pure function of the model's state:
 - the account and route, which open Settings > Account;
-- one line per session, rash first on the rash route: its age in the identifier style, orange from 11 h; after a drop, when it dropped and what happens next in red, truncated, with the whole story in the tooltip;
+- one line per session, rash first on the rash route: the name in body medium, then its age in caption type with monospaced digits, orange from 11 h; after a drop, when it dropped and what happens next in red, truncated, with the whole story in the tooltip;
 - automatic sign-in: off, on, armed while away (with its quiet hours), or what it waits for, opening Settings > Sessions, with the one action that applies: **Allow now** while the Keychain would ask, **Sign In Now** while automatic sign-in waits for you and the saved password can be sent;
 - an app-level problem (a project root, the widget build), its whole text in a popover, with a dismiss button;
 - **Connect**, only while an enabled cluster needs a sign-in, or while signing in the step ("Approve the Duo push…"), who follows, and Cancel;
