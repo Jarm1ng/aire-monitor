@@ -1,4 +1,4 @@
-import HPCCore
+@testable import HPCCore
 import Foundation
 import Testing
 
@@ -113,6 +113,41 @@ struct CoreTimestampTests {
         // The space-separated variant is the same instant.
         #expect(SlurmTimestamp.parse("2026-10-13 01:31:35") == parsed)
         #expect(SlurmTimestamp.parse("2026-10-13T01:32:05").map { $0.timeIntervalSince(parsed) } == 30)
+    }
+
+    @Test("A remembered answer is the same answer, nil ones too, from any thread, and after the memory fills")
+    func rememberedAnswers() async throws {
+        let samples = [
+            "2026-10-13T11:49:45.636173+00:00", "2026-10-13T11:49:45Z", "2026-10-13T12:49:45+01:00",
+            "2026-10-13T01:31:35", "2026-10-13 01:31:35", "Unknown", "", "not a date"
+        ]
+        let first = samples.map(SlurmTimestamp.parse)
+        #expect(samples.map(SlurmTimestamp.parse) == first)
+        #expect(first[3] == Self.utc(2026, 10, 13, 1, 31, 35, zone: TimeZone(identifier: "Europe/London")!))
+        #expect(first[5] == nil && first[7] == nil)
+        // Concurrent readers agree with each other and with the first answers.
+        let concurrent = await withTaskGroup(of: [Date?].self) { group in
+            for _ in 0..<8 {
+                group.addTask { samples.map(SlurmTimestamp.parse) }
+            }
+            var all: [[Date?]] = []
+            for await answers in group {
+                all.append(answers)
+            }
+            return all
+        }
+        #expect(concurrent.allSatisfy { $0 == first })
+        // More distinct strings than it keeps: answers stay right.
+        let base = Self.utc(2026, 1, 1, 0, 0, 0, zone: TimeZone(identifier: "Europe/London")!)
+        for second in 0..<(SlurmTimestamp.recentParsesCapacity + 50) {
+            let date = base.addingTimeInterval(TimeInterval(second))
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Europe/London")!
+            let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+            let raw = String(format: "%04d-%02d-%02dT%02d:%02d:%02d", parts.year!, parts.month!, parts.day!, parts.hour!, parts.minute!, parts.second!)
+            #expect(SlurmTimestamp.parse(raw) == date)
+        }
+        #expect(samples.map(SlurmTimestamp.parse) == first)
     }
 
     @Test("Placeholders Slurm uses for missing times parse to nil", arguments: ["", "  ", "Unknown", "N/A", "None", "(null)", "not a date"])
