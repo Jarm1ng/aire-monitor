@@ -79,6 +79,10 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(answer["result"] as? String == "accepted")
         #expect((answer["message"] as? String)?.contains("approve the Duo push on your phone") == true)
         try await waitUntil("signed in") { h.session(.calder).isLoggedIn && h.backend(.calder).loginCalls.count == 1 }
+        // The status file says how the request went, for --wait.
+        let report = try #require(h.model.autoConnectStatus().request)
+        #expect(report.id == answer["id"] as? String)
+        #expect(report.clusters == ["calder": "signed-in"])
         #expect(h.backend(.calder).loginCalls.first?.password == ReconnectHarness.saved)
         #expect(h.backend(.calder).keepLiveMastersCalls == [true], "unattended: never closes a master that is not proven gone")
         #expect(h.credentials.promptAllowed.last == false, "read without a prompt")
@@ -317,6 +321,7 @@ struct AutoConnectAwayExtrasModelTests {
         h.backend(.calder).releaseLogins()
         try await h.waitForChain()
         #expect(h.model.autoReconnect.budget.stop == .cancelled)
+        #expect(h.model.autoConnectStatus().request?.clusters == ["calder": "cancelled"])
         h.clock.advance(180)
         let cancelled = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder"]])
         #expect(cancelled["result"] as? String == "refused")
@@ -381,6 +386,7 @@ struct AutoConnectAwayExtrasModelTests {
             #expect(h.backend(.aire).loginCalls.count == 1)
             #expect(h.backend(.calder).loginCalls.isEmpty, "no second push for one request (\(duo))")
             #expect(!h.session(.calder).isLoginQueued)
+            #expect(h.model.autoConnectStatus().request?.clusters == ["aire": "failed", "calder": "not-attempted"])
             #expect(h.model.autoReconnect.budget.unansweredInARow == 1)
         }
         // A push-free failure goes on to the next cluster.

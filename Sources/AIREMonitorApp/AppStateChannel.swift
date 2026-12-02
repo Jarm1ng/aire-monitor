@@ -22,6 +22,17 @@ final class AppStateChannel {
             var cli: String?
         }
 
+        /// What became of the last accepted `hpc-session reconnect`, per
+        /// cluster: "queued", "signing-in", then how it ended ("signed-in",
+        /// "declined", "not-approved", "timed-out", "password-rejected",
+        /// "password-expired", "jump-host-failed", "cancelled", "failed",
+        /// "not-attempted"). `reconnect --wait` stops as soon as every
+        /// cluster it asked for is up or ended.
+        struct RequestReport: Codable, Equatable {
+            var id: String
+            var clusters: [String: String]
+        }
+
         var version = 1
         var pid: Int32
         var updatedEpoch: Double
@@ -33,6 +44,7 @@ final class AppStateChannel {
         /// 00:00–08:00").
         var line: String
         var clusters: [String: Cluster]
+        var request: RequestReport? = nil
 
         /// Equal apart from when it was written.
         func sameContent(as other: Status) -> Bool {

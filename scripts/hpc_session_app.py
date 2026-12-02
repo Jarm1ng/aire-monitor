@@ -27,8 +27,16 @@ launch instead; `reconnect` refuses (nothing could sign in). With the app
 running but no fresh status from it (an older build, or busy), both refuse
 and change nothing: quit it, or use its Sessions card.
 
-Exit status: 0 done (or already signed in); 75 refused, the app not running
-or not answering, or gave up waiting; 64 usage.
+Exit status:
+  0   done. For `reconnect` without --wait: the app took the request for
+      every cluster asked for (a sign-in, and a Duo push, is on its way) or
+      found it already signed in, or nothing had dropped; it does not mean
+      the session is up yet. With --wait: every cluster asked for is up.
+  75  not done: the app refused (all or part of it), is not running or not
+      answering, gave an answer this command does not know, a sign-in ended
+      without a session, --wait gave up, or a file could not be written
+      or read (the preferences folder missing, say).
+  64  usage.
 """
 
 import fcntl
@@ -238,6 +246,21 @@ def no_answer(outcome, unasked, unanswered):
     return EX_TEMPFAIL
 
 
+# How a requested sign-in ended (the status file's "request" report).
+PENDING = ("queued", "signing-in", "signed-in")
+ENDINGS = {
+    "declined": "the Duo push was declined",
+    "not-approved": "the Duo push was not approved",
+    "timed-out": "nobody approved the Duo push in time",
+    "password-rejected": "the saved password was rejected",
+    "password-expired": "the password has expired",
+    "jump-host-failed": "the rash sign-in failed",
+    "cancelled": "the sign-in was cancelled",
+    "failed": "the sign-in failed",
+    "not-attempted": "not tried (an earlier sign-in of this request ended without a session, or it was paused, changed or cancelled)",
+}
+
+
 # --- settings ---------------------------------------------------------------
 
 def clock(minute):
@@ -342,14 +365,15 @@ def cmd_auto_connect(args):
                 "Leeds HPC Monitor took the request but did not answer: the change may have been made. "
                 "Run %s auto-connect to see." % PROGRAM)
         if response.get("result") != "accepted":
-            complain(response.get("message", "the app refused the change"))
-            return EX_USAGE
+            complain(response.get("message") or "the app refused the change")
+            return EX_TEMPFAIL
         say(describe_settings(response.get("settings") or {}, response.get("readiness", "unknown")))
         return EX_OK
     path = preferences_path()
     if not os.path.isdir(os.path.dirname(path)):
-        complain("no preferences folder at %s: set HPC_PROJECT_ROOT to the app's checkout" % os.path.dirname(path))
-        return EX_USAGE
+        complain("no preferences folder at %s: set HPC_PROJECT_ROOT to the app's checkout; nothing was changed"
+                 % os.path.dirname(path))
+        return EX_TEMPFAIL
     preferences = read_json(path)
     if preferences is None and os.path.exists(path):
         complain("%s is not readable JSON; nothing was changed" % path)
@@ -404,16 +428,34 @@ def cmd_reconnect(args):
             "Leeds HPC Monitor did not answer; the request was taken back unread, so nothing was asked of it.",
             "Leeds HPC Monitor took the request but did not answer: a sign-in (and a Duo push) may have started. "
             "Run %s status to see." % PROGRAM)
-    message = response.get("message", "")
+    message = response.get("message") or ""
     result = response.get("result")
     if result == "refused":
         complain(message or "refused")
         return EX_TEMPFAIL
-    if message:
-        say(message)
-    if result != "accepted" or wait is None:
+    if result in ("already-up", "nothing-to-do"):
+        if message:
+            say(message)
         return EX_OK
-    targets = [name for name, verdict in (response.get("clusters") or {}).items() if verdict == "accepted"]
+    if result != "accepted":
+        complain("Leeds HPC Monitor gave an answer this command does not know (%r): %s" % (result, message))
+        return EX_TEMPFAIL
+    verdicts = response.get("clusters") or {}
+    targets = sorted(name for name, verdict in verdicts.items() if verdict == "accepted")
+    # Asked for, but neither taken nor already up (an old session that
+    # could not be checked, one signed out by you): not done.
+    left_out = sorted(name for name, verdict in verdicts.items() if verdict not in ("accepted", "already-up"))
+    if message:
+        (complain if left_out else say)(message)
+    if wait is None or not targets:
+        return EX_TEMPFAIL if left_out or not targets else EX_OK
+    code = wait_for(response["id"], targets, wait)
+    return EX_TEMPFAIL if left_out else code
+
+
+def wait_for(request_id, targets, wait):
+    """Polls the status until every target is up, every one that is not has
+    ended (how, the app's request report says), or `wait` runs out."""
     deadline = time.time() + wait
     while True:
         state, status = app_state()
@@ -421,11 +463,22 @@ def cmd_reconnect(args):
             complain("Leeds HPC Monitor stopped (or stopped answering) while waiting.")
             return EX_TEMPFAIL
         clusters = status.get("clusters") or {}
-        if all((clusters.get(name) or {}).get("live") for name in targets):
+        report = status.get("request") or {}
+        endings = (report.get("clusters") or {}) if report.get("id") == request_id else {}
+        up = [name for name in targets if (clusters.get(name) or {}).get("live")]
+        if len(up) == len(targets):
             say("Signed in: %s." % ", ".join(targets))
             return EX_OK
+        down = [name for name in targets if name not in up]
+        if endings and all(endings.get(name) not in PENDING + (None,) for name in down):
+            # It will not come up from this request: no need to wait on.
+            reasons = "; ".join("%s: %s" % (name, ENDINGS.get(endings.get(name), endings.get(name))) for name in down)
+            if up:
+                say("Signed in: %s." % ", ".join(up))
+            complain("not signed in: %s." % reasons)
+            return EX_TEMPFAIL
         if time.time() >= deadline:
-            states = "; ".join("%s: %s" % (name, (clusters.get(name) or {}).get("next") or "not signed in") for name in targets)
+            states = "; ".join("%s: %s" % (name, (clusters.get(name) or {}).get("next") or "not signed in") for name in down)
             complain("gave up after %d s waiting (%s)." % (wait, states))
             return EX_TEMPFAIL
         time.sleep(POLL)
@@ -454,14 +507,17 @@ def main(argv):
         complain("usage: hpc_session_app.py reconnect|auto-connect|status-lines ...")
         return EX_USAGE
     verb, args = argv[0], argv[1:]
-    if verb == "reconnect":
-        return cmd_reconnect(args)
-    if verb == "auto-connect":
-        return cmd_auto_connect(args)
-    if verb == "status-lines":
-        return cmd_status_lines(args)
-    complain("unknown command %s" % verb)
-    return EX_USAGE
+    commands = {"reconnect": cmd_reconnect, "auto-connect": cmd_auto_connect, "status-lines": cmd_status_lines}
+    if verb not in commands:
+        complain("unknown command %s" % verb)
+        return EX_USAGE
+    try:
+        return commands[verb](args)
+    except OSError as error:
+        # A full disk, a folder that went away: say so, without a traceback.
+        where = (" (%s)" % error.filename) if error.filename else ""
+        complain("could not do that: %s%s" % (error.strerror or error, where))
+        return EX_TEMPFAIL
 
 
 if __name__ == "__main__":

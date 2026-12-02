@@ -84,13 +84,17 @@ for the multi-cluster (AIRE + Calder) behaviour, without touching the network,
 
 - `test_hpc_session.py` — drives the real `scripts/hpc-session reconnect`,
   `auto-connect` and the auto-connect lines of `status` against a fake app (a
-  thread that writes the status file and answers requests in a temporary
-  `HPC_APP_STATE_DIR`), with a temporary `HPC_PROJECT_ROOT` and a fake `ssh`
-  first on PATH that must never run: exit codes (0, 64, 75), `--wait`, a
-  stale or missing app, a request the app does not answer (withdrawn),
-  settings through the app or, with the app not running, written atomically
-  to `preferences.json` with every other key and the file mode kept. About
-  12 s.
+  thread that holds the app's lock under a temporary `HOME`, writes the
+  status file and answers requests in a temporary `HPC_APP_STATE_DIR`), with
+  a temporary `HPC_PROJECT_ROOT` and a fake `ssh` first on PATH that must
+  never run: exit codes (0, 64, 75; a partial or unknown answer is not 0),
+  `--wait` (stopping as soon as the sign-in ended), an app that runs but
+  does not answer (the lock held, no fresh status), a stale or missing app,
+  a request the app does not read (taken back) or reads without answering,
+  the command's wait against the app's deadline, settings through the app
+  or, with the app not running, written atomically to `preferences.json`
+  with every other key and the file mode kept (away mode bringing sharing),
+  and a write that fails without a traceback. About 20 s.
 
 ## Running
 

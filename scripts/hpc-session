@@ -23,7 +23,8 @@
 #                                           it when you are asked to, never just
 #                                           because an ssh failed. --wait waits up
 #                                           to S seconds (default 600) for the
-#                                           session to come up
+#                                           session to come up, and stops as soon
+#                                           as its sign-in ended without one
 #   hpc-session auto-connect [on|off | away on|off | quiet HH:MM HH:MM |
 #                             quiet off | retry MINUTES]
 #                                           show or change "Sign in again after a
@@ -43,9 +44,11 @@
 # Exit status: run passes the remote command's status through; 75
 # (EX_TEMPFAIL) means the session is down or dropped — sign in again from
 # Leeds HPC Monitor (Connect, one Duo approval) and retry — or, for
-# reconnect, that the app refused, is not running, or the session did not
-# come up in time; 64 is a usage error; 255 is an ssh failure with the
-# session still up.
+# reconnect and auto-connect, that it was not done: refused (all or part of
+# it), the app not running or not answering, a sign-in that ended without a
+# session, or --wait giving up. reconnect's 0 without --wait means the app
+# took the request (a push is on its way), not that the session is up; 64
+# is a usage error; 255 is an ssh failure with the session still up.
 emulate -L zsh
 setopt no_unset pipe_fail
 

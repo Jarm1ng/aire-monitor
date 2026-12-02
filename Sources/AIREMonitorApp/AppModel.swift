@@ -265,6 +265,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     private var lastRunAt: Date?
     /// Set while a requested sign-in's helper runs (`AutoConnectState.requestedSignInSince`).
     private var requestedSignInSince: Date?
+    /// The last accepted request and how each of its sign-ins went, for
+    /// `hpc-session reconnect --wait` (in the status file).
+    private var requestReport: AppStateChannel.Status.RequestReport?
     /// Whether the Mac is fully awake: false from "will sleep" until the
     /// full wake. A dark wake (Power Nap) posts no wake, so nothing
     /// automatic starts in one.
@@ -1023,6 +1026,14 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         let automatic = origin == .automatic
         // Nobody may be watching: no master that still answers is closed.
         let unattended = automatic || origin.isRequested
+        // A request's clusters that never got their turn say so.
+        defer {
+            if origin.isRequested {
+                for id in ids {
+                    reportRequested(id, "not-attempted", onlyIfPending: true)
+                }
+            }
+        }
         // Whatever happened, look again: the next retry, the budget, quiet
         // hours.
         defer {
@@ -1126,6 +1137,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
                     return
                 }
             }
+            if origin.isRequested {
+                reportRequested(id, "signing-in")
+            }
             let outcome = await session.performLogin(
                 password: loginPassword,
                 configuration: configuration,
@@ -1155,6 +1169,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             }
             if automatic {
                 sleptDuringAutomaticAttempt = false
+            }
+            if origin.isRequested {
+                reportRequested(id, Self.requestReportWord(outcome, duo: duo))
             }
             switch origin {
             case .requested:
@@ -2764,7 +2781,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             armed: readiness.isArmed,
             readiness: readiness.text,
             line: line,
-            clusters: clusters
+            clusters: clusters,
+            request: requestReport
         )
     }
 
@@ -2925,12 +2943,53 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         for id in queued {
             verdicts[id.rawValue] = "accepted"
         }
+        requestReport = AppStateChannel.Status.RequestReport(
+            id: request.id,
+            clusters: Dictionary(uniqueKeysWithValues: queued.map { ($0.rawValue, "queued") })
+        )
         let names = queued.compactMap { session(for: $0)?.displayName }
         let message = "Signing in to \(names.joined(separator: " and ")): approve the Duo push on your phone."
             + (alreadyText.isEmpty ? "" : " " + alreadyText)
         Log.sharing.info("hpc-session reconnect accepted: \(names.joined(separator: ", "), privacy: .public)")
         publishAutoConnectStatus()
         return AppStateChannel.Response(id: request.id, result: .accepted, message: message, clusters: verdicts)
+    }
+
+    /// Records how a requested sign-in of `id` stands, for the status file.
+    /// `onlyIfPending`: only while it is still queued or signing in.
+    private func reportRequested(_ id: ClusterID, _ state: String, onlyIfPending: Bool = false) {
+        guard let current = requestReport?.clusters[id.rawValue] else {
+            return
+        }
+        if onlyIfPending, current != "queued", current != "signing-in" {
+            return
+        }
+        requestReport?.clusters[id.rawValue] = state
+        publishAutoConnectStatus()
+    }
+
+    /// How a requested sign-in ended, in the status file's words.
+    static func requestReportWord(_ outcome: LoginOutcome, duo: DuoPush) -> String {
+        switch outcome {
+        case .succeeded:
+            return "signed-in"
+        case .passwordRejected:
+            return "password-rejected"
+        case .passwordExpired:
+            return "password-expired"
+        case .jumpHostFailed:
+            return "jump-host-failed"
+        case .timedOut:
+            return "timed-out"
+        case .duoNotApproved:
+            return duo == .declined ? "declined" : "not-approved"
+        case .cancelled:
+            return "cancelled"
+        case .failed:
+            return "failed"
+        case .skipped:
+            return "not-attempted"
+        }
     }
 
     /// Why a request may not sign `session` in, or nil: it signs in again

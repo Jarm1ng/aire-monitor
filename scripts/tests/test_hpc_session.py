@@ -46,6 +46,8 @@ class FakeApp:
         self.live = dict(live or {"aire": True, "calder": False})
         self.stale = stale
         self.answers = answers
+        # The app's report on the last accepted request ({id, clusters}).
+        self.report = None
         self.requests = []
         self.request_modes = []
         self._stop = threading.Event()
@@ -68,6 +70,7 @@ class FakeApp:
                        "cli": "signed in" if up else "Duo push not answered, next try 14:35"}
                 for name, up in self.live.items()
             },
+            "request": self.report,
         }
 
     def write_status(self):
@@ -315,6 +318,43 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertIn("gave up", result.stderr)
         self.assertIn("Duo push not answered", result.stderr)
 
+    def test_reconnect_wait_stops_as_soon_as_the_sign_in_ended(self):
+        answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
+            def declined():
+                while not app.requests:
+                    time.sleep(0.05)
+                app.report = {"id": app.requests[0]["id"], "clusters": {"calder": "declined"}}
+            threading.Thread(target=declined, daemon=True).start()
+            started = time.time()
+            result = self.run_cli("reconnect", "calder", "--wait=60")
+        self.assertEqual(result.returncode, 75)
+        self.assertLess(time.time() - started, 20, "it stopped at the decline, not at the deadline")
+        self.assertIn("the Duo push was declined", result.stderr)
+
+    def test_reconnect_wait_ignores_another_requests_report(self):
+        answer = lambda request: {"result": "accepted", "message": "Signing in to Calder.", "clusters": {"calder": "accepted"}}
+        with FakeApp(self.state, lock=self.lock, answer=answer) as app:
+            app.report = {"id": "an-earlier-request", "clusters": {"calder": "declined"}}
+            result = self.run_cli("reconnect", "calder", "--wait=1")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("gave up", result.stderr)
+
+    def test_reconnect_partly_taken_is_not_done(self):
+        answer = lambda request: {"result": "accepted",
+                                  "message": "Signing in to AIRE. The old Calder session could not be checked.",
+                                  "clusters": {"aire": "accepted", "calder": "unchecked"}}
+        with FakeApp(self.state, lock=self.lock, answer=answer):
+            result = self.run_cli("reconnect")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("could not be checked", result.stderr)
+
+    def test_reconnect_unknown_answer_is_not_done(self):
+        with FakeApp(self.state, lock=self.lock, answer=lambda request: {"result": "perhaps", "message": "?"}):
+            result = self.run_cli("reconnect", "calder")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("does not know", result.stderr)
+
     def test_reconnect_usage(self):
         for args in (["reconnect", "rash"], ["reconnect", "--wait=soon"], ["reconnect", "../aire"]):
             result = self.run_cli(*args)
@@ -416,6 +456,30 @@ class HpcSessionAppTests(unittest.TestCase):
         self.assertIn("Try again after:            60 min", result.stdout)
         self.assertIn("Armed:                      armed", result.stdout)
         self.assertEqual(self.prefs_text(), before, "the running app saves; the command never edits under it")
+
+    def test_auto_connect_refused_by_the_app_is_not_done(self):
+        answer = lambda request: {"result": "refused", "message": "Quiet hours are minutes 0 to 1439."}
+        with FakeApp(self.state, lock=self.lock, answer=answer):
+            result = self.run_cli("auto-connect", "retry", "60")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("Quiet hours", result.stderr)
+
+    def test_auto_connect_without_a_preferences_folder_is_not_done(self):
+        shutil.rmtree(os.path.join(self.root, ".runtime"))
+        result = self.run_cli("auto-connect", "on")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn("no preferences folder", result.stderr)
+
+    def test_a_file_that_cannot_be_written_is_said_plainly(self):
+        runtime = os.path.join(self.root, ".runtime")
+        os.chmod(runtime, 0o500)
+        try:
+            result = self.run_cli("auto-connect", "on")
+        finally:
+            os.chmod(runtime, 0o700)
+        self.assertEqual(result.returncode, 75)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("could not do that", result.stderr)
 
     def test_auto_connect_app_not_answering_changes_nothing(self):
         with open(self.prefs_path(), "w") as fh:
