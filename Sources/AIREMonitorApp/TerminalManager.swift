@@ -310,7 +310,7 @@ final class TerminalSession: ObservableObject, Identifiable {
                     systemImage: "bolt.horizontal.circle",
                     actionTitle: "Retry",
                     help: "No live SSH session for \(clusterName) was found, so ssh was not started. "
-                        + "Use Connect for \(clusterName) in the sidebar, then Retry."
+                        + "Use Connect to sign in to \(clusterName), then Retry."
                 )
             case .exited(.code(0)?):
                 return TerminalStatusPresentation(
@@ -483,7 +483,7 @@ final class TerminalSession: ObservableObject, Identifiable {
                 let name = self.clusterName
                 self.terminalView.feed(
                     text: "\u{1b}[31m\(name) SSH session is not running — "
-                        + "use Connect for \(name) in the sidebar first.\u{1b}[0m\r\n"
+                        + "use Connect to sign in to \(name) first.\u{1b}[0m\r\n"
                 )
                 self.status = .sessionUnavailable
             }

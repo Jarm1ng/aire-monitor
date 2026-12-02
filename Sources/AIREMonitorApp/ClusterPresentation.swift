@@ -3,7 +3,7 @@ import SwiftUI
 
 /// How one cluster should be presented right now: a single mapping from the
 /// session's flags to a phase, wording and the one primary action, shared by
-/// the hero, sidebar row, overview card and menu bar so they can never
+/// the empty state, sidebar row, overview card and menu bar so they can never
 /// disagree (e.g. one offering Connect while another says "checking").
 struct ClusterPresentation: Equatable {
     enum Phase: Equatable {

@@ -29,7 +29,7 @@ enum NotificationAuthorization: Equatable, Sendable {
         }
     }
 
-    /// Sidebar wording.
+    /// Settings wording.
     var summary: String {
         switch self {
         case .unsupported:
@@ -280,7 +280,7 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
         }
     }
 
-    /// The sidebar's permission button.
+    /// The Notifications settings' permission button.
     func performPermissionAction() {
         switch authorization.permissionAction {
         case .request:
@@ -490,7 +490,7 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
         if needsKeychain {
             body = "Allow Now, then choose Always Allow when macOS asks, so the saved password can be read with nobody at the Mac."
         } else {
-            body = "Until then a dropped session waits for you. Fix it in the Sessions card of Leeds HPC Monitor."
+            body = "Until then a dropped session waits for you. Fix it in Settings > Sessions of Leeds HPC Monitor."
         }
         return LocalNotification(
             title: "Auto-connect is not ready",
@@ -503,7 +503,7 @@ final class JobNotificationService: NSObject, UNUserNotificationCenterDelegate, 
     }
 
     /// The drop alert: what ended, and the real next step — the same
-    /// phrase the Sessions card and the menu show (`ReconnectNext`).
+    /// phrase the session bar and the menu show (`ReconnectNext`).
     nonisolated static func sessionDroppedNotification(
         cluster: ClusterProfile,
         lasted: TimeInterval?,

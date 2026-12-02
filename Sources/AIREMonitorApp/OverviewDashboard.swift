@@ -23,7 +23,7 @@ struct OverviewDashboard: View {
     /// stay within reach and a long array-job backlog does not cost
     /// hundreds of rows on every 10-second refresh.
     @State private var showAllJobs = false
-    @State private var confirmation: SessionActionConfirmation?
+    @Environment(\.signInFlow) private var signInFlow
 
     static let collapsedJobLimit = 8
 
@@ -34,8 +34,6 @@ struct OverviewDashboard: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-                header(digest)
-
                 if !digest.attention.isEmpty {
                     OverviewAttentionPanel(lines: digest.attention, onOpen: openCluster)
                         .transition(AppMotion.slide(.top))
@@ -48,58 +46,46 @@ struct OverviewDashboard: View {
                         ClusterOverviewCard(
                             model: model,
                             session: session,
-                            onConnect: { confirmation = model.signInOrConfirm([session.id]) }
+                            onConnect: { signInFlow?.connect([session.id]) }
                         )
                     }
                 }
             }
             .padding(Spacing.pageMargin)
         }
-        .animation(AppMotion.ease, value: digest.reporting.count)
-        .animation(AppMotion.ease, value: digest.attention.count)
-        .animation(AppMotion.ease, value: showAllJobs)
-        .sessionActionConfirmation($confirmation, model: model)
-    }
-
-    // MARK: Header
-
-    private func header(_ digest: OverviewDigest) -> some View {
-        // The subtitle carries relative ages ("updated 12 s ago"); the
-        // timeline keeps them ticking between refreshes, and while every
-        // cluster is paused or offline, when nothing else repaints the page.
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            PageHeader(
-                title: "Overview",
-                subtitle: digest.summary(now: context.date),
-                systemImage: "rectangle.3.group"
-            ) {
+        .navigationTitle("Overview")
+        .background {
+            // The subtitle carries relative ages ("updated 12 s ago"); the
+            // timeline keeps them ticking between refreshes, and while every
+            // cluster is paused or offline, when nothing else repaints.
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Color.clear
+                    .navigationSubtitle(digest.summary(now: context.date))
+            }
+            .accessibilityHidden(true)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
                 refreshAllButton
             }
         }
+        .animation(AppMotion.ease, value: digest.reporting.count)
+        .animation(AppMotion.ease, value: digest.attention.count)
+        .animation(AppMotion.ease, value: showAllJobs)
     }
+
+    // MARK: Toolbar
 
     private var refreshAllButton: some View {
         Button {
             model.refreshAll()
         } label: {
-            HStack(spacing: Spacing.iconToLabel) {
-                if model.isAnyRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                }
-                Text("Refresh all")
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+            Label(model.isAnyRefreshing ? "Refreshing" : "Refresh all", systemImage: "arrow.clockwise")
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
         // Only clusters that can be refreshed: a never-signed-in cluster
         // would just paint "control master is not running" in red.
         .disabled(!model.enabledSessions.contains { $0.presentation.allowsRefresh })
-        .keyboardShortcut("r", modifiers: .command)
+        // ⌘R is View > Refresh All, which does the same.
         .help("Refresh every connected cluster now (⌘R)")
     }
 
@@ -311,7 +297,7 @@ struct ClusterOverviewCard: View {
         .accessibilityLabel("\(session.displayName) cluster")
     }
 
-    /// The login host the session actually uses: a blank Advanced field
+    /// The login host the session actually uses: a blank host field in Settings
     /// falls back to the profile default, exactly like `settings`.
     private var hostname: String {
         let trimmed = session.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -453,7 +439,7 @@ struct ClusterOverviewCard: View {
                     Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Sign in to \(name) with the account in the sidebar")
+                .help("Sign in to \(name)")
             }
         }
     }
@@ -504,7 +490,7 @@ struct ClusterOverviewCard: View {
                 Label("Connect", systemImage: "person.crop.circle.badge.checkmark")
             }
             .buttonStyle(.borderedProminent)
-            .help("Sign in to \(session.displayName) with the account in the sidebar")
+            .help("Sign in to \(session.displayName)")
         case .resume:
             Button {
                 session.togglePause()
@@ -1386,7 +1372,7 @@ private struct OverviewJobRowButton<Content: View>: View {
             content
                 .background(
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                        .fill(isHovered ? AppColor.hoverFill : Color.clear)
+                        .fill(isHovered ? AppColor.hoverFill : SurfaceFill.clear)
                 )
                 .contentShape(Rectangle())
         }

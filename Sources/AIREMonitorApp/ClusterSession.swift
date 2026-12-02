@@ -115,6 +115,10 @@ final class ClusterDashboardState: ObservableObject {
     @Published var partitionsShowDetails = false
     @Published var nodesFilter: NodeFilter = .all
     @Published var nodesShowDetails = false
+    /// The Files tab's New Folder sheet and Upload file importer, opened
+    /// from the tab row's actions as well as from inside the page.
+    @Published var filesNewFolderPresented = false
+    @Published var filesUploadPresented = false
 }
 
 /// The most recent failed refresh, kept until the next success. Set on every
@@ -170,7 +174,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         }
     }
 
-    /// Login host as typed under Advanced; defaults to the profile's. Takes
+    /// Login host as typed in Settings > Account (Advanced); defaults to the profile's. Takes
     /// effect at the next sign-in, never on the live session (see
     /// `activeConnection`).
     @Published var hostname: String
@@ -2036,7 +2040,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         set(\.statusMessage, isPaused ? pausedStatusText : summary)
         set(\.schedulerIssue, nil)
         if showsErrors {
-            set(\.errorMessage, "\(summary). Check \"Project root\" under Advanced — it must be your checkout of this repository.\n\n\(error.localizedDescription)")
+            set(\.errorMessage, "\(summary). Check Project root in Settings > General, under Advanced: it must be your checkout of this repository.\n\n\(error.localizedDescription)")
         }
     }
 

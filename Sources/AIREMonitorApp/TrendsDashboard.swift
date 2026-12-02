@@ -37,14 +37,6 @@ struct TrendsDashboard: View {
         let slice = timeline.slice(window)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            PageHeader(
-                title: "Trends",
-                subtitle: "Workload, GPU pressure, node health and storage drift on \(profile.displayName)",
-                systemImage: "chart.xyaxis.line"
-            ) {
-                TrendWindowPicker(window: $window)
-            }
-
             if timeline.points.count < 2 {
                 EmptyVisual(
                     title: "Building trend history",

@@ -1324,7 +1324,7 @@ struct MonitorService: Sendable {
             prefix = """
             SSH could not resolve one of the hostnames.
 
-            Check the \(clusterName) host and, on the rash route, the jump host in Advanced.
+            Check the \(clusterName) host and, on the rash route, the jump host in Settings > Account, under Advanced.
             """
         } else if lower.contains("no such file or directory") && lower.contains("ssh-askpass") {
             prefix = """

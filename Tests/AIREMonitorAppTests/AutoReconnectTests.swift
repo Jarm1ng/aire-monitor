@@ -1409,7 +1409,7 @@ struct AutoReconnectTransitionTests {
     }
 }
 
-// The Sessions card's wording helpers are statics of SwiftUI views, so
+// The session settings' wording helpers (SessionsSettingsText) are statics, so
 // main-actor isolated.
 @MainActor
 @Suite("Automatic sign-in wording")
@@ -1452,11 +1452,12 @@ struct AutoReconnectWordingTests {
         #expect(ReconnectNext.quietHoursUntil(at(2026, 12, 3, 8, 0)).text(now: now, calendar: londonEnGB) != "signs in again at 08:00 (quiet hours)")
     }
 
-    @Test("The card, the menu and a drop found at launch say the same thing")
+    @Test("The session bar, the menu and a drop found at launch say the same thing")
     func notes() {
         let drop = SessionDrop(at: at(2026, 12, 1, 13, 5), lasted: 3 * 3600 + 600)
         let note = SessionDropNote.make(drop: drop, next: .nextTry(at(2026, 12, 1, 14, 35), .pushUnanswered), now: now, calendar: londonEnGB)
-        #expect(note.cardText.hasSuffix("after 3 h 10 min · Duo push not answered, next try 14:35"))
+        #expect(note.barText == "dropped \(note.when) · Duo push not answered, next try 14:35")
+        #expect(note.lasted == "3 h 10 min")
         #expect(note.menuText == "Lasted 3 h 10 min · Duo push not answered, next try 14:35")
         let launch = SessionDropNote.make(drop: SessionDrop(at: now, lasted: nil, whileAppClosed: true), next: .signingInAgain, now: now)
         #expect(launch.when.hasPrefix("before "))
@@ -1481,25 +1482,25 @@ struct AutoReconnectWordingTests {
 
     @Test("The card's footnote names the VPN limit on the direct route only")
     func footnotes() {
-        let direct = SessionsCard.reconnectFootnote(reconnectAutomatically: true, awayModeOn: true, passwordUsable: true, route: .directVPN)
+        let direct = SessionsSettingsText.reconnectFootnote(reconnectAutomatically: true, awayModeOn: true, passwordUsable: true, route: .directVPN)
         #expect(direct.contains("cannot sign in again once the VPN has expired; the rash route can"))
-        let rash = SessionsCard.reconnectFootnote(reconnectAutomatically: true, awayModeOn: true, passwordUsable: true, route: .rashJump)
+        let rash = SessionsSettingsText.reconnectFootnote(reconnectAutomatically: true, awayModeOn: true, passwordUsable: true, route: .rashJump)
         #expect(!rash.contains("VPN"))
-        #expect(SessionsCard.reconnectFootnote(reconnectAutomatically: true, awayModeOn: false, passwordUsable: true, route: .directVPN)
+        #expect(SessionsSettingsText.reconnectFootnote(reconnectAutomatically: true, awayModeOn: false, passwordUsable: true, route: .directVPN)
             == "Uses the saved password while you're at the Mac; approve the Duo push on your phone.")
-        #expect(SessionsCard.reconnectFootnote(reconnectAutomatically: false, awayModeOn: false, passwordUsable: true, route: .directVPN)
+        #expect(SessionsSettingsText.reconnectFootnote(reconnectAutomatically: false, awayModeOn: false, passwordUsable: true, route: .directVPN)
             == "A dropped session waits for you to press Connect.")
-        #expect(SessionsCard.awayHelp.contains("The direct route cannot sign in again once the VPN has expired; the rash route can."))
+        #expect(SessionsSettingsText.awayHelp.contains("The direct route cannot sign in again once the VPN has expired; the rash route can."))
     }
 
     @Test("The budget line says what holds pushes back")
     func budgetNote() {
         var budget = PushBudget()
-        #expect(SessionsCard.budgetNote(budget, now: now) == nil)
+        #expect(SessionsSettingsText.budgetNote(budget, now: now) == nil)
         budget.pushUnanswered(at: now)
-        #expect(SessionsCard.budgetNote(budget, now: now)?.hasPrefix("1 Duo push went unanswered: no automatic push before ") == true)
+        #expect(SessionsSettingsText.budgetNote(budget, now: now)?.hasPrefix("1 Duo push went unanswered: no automatic push before ") == true)
         budget.stop(.declined)
-        #expect(SessionsCard.budgetNote(budget, now: now) == "Automatic sign-in waits for you: a Duo push was declined. Signing in yourself starts it again.")
+        #expect(SessionsSettingsText.budgetNote(budget, now: now) == "Automatic sign-in waits for you: a Duo push was declined. Signing in yourself starts it again.")
     }
 
     @Test("Quiet-hours captions")
@@ -2637,12 +2638,12 @@ struct AutoReconnectAwayExtrasTests {
         #expect(checking.text == "Away sign-in on · quiet hours 00:00–08:00", "a check still running is no warning")
     }
 
-    @Test("The Sessions card's budget line follows R")
+    @Test("The session settings' budget line follows R")
     @MainActor
     func budgetNoteWithR() {
         var budget = PushBudget()
         budget.pushUnanswered(at: t0)
-        let note = SessionsCard.budgetNote(budget, retryWait: 5 * 60, now: t0, calendar: londonEnGB)
+        let note = SessionsSettingsText.budgetNote(budget, retryWait: 5 * 60, now: t0, calendar: londonEnGB)
         #expect(note == "1 Duo push went unanswered: no automatic push before 10:05.")
     }
 }

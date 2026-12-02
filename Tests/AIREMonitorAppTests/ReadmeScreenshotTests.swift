@@ -21,7 +21,7 @@ import Testing
 struct ReadmeScreenshotTests {
     private let outputDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HPC_RENDER_README"] ?? "/tmp")
     private static let window = CGSize(width: 1440, height: 900)
-    private static let sidebarWidth: CGFloat = 340
+    private static let sidebarWidth: CGFloat = ContentView.sidebarIdealWidth
     /// Transparent margin around a drawn window, room for its shadow.
     private static let margin: CGFloat = 36
 
@@ -77,13 +77,12 @@ struct ReadmeScreenshotTests {
                 )
             }
 
-            // The sidebar's Sessions card and the menu bar dropdown, each at
+            // The sidebar's session bar and the menu bar dropdown, each at
             // its natural height.
-            let sessions = SessionsCard(model: model, confirmation: .constant(nil))
-                .frame(width: 360)
-                .padding(14)
+            let sessions = SessionBar(model: model)
+                .frame(width: Self.sidebarWidth)
                 .background(Self.sidebarFill(scheme))
-            try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(sessions, width: 388), name: "sessions-\(suffix)") {
+            try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(sessions, width: Self.sidebarWidth), name: "sessions-\(suffix)") {
                 sessions
             }
             // The menu bar's menu, drawn by the offscreen stand-in (an
@@ -331,7 +330,7 @@ struct ReadmeScreenshotTests {
             .frame(height: 30)
             .background(Self.sidebarFill(scheme))
             HStack(spacing: 0) {
-                ConnectionSidebar(model: model)
+                AppSidebar(model: model)
                     .frame(width: Self.sidebarWidth)
                     .background(Self.sidebarFill(scheme))
                 Rectangle()

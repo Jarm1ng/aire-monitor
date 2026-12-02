@@ -38,14 +38,6 @@ struct JobsDashboard: View {
         let summary = JobQueueSummary(rows: rows)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            PageHeader(
-                title: "Job Activity",
-                subtitle: "Your Slurm jobs on \(profile.displayName)",
-                systemImage: "waveform.path.ecg.rectangle"
-            ) {
-                DetailsToggleButton(showDetails: $showDetails)
-            }
-
             HStack(alignment: .top, spacing: Spacing.group) {
                 MetricView(title: "Running", value: "\(summary.running)", subtitle: summary.runningSubtitle, systemImage: "play.fill", tone: StatusTone.normal.color)
                 MetricView(title: "Pending", value: "\(summary.pending)", subtitle: summary.pendingSubtitle, systemImage: "clock.fill", tone: StatusTone.warning.color, help: summary.pendingHelp)
@@ -136,10 +128,10 @@ struct JobsDashboard: View {
         .onAppear {
             noteSelectionSeen(in: jobs)
         }
-        .onChange(of: selectedJob?.jobId) { _ in
+        .onChange(of: selectedJob?.jobId) {
             noteSelectionSeen(in: jobs)
         }
-        .onChange(of: jobs) { newJobs in
+        .onChange(of: jobs) { _, newJobs in
             syncSelection(with: newJobs)
         }
     }

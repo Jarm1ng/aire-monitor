@@ -36,64 +36,6 @@ struct SectionHeader: View {
     }
 }
 
-/// The card at the top of every tab: icon, title, subtitle and the tab's
-/// own controls. The icon is the symbol alone, hierarchical, in the
-/// secondary colour: a page is never tinted by its topic.
-///
-/// Sized for the narrowest detail column (`ContentView.minimumDetailSize`):
-/// the trailing controls keep their ideal width, so an action label never
-/// truncates to "New Fol…"; the title block takes what is left — at least
-/// 160 pt, and before the spacer — with a one-line title and a subtitle
-/// that wraps to a second line before it truncates.
-struct PageHeader<Trailing: View>: View {
-    let title: String
-    let subtitle: String
-    let systemImage: String
-    let trailing: Trailing
-
-    init(
-        title: String,
-        subtitle: String,
-        systemImage: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.systemImage = systemImage
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: Spacing.group) {
-            Image(systemName: systemImage)
-                .font(AppSymbol.placeholder)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(AppColor.textSecondary)
-                .frame(width: 44, height: 44)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: Spacing.tight) {
-                Text(title)
-                    .font(AppFont.sectionTitle)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-            }
-            .frame(minWidth: 160, alignment: .leading)
-            .layoutPriority(1)
-            .help(subtitle)
-
-            Spacer(minLength: Spacing.group)
-            trailing
-                .fixedSize()
-        }
-        .groupSurface(padding: Spacing.group)
-    }
-}
-
 // MARK: - Chips and badges
 
 /// Label-and-value chip, neutral: the label in the secondary colour, the
@@ -169,7 +111,7 @@ struct StalenessBadge: View {
     @MainActor
     private func ageColor(reference: Date) -> Color {
         guard let collected = SlurmTimestamp.parse(collectedAt) else {
-            return .secondary
+            return AppColor.textSecondary
         }
         let age = reference.timeIntervalSince(collected)
         if age < 60 {

@@ -23,7 +23,7 @@
 #    'SwiftUIMacros' not found". The same Command Line Tools still carry the
 #    macOS 26.5 SDK, whose @State is the plain property wrapper, so
 #    hpc_swiftpm_select_sdk builds against the newest SDK that works. The
-#    deployment target (macOS 13) does not change.
+#    deployment target (macOS 14) does not change.
 
 # `swift build --help`, unwrapped: ArgumentParser wraps the help to COLUMNS,
 # and a narrow terminal would split the phrases matched below. The text goes

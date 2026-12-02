@@ -36,13 +36,12 @@ struct NodesDashboard: View {
         let coverage = NodeMetricCoverage(nodes: nodes)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-            PageHeader(
-                title: "\(profile.displayName) nodes",
-                subtitle: headerSubtitle(grouping),
-                systemImage: "server.rack"
-            ) {
-                DetailsToggleButton(showDetails: $showDetails)
-            }
+            Text(headerSubtitle(grouping))
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(headerSubtitle(grouping))
 
             // One group needs no filter: "All" and it would be the same view.
             // The filter sits on its own row rather than in the header: AIRE
@@ -70,7 +69,7 @@ struct NodesDashboard: View {
             }
         }
         .animation(AppMotion.ease, value: showDetails)
-        .onChange(of: grouping.availableFilters) { newFilters in
+        .onChange(of: grouping.availableFilters) { _, newFilters in
             // A refresh can empty the group the user selected (e.g. the last
             // unclassified node disappears while "Other" is active); clamp
             // back to All so the Picker never holds a value with no segment.
@@ -540,7 +539,7 @@ enum GPUSlotPalette {
     static let allocated = AppColor.inUse.opacity(Opacity.solid)
     static let stranded = AppColor.stranded
     static let unavailable = AppColor.unavailable.opacity(Opacity.partial)
-    static let unknown = AppColor.track
+    static let unknown = Color.primary.opacity(Opacity.track)
 
     static let idleName = "green"
     static let partlyUsedName = "light cyan"

@@ -82,13 +82,13 @@ source "$ROOT_DIR/scripts/launch_env.sh"
 # revision goes into HPCSourceRevision instead.
 MARKETING_VERSION_FALLBACK="0.2.0"
 # Keep in step with `platforms:` in Package.swift.
-MINIMUM_SYSTEM_VERSION="13.0"
+MINIMUM_SYSTEM_VERSION="14.0"
 # Code-signing certificate picked up automatically when present (see
 # sign_bundle). Picked up by name rather than through an environment variable
 # because the app and the widget run these scripts from a GUI process, which
 # never sees variables exported in a shell profile.
 DEFAULT_SIGNING_IDENTITY="Leeds HPC Monitor Local"
-# Copied into Contents/Resources of every bundle: the emblem (sidebar, widget
+# Copied into Contents/Resources of every bundle: the emblem (the widget's
 # header) and the app icon. Both bundles carry the neutral Leeds HPC artwork.
 BUNDLE_RESOURCES=(LeedsHPCMark.png LeedsHPCMonitor.icns)
 ICON_NAME="LeedsHPCMonitor"
@@ -487,7 +487,7 @@ PLIST
 
 # Assembles PRODUCT into a staging directory next to its destination, signs
 # and verifies it, and only then swaps it in, so a failed step never leaves a
-# half-built bundle behind for the Widget buttons to open.
+# half-built bundle behind for Open Desktop Widget to open.
 install_bundle() {
     local product="$1" bundle stamp staging staged resource
     load_product "$product"
@@ -586,8 +586,8 @@ if [[ ! -d "$RUNTIME_DIR" ]]; then
     (umask 077 && mkdir -p "$RUNTIME_DIR")
 fi
 
-# One build of this checkout at a time: a second launcher (a double-clicked
-# Widget button, or run_macos_app.sh while the widget builds) waits here
+# One build of this checkout at a time: a second launcher (Open Desktop
+# Widget clicked twice, or run_macos_app.sh while the widget builds) waits here
 # rather than racing on the bundles. lockf holds the lock for this process
 # only; the apps it opens do not inherit it.
 if [[ -z "${HPC_BUILD_BUNDLE_LOCKED:-}" && -x /usr/bin/lockf ]]; then

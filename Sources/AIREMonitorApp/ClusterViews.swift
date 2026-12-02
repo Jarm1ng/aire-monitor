@@ -21,22 +21,13 @@ struct ClusterBadge: View {
     }
 }
 
-/// Compact "● Live" label for a cluster's connection state.
-///
-/// Prefer `init(presentation:)`: it shows the shared `ClusterPresentation`
-/// wording ("Checking", "Loading"), so the pill agrees with the hero, the
-/// sidebar row and the overview card. `init(state:)` remains for surfaces
-/// that only have the coarse `ClusterConnectionState`.
+/// Compact "● Live" label for a cluster's connection state, in the shared
+/// `ClusterPresentation` wording ("Checking", "Loading"), so the pill
+/// agrees with the empty states, the sidebar row and the overview card.
 struct ConnectionStatePill: View {
     private let label: String
     private let tint: Color
     private let isBusy: Bool
-
-    init(state: ClusterConnectionState) {
-        label = state.label
-        tint = state.color
-        isBusy = state.isBusy
-    }
 
     init(presentation: ClusterPresentation) {
         label = presentation.title
@@ -402,6 +393,17 @@ extension View {
     /// route picker route through this, so none of them can end a live
     /// session, a terminal or a transfer silently.
     func sessionActionConfirmation(_ pending: Binding<SessionActionConfirmation?>, model: AppModel) -> some View {
+        sessionActionConfirmation(pending, perform: { model.perform($0) })
+    }
+
+    /// The same dialog with the confirm and cancel actions given: the main
+    /// window's `SignInFlow`, which asks for a password first when a
+    /// confirmed Reconnect or Renew has none to send.
+    func sessionActionConfirmation(
+        _ pending: Binding<SessionActionConfirmation?>,
+        perform: @escaping (SessionActionConfirmation) -> Void,
+        cancel: @escaping () -> Void = {}
+    ) -> some View {
         confirmationDialog(
             pending.wrappedValue?.title ?? "",
             isPresented: Binding(
@@ -412,60 +414,96 @@ extension View {
             presenting: pending.wrappedValue
         ) { confirmation in
             Button(confirmation.confirmTitle, role: .destructive) {
-                model.perform(confirmation)
+                pending.wrappedValue = nil
+                perform(confirmation)
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {
+                pending.wrappedValue = nil
+                cancel()
+            }
         } message: { confirmation in
             Text(confirmation.message)
         }
     }
 }
 
-/// The cluster's secondary session actions (pause, reconnect, disconnect,
-/// turn off) in one "⋯" menu, so the dashboard header can offer them
-/// without a row of buttons. Destructive ones go through the confirmation.
-struct ClusterSessionMenu: View {
+/// A cluster's session actions as menu items: Connect or Turn On first
+/// when they apply (the sidebar row's context menu), then Pause / Resume,
+/// Reconnect…, Disconnect… and Turn Off. The toolbar's "⋯" menu and the
+/// sidebar row show the same items; destructive ones ask first, through
+/// the window's `SignInFlow`.
+struct ClusterSessionActions: View {
     let model: AppModel
     @ObservedObject var session: ClusterSession
-    @Binding var confirmation: SessionActionConfirmation?
+    var includesPrimary = false
+
+    @Environment(\.signInFlow) private var signInFlow
 
     var body: some View {
         let name = session.displayName
         let isSigningIn = session.isLoggingIn || session.isLoginQueued
+        if includesPrimary {
+            switch session.presentation.primaryAction {
+            case .connect?:
+                Button("Connect to \(name)") {
+                    signInFlow?.connect([session.id])
+                }
+                Divider()
+            case .turnOn?:
+                Button("Turn On \(name) Monitoring") {
+                    session.isEnabled = true
+                }
+                .disabled(model.isAnyLoginActive)
+                Divider()
+            case .resume?, nil:
+                EmptyView()
+            }
+        }
+
+        Button {
+            session.togglePause()
+        } label: {
+            Label(session.isPaused ? "Resume Monitoring" : "Pause Monitoring", systemImage: session.isPaused ? "play.fill" : "pause.fill")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+
+        Divider()
+
+        Button {
+            signInFlow?.confirm(model.reconnectConfirmation([session.id]))
+        } label: {
+            Label("Reconnect \(name)…", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+        .help("Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)")
+
+        Button {
+            signInFlow?.confirm(model.disconnectOrConfirm(session.id))
+        } label: {
+            Label("Disconnect \(name)…", systemImage: "bolt.horizontal.circle")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+        .help("End the \(name) SSH session (asks first when terminals or file transfers would close)")
+
+        Divider()
+
+        Button {
+            session.isEnabled = false
+        } label: {
+            Label("Turn Off \(name) Monitoring", systemImage: "power")
+        }
+        .disabled(isSigningIn || !session.isEnabled)
+    }
+}
+
+/// The cluster page's "⋯" toolbar menu: `ClusterSessionActions`.
+struct ClusterSessionMenu: View {
+    let model: AppModel
+    @ObservedObject var session: ClusterSession
+
+    var body: some View {
         Menu {
-            Button {
-                session.togglePause()
-            } label: {
-                Label(session.isPaused ? "Resume monitoring" : "Pause monitoring", systemImage: session.isPaused ? "play.fill" : "pause.fill")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
-
-            Divider()
-
-            Button {
-                confirmation = model.reconnectConfirmation([session.id])
-            } label: {
-                Label("Reconnect \(name)…", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
-            .help("Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)")
-
-            Button {
-                confirmation = model.disconnectOrConfirm(session.id)
-            } label: {
-                Label("Disconnect \(name)…", systemImage: "bolt.horizontal.circle")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
-            .help("End the \(name) SSH session (asks first when terminals or file transfers would close)")
-
-            Divider()
-
-            Button {
-                session.isEnabled = false
-            } label: {
-                Label("Turn off \(name) monitoring", systemImage: "power")
-            }
-            .disabled(isSigningIn || !session.isEnabled)
+            ClusterSessionActions(model: model, session: session)
         } label: {
             Image(systemName: "ellipsis")
         }
@@ -473,8 +511,8 @@ struct ClusterSessionMenu: View {
         .buttonStyle(.bordered)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("More \(name) session actions: pause, reconnect, disconnect")
-        .accessibilityLabel("\(name) session actions")
+        .help("More \(session.displayName) session actions: pause, reconnect, disconnect")
+        .accessibilityLabel("\(session.displayName) session actions")
     }
 }
 

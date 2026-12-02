@@ -243,36 +243,24 @@ struct DesignTokenAccessibilityTests {
         #expect(!ContrastRule.groupDrawsOutline(contrast: .increased, isInsideGroup: true))
     }
 
-    @Test("The appearance bestMatch reports reads as dark or light, standard or increased contrast")
-    func appearanceLook() throws {
-        #expect(AppearanceLook.names.map(AppearanceLook.init(matching:)) == [
-            AppearanceLook(isDark: false, increasedContrast: false),
-            AppearanceLook(isDark: true, increasedContrast: false),
-            AppearanceLook(isDark: false, increasedContrast: true),
-            AppearanceLook(isDark: true, increasedContrast: true)
-        ])
-        // The plain appearances, which a test can create (the system makes
-        // the high-contrast ones itself when Increase Contrast is on).
-        #expect(AppearanceLook(try #require(NSAppearance(named: .aqua))) == AppearanceLook(isDark: false, increasedContrast: false))
-        #expect(AppearanceLook(try #require(NSAppearance(named: .darkAqua))) == AppearanceLook(isDark: true, increasedContrast: false))
-    }
-
-    @Test("The fills resolve to primary at their level in light and dark")
-    func fillsResolvePerAppearance() throws {
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
-            let appearance = try #require(NSAppearance(named: name))
-            let isDark = name == .darkAqua
-            for (role, color) in [(FillRole.group, AppColor.groupFill), (.hover, AppColor.hoverFill), (.track, AppColor.track), (.selection, AppColor.selectionFill)] {
-                var resolved: NSColor?
-                appearance.performAsCurrentDrawingAppearance {
-                    resolved = NSColor(color).usingColorSpace(.genericGray)
+    @Test("The fills resolve from the environment: the role's level for the scheme and contrast")
+    func fillsResolveFromTheEnvironment() {
+        for role in FillRole.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                for contrast in [ColorSchemeContrast.standard, .increased] {
+                    let isDark = scheme == .dark
+                    let level = role.level(isDark: isDark, increasedContrast: contrast == .increased)
+                    #expect(SurfaceFill.color(role, colorScheme: scheme, contrast: contrast) == Color(white: isDark ? 1 : 0).opacity(level))
                 }
-                let fill = try #require(resolved)
-                let expected = role.level(isDark: isDark, increasedContrast: false)
-                #expect(abs(Double(fill.alphaComponent) - expected) < 0.001, "\(role) in \(name.rawValue)")
-                #expect(abs(Double(fill.whiteComponent) - (isDark ? 1 : 0)) < 0.001, "\(role) in \(name.rawValue)")
             }
         }
+        var environment = EnvironmentValues()
+        environment.colorScheme = .dark
+        #expect(AppColor.groupFill.resolve(in: environment) == Color(white: 1).opacity(0.06))
+        environment.colorScheme = .light
+        #expect(AppColor.groupFill.resolve(in: environment) == Color(white: 0).opacity(0.04))
+        #expect(AppColor.selectionFill.resolve(in: environment) == Color(white: 0).opacity(0.12))
+        #expect(SurfaceFill.clear.resolve(in: environment) == Color.clear)
     }
 
     @Test("Tinted text reads at 4.5:1 or better on the selection fill, in both schemes")

@@ -346,7 +346,7 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
 extension AppModel {
     /// Signs in every enabled cluster that is not live, signing in, queued
     /// or still on its first probe (`sessionsNeedingSignIn`), as one plain
-    /// sign-in: what the sidebar's Connect all does.
+    /// sign-in: what the session bar's Connect does.
     func connectAll() {
         signIn(sessionsNeedingSignIn.map(\.id))
     }

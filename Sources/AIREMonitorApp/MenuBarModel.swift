@@ -12,7 +12,7 @@ import SwiftUI
 
 /// The part of `ClusterPresentation` the menu bar needs, as a plain value:
 /// the menu takes its wording, phase and single action from the same
-/// mapping as the sidebar, overview and hero (so it can never offer Connect
+/// mapping as the sidebar, overview and empty state (so it can never offer Connect
 /// while another surface says "Checking"), and digests can be built in tests
 /// without a live session.
 struct MenuBarClusterStatus: Equatable {

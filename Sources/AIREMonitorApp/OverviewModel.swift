@@ -436,8 +436,8 @@ enum OverviewAttention {
                 id: "refresh-setup",
                 text: "Setup problem",
                 help: isLive
-                    ? "\(failure.message). Fix it in the sidebar settings; signing in again will not help."
-                    : "\(failure.message). Fix it in the sidebar settings; signing in will not fix it.",
+                    ? "\(failure.message). Check Project root in Settings > General; signing in again will not help."
+                    : "\(failure.message). Check Project root in Settings > General; signing in will not fix it.",
                 tone: .critical,
                 systemImage: "wrench.and.screwdriver.fill",
                 tab: nil

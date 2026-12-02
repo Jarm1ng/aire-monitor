@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Leeds HPC desktop widget (release) into
-# .runtime/AIREDesktopWidget.app and opens it. The app's Widget buttons run
-# this script; when the bundle is already current it only opens (or brings
+# .runtime/AIREDesktopWidget.app and opens it. The app's Open Desktop Widget
+# runs this script; when the bundle is already current it only opens (or brings
 # forward) the widget, without rebuilding or restarting it.
 #
 #   scripts/run_desktop_widget.sh [--debug]

@@ -158,55 +158,6 @@ struct StatusDotLabel: View {
     }
 }
 
-struct AppLogoMark: View {
-    var cornerRadius: CGFloat = Radius.group
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// Loaded once; body no longer performs disk I/O on every render. The
-    /// build scripts bundle only the cluster-neutral emblem (and rebuild the
-    /// bundle from scratch each time), so there is no older artwork to fall
-    /// back to.
-    @MainActor private static let cachedLogo: NSImage? = {
-        if let url = Bundle.main.url(forResource: "LeedsHPCMark", withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        // Fallback that does not depend on the current working directory.
-        let environment = ProcessInfo.processInfo.environment
-        for key in ["HPC_PROJECT_ROOT", "AIRE_PROJECT_ROOT"] {
-            if let root = environment[key],
-               let image = NSImage(contentsOfFile: "\(root)/assets/LeedsHPCMark.png") {
-                return image
-            }
-        }
-        return nil
-    }()
-
-    var body: some View {
-        Group {
-            if let image = Self.cachedLogo {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "server.rack")
-                    .font(AppSymbol.placeholder)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AppColor.groupFill)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(AppColor.hairline, lineWidth: 1)
-        )
-        .accessibilityLabel("Leeds HPC Monitor logo")
-    }
-}
-
 // MARK: - Status tones
 
 extension StatusTone {

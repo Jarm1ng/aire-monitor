@@ -177,8 +177,8 @@ struct MenuBarMenuLayoutTests {
         #expect(shown.text == "Lasted 11 h 52 min · sign in to continue")
         #expect(digest.attention.map(\.kind) == [.dropped])
         #expect(StatusBarSummary(digest: digest).hasAttention)
-        // The card in the sidebar words the same drop the same way.
-        #expect(note.cardText == "dropped \(note.when) after 11 h 52 min · sign in to continue")
+        // The session bar words the same drop the same way.
+        #expect(note.barText == "dropped \(note.when) · sign in to continue")
 
         // After a Disconnect there is no drop: no red header, no badge.
         let signedOut = digestCluster(.calder, .notConnected, hasSnapshot: false)

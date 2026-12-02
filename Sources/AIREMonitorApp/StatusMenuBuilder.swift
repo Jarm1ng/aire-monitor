@@ -161,16 +161,7 @@ final class StatusMenuBuilder: NSObject, NSMenuDelegate {
             return NSMenuItem.separator()
         case .item(let model):
             if model.isSectionHeader {
-                if #available(macOS 14, *) {
-                    return NSMenuItem.sectionHeader(title: model.title)
-                }
-                let item = NSMenuItem(title: model.title, action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                item.attributedTitle = NSAttributedString(string: model.title, attributes: [
-                    .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
-                    .foregroundColor: NSColor.secondaryLabelColor
-                ])
-                return item
+                return NSMenuItem.sectionHeader(title: model.title)
             }
             let item = NSMenuItem(title: model.title, action: nil, keyEquivalent: "")
             update(item, with: entry)

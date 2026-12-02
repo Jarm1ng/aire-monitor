@@ -23,9 +23,11 @@ struct FilesDashboard: View {
     /// vim on the given file over this cluster's session.
     var onOpenVim: (@MainActor (String) -> Void)? = nil
 
-    @State private var showNewFolderSheet = false
+    /// Opened from the tab row (`FilesTabActions`) and from the context
+    /// menu; ClusterDashboardView binds them to its dashboard state.
+    @Binding var showNewFolderSheet: Bool
+    @Binding var showUploadImporter: Bool
     @State private var renameTarget: RemoteFileEntry?
-    @State private var showUploadImporter = false
     @State private var trashCandidates: [RemoteFileEntry] = []
     @State private var showTrashConfirmation = false
     @State private var deleteCandidates: [RemoteFileEntry] = []
@@ -33,6 +35,7 @@ struct FilesDashboard: View {
     @State private var showDeleteStepTwo = false
     @State private var isDropTargeted = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.signInFlow) private var signInFlow
 
     /// Margin kept free in home when deciding whether a quota copy fits:
     /// a full home quota breaks logins, shells and jobs on every cluster.
@@ -40,14 +43,6 @@ struct FilesDashboard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.group) {
-            PageHeader(
-                title: "Files",
-                subtitle: "Browse and manage your \(clusterName) files over its live SSH session",
-                systemImage: "folder"
-            ) {
-                headerActions
-            }
-
             toolbarRow
             shortcutRow
             bannerRow
@@ -68,7 +63,7 @@ struct FilesDashboard: View {
             // terminal or under a running job since this was listed.
             files.refreshIfStale()
         }
-        .onChange(of: session.isLoggedIn) { _ in
+        .onChange(of: session.isLoggedIn) {
             // A sign-in may be under a new account or host: drop the old
             // identity's folder first. Connecting while the tab is open then
             // lands in Home without an extra click, exactly as opening the
@@ -210,44 +205,6 @@ struct FilesDashboard: View {
     }
 
     // MARK: Header actions
-
-    private var headerActions: some View {
-        HStack(spacing: Spacing.item) {
-            if files.isMutating {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("Changes in progress on \(clusterName)")
-                    .accessibilityLabel("Changes in progress")
-            }
-
-            Button {
-                files.isTrashPresented = true
-            } label: {
-                Label("Trash", systemImage: "trash")
-            }
-            .buttonStyle(.bordered)
-            .disabled(!session.isLoggedIn)
-            .help("Review, restore and empty what you moved to the trash on \(clusterName)")
-
-            Button {
-                showNewFolderSheet = true
-            } label: {
-                Label("New Folder", systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.bordered)
-            .disabled(files.currentPath.isEmpty)
-            .help("Create a folder in the current \(clusterName) directory")
-
-            Button {
-                showUploadImporter = true
-            } label: {
-                Label("Upload", systemImage: "square.and.arrow.up")
-            }
-            .buttonStyle(.bordered)
-            .disabled(files.currentPath.isEmpty)
-            .help("Upload local files to the current \(clusterName) directory")
-        }
-    }
 
     // MARK: Toolbar
 
@@ -392,13 +349,18 @@ struct FilesDashboard: View {
     @ViewBuilder
     private var content: some View {
         if !files.hasLoadedOnce && !files.isLoading {
-            FilesHero(
-                profile: session.profile,
-                state: session.connectionState,
+            EmptyStateView(content: FilesEmptyState.make(
+                clusterName: session.displayName,
                 isLoggedIn: session.isLoggedIn,
-                spacesSummary: spacesSummary
-            ) {
-                files.openHome()
+                spaces: spacesSummary,
+                sharingNote: FilesEmptyState.sharingNote(for: session.profile)
+            )) { action in
+                switch action {
+                case .connect:
+                    signInFlow?.connect([session.id])
+                default:
+                    files.openHome()
+                }
             }
         } else {
             tableArea
@@ -491,20 +453,12 @@ struct FilesDashboard: View {
     }
 
     private var emptyListingOverlay: some View {
-        VStack(spacing: Spacing.item) {
-            Image(systemName: files.filterText.isEmpty ? "folder" : "magnifyingglass")
-                .font(AppSymbol.emptyState)
-                .foregroundStyle(AppColor.textSecondary)
-            Text(emptyTitle)
-                .font(AppFont.bodyEmphasised)
-            Text(emptySubtitle)
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-        }
+        ContentUnavailableView(
+            emptyTitle,
+            systemImage: files.filterText.isEmpty ? "folder" : "magnifyingglass",
+            description: Text(emptySubtitle)
+        )
         .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
     }
 
     /// A capped listing only holds the first entries, so "No matches" is
@@ -564,7 +518,7 @@ struct FilesDashboard: View {
     /// the legible text shade: a plain system orange caption measures about
     /// 2:1 on the light window background (and plain `.secondary` about 4:1).
     static func itemsSummaryColor(truncated: Bool, in scheme: ColorScheme) -> Color {
-        (truncated ? Color.orange : Color.secondary).legibleText(in: scheme)
+        truncated ? Color.orange.legibleText(in: scheme) : AppColor.textSecondary
     }
 
     private var footer: some View {
@@ -922,7 +876,7 @@ struct FilesDashboard: View {
         return message + "\n\(paths)"
     }
 
-    /// "home, scratch, and flash" for the first-visit hero: the spaces this
+    /// "home, scratch, and flash" for the first-visit state: the spaces this
     /// cluster actually reported (its location shortcuts), falling back to
     /// the volumes its profile always collects. An optional space, such as
     /// a flash area with no personal directory yet, is named only once the
@@ -1319,86 +1273,3 @@ private struct NameEntrySheet: View {
     }
 }
 
-// MARK: - Hero empty state
-
-/// First-visit hero for the Files tab, in the same voice as TerminalHero.
-private struct FilesHero: View {
-    let profile: ClusterProfile
-    let state: ClusterConnectionState
-    let isLoggedIn: Bool
-    /// e.g. "home, scratch, and flash".
-    let spacesSummary: String
-    let onOpenHome: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: Spacing.groupLarge)
-
-            VStack(spacing: Spacing.groupLarge) {
-                ZStack(alignment: .bottomTrailing) {
-                    Image(systemName: "folder")
-                        .font(AppSymbol.emptyState)
-                        .foregroundStyle(.orange)
-                    ClusterBadge(profile: profile, size: 20)
-                        .offset(x: 8, y: 6)
-                }
-                .accessibilityHidden(true)
-
-                Text(
-                    isLoggedIn
-                        ? "Browse your files on \(profile.displayName)"
-                        : "Connect to \(profile.displayName) to browse its files"
-                )
-                .font(AppFont.bodyEmphasised)
-                .multilineTextAlignment(.center)
-
-                Text(
-                    isLoggedIn
-                        ? "List, preview, upload, and organize files in your \(spacesSummary) spaces "
-                            + "over \(profile.displayName)'s existing SSH session — no extra password or Duo push."
-                        : "Use Connect for \(profile.displayName) in the sidebar. The file browser reuses "
-                            + "\(profile.displayName)'s SSH session, so your \(spacesSummary) spaces then appear "
-                            + "here with upload, download, and a server-side trash."
-                )
-                .font(AppFont.caption)
-                .foregroundStyle(AppColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 400)
-
-                Text(sharingNote)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 400)
-
-                if !isLoggedIn {
-                    ConnectionStatePill(state: state)
-                }
-
-                Button(action: onOpenHome) {
-                    Label("Open Home", systemImage: "house")
-                }
-                .buttonStyle(.borderedProminent)
-                .help("Open your home directory on \(profile.displayName)")
-            }
-            .padding(Spacing.section)
-            .frame(maxWidth: 520)
-            .groupSurface(padding: Spacing.section)
-
-            Spacer(minLength: Spacing.groupLarge)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    /// Which of the spaces are shared, derived from the profile's storage
-    /// kinds rather than hard-coded paths.
-    private var sharingNote: String {
-        let hasClusterOnlySpaces = profile.storage.contains {
-            !StorageKind(label: $0.label).isSharedAcrossClusters
-        }
-        let shared = "Home is shared: the same files on \(FileBrowserModel.sharedHomeClusterList)"
-        return hasClusterOnlySpaces
-            ? "\(shared); the other spaces belong to \(profile.displayName) alone."
-            : "\(shared)."
-    }
-}

@@ -721,7 +721,7 @@ struct AutoConnectAwayExtrasModelTests {
         let h = try ReconnectHarness(away: false, start: at(2026, 12, 1, 10, 0), appStateDirectory: folder)
         defer { h.stop() }
         try await h.start()
-        // The Sessions card's control.
+        // The Settings > Sessions control.
         h.model.retryWaitMinutes = 30
         // A request from hpc-session auto-connect.
         let answer = try await ask(h, folder: folder, ["kind": "settings", "settings": ["reconnectWhileAway": true]])
@@ -740,7 +740,7 @@ struct AutoConnectAwayExtrasModelTests {
         }
         #expect(has("Leeds HPC Monitor started: version "))
         #expect(has("Settings loaded from the preferences file: Sign in again after a drop on, Also while I'm away off, quiet hours 00:00-08:00, try again after 15 min, sharing on"))
-        #expect(has("Setting \"Try again after\": 15 min -> 30 min, from the Sessions card"))
+        #expect(has("Setting \"Try again after\": 15 min -> 30 min, from Settings > Sessions"))
         #expect(has("Setting \"Also while I'm away\": off -> on, from hpc-session auto-connect"))
         #expect(has("Signing in while away: armed (was "))
         #expect(has("aire: dropped after "))

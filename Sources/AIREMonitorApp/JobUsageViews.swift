@@ -38,7 +38,7 @@ struct JobUsagePanel: View {
                     .font(AppFont.caption)
                     .foregroundStyle(AppColor.textSecondary)
             } else if isSampling || !usage.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 460), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: Spacing.group, alignment: .top)], spacing: Spacing.group) {
                     ForEach(running) { row in
                         Button {
                             onSelect(row.job)

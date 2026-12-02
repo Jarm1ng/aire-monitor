@@ -5,8 +5,8 @@ import SwiftUI
 import Testing
 @testable import AIREMonitorApp
 
-// The cluster dashboard's status strip (ShellStatusStrip.swift), the
-// connect hero's steps (ContentView.swift), the Files footer's legibility,
+// The cluster page's banner (ShellStatusStrip.swift), the empty and
+// waiting states (EmptyStates.swift), the Files footer's legibility,
 // the plain vs forced sign-in entry points and the reconnect / route /
 // disconnect confirmations (ClusterViews.swift), and the window size
 // constants the layout tests share with ContentView. Pure wording tests build `ClusterStatusInput`
@@ -49,7 +49,7 @@ private func input(
     )
 }
 
-@Suite("Cluster status strip")
+@Suite("Cluster status banner")
 struct ClusterStatusContentTests {
     @Test("The first automatic failure shows at once, not only after the backoff grows")
     func firstFailureShows() throws {
@@ -59,7 +59,7 @@ struct ClusterStatusContentTests {
         #expect(content.systemImage == "wifi.exclamationmark")
         #expect(content.hint?.contains("Retrying every 10s") == true)
         #expect(content.hint?.contains("in a row") == false)
-        #expect(content.actions == [.pause])
+        #expect(content.action == .pause)
         let details = try #require(content.details)
         #expect(details.contains("First failure"))
         #expect(details.contains("Operation timed out"))
@@ -80,7 +80,11 @@ struct ClusterStatusContentTests {
         #expect(content.hint?.contains("Signing in again will not help") == true)
         #expect(content.details?.contains("3 failures in a row") == true)
         #expect(content.details?.contains("python3: can't open file") == true)
-        #expect(!content.actions.contains(.connect))
+        #expect(content.action == .checkSettings, "no sign-in fixes it: the button opens where the fix is")
+        #expect(content.hint?.contains("Project root in Settings > General") == true)
+        // Details holds the hint, then the raw output.
+        #expect(content.disclosure?.hasPrefix("Failed 3 times in a row.") == true)
+        #expect(content.disclosure?.contains("python3: can't open file") == true)
     }
 
     @Test("A setup problem on a cluster that is not connected never says signing in 'again'")
@@ -89,7 +93,7 @@ struct ClusterStatusContentTests {
         let notConnected = try #require(ClusterStatusContent.make(input(phase: .notConnected, primaryAction: .connect, failure: setup)))
         #expect(notConnected.hint?.hasSuffix("Signing in will not fix it.") == true)
         #expect(notConnected.hint?.contains("again") == false)
-        #expect(!notConnected.actions.contains(.connect))
+        #expect(notConnected.action != .connect)
 
         // Cached data from an earlier session: there was a sign-in to repeat.
         let stale = try #require(ClusterStatusContent.make(input(phase: .stale, primaryAction: .connect, failure: setup)))
@@ -106,17 +110,17 @@ struct ClusterStatusContentTests {
         #expect(content.tone == .warning)
         #expect(content.systemImage == "server.rack")
         #expect(content.hint?.contains("still live") == true)
-        #expect(content.actions == [.pause])
+        #expect(content.action == .pause)
     }
 
-    @Test("A lost connection on cached data offers Connect, then Pause")
+    @Test("A lost connection on cached data offers Connect, its one action")
     func transportStale() throws {
         let content = try #require(ClusterStatusContent.make(input(
             phase: .stale,
             primaryAction: .connect,
             failure: failure(.transport, count: 4)
         )))
-        #expect(content.actions == [.connect, .pause])
+        #expect(content.action == .connect)
         #expect(content.hint?.contains("No connection to Calder. Sign in again to refresh.") == true)
         #expect(content.hint?.contains("The last snapshot stays on screen.") == true)
     }
@@ -129,7 +133,7 @@ struct ClusterStatusContentTests {
             isPaused: true,
             failure: failure(.transport, count: 6)
         )))
-        #expect(content.actions == [.resume])
+        #expect(content.action == .resume)
         #expect(content.tone == .unavailable)
         #expect(content.hint == "Before the pause: Calder did not answer")
         #expect(content.details?.contains("6 failures in a row") == true)
@@ -158,14 +162,14 @@ struct ClusterStatusContentTests {
         #expect(content.text == "Calder rejected the password.")
         #expect(content.tone == .critical)
         #expect(content.details == "Calder rejected the password.\nTry again.")
-        #expect(content.actions == [.connect, .pause])
+        #expect(content.action == .connect)
     }
 
     @Test("A sign-in in progress wins: progress and Cancel, nothing else")
     func signingInWins() throws {
         let content = try #require(ClusterStatusContent.make(input(phase: .signingIn, failure: failure(.transport))))
         #expect(content.showsProgress)
-        #expect(content.actions == [.cancelSignIn])
+        #expect(content.action == .cancelSignIn)
     }
 
     @Test("Cancel sign-in says what else it stops: never 'nothing else is affected' for the running sign-in")
@@ -176,12 +180,12 @@ struct ClusterStatusContentTests {
         #expect(!runningHelp.contains("nothing else"))
         // A cluster queued by a separate Connect is its own chain link and
         // still signs in (and pushes Duo) after this cancel; only the
-        // sidebar's Cancel sign-in stops every link.
+        // session bar's Cancel stops every link.
         #expect(!runningHelp.contains("no further Duo push"))
-        #expect(runningHelp.contains("the sidebar's Cancel sign-in stops every queued sign-in"))
+        #expect(runningHelp.contains("Cancel in the session bar stops every queued sign-in"))
 
         let queued = try #require(ClusterStatusContent.make(input(phase: .queued)))
-        #expect(queued.actions == [.cancelSignIn])
+        #expect(queued.action == .cancelSignIn)
         #expect(queued.cancelSignInHelp == "Take Calder out of the sign-in queue; the other sign-ins go ahead")
     }
 
@@ -210,47 +214,140 @@ struct ClusterStatusContentTests {
     }
 }
 
-// MARK: - Connect hero steps
+// MARK: - Empty and waiting states
 
 @MainActor
-@Suite("Connect hero steps")
-struct ConnectHeroStepsTests {
-    @Test("The usual steps lead to a sign-in, and the cadence line is honest about storage")
-    func usualSteps() {
-        for kind in [nil, RefreshFailure.Kind.transport, .clusterSide] {
-            let guide = ConnectHeroSteps.make(clusterName: "Calder", route: .directVPN, failureKind: kind)
-            #expect(guide.steps.map(\.title) == ["Enter your university password", "Approve the Duo push", "Watch the live dashboard"])
-            #expect(guide.connectIsPrimary)
-            #expect(guide.steps[1].detail == "One approval on your phone keeps the Calder session alive.")
-        }
-        let cadence = ConnectHeroSteps.make(clusterName: "Calder", route: .directVPN, failureKind: nil).steps[2].detail
-        // Storage is not collected every 10 s: most refreshes pass
-        // --skip-storage (ClusterSession.wantsStorage).
-        #expect(cadence == "Jobs, GPUs and nodes refresh every 10s; storage every 5 min, and on every refresh while the Storage tab is open.")
-        #expect(!cadence.contains("nodes and storage refresh"))
-        #expect(ConnectHeroSteps.refreshCadenceText.contains("every \(Int(HPCDefaults.refreshInterval))s"))
-        #expect(ConnectHeroSteps.refreshCadenceText.contains("storage every \(Int(ClusterSession.storageRefreshInterval / 60)) min"))
+@Suite("Empty and waiting states")
+struct EmptyStateTests {
+    private func cluster(
+        _ phase: ClusterPresentation.Phase,
+        detail: String = "Sign in to load jobs, GPUs and storage from Calder.",
+        failure: RefreshFailure? = nil,
+        error: String? = nil,
+        terminals: Int = 0
+    ) -> EmptyStateContent {
+        ClusterEmptyState.make(ClusterEmptyState.Input(
+            clusterName: "Calder",
+            phase: phase,
+            presentationDetail: detail,
+            failure: failure,
+            errorMessage: error,
+            runningTerminals: terminals
+        ))
     }
 
-    @Test("The rash route names both approvals")
-    func rashRoute() {
-        let guide = ConnectHeroSteps.make(clusterName: "AIRE", route: .rashJump, failureKind: nil)
-        #expect(guide.steps[1].detail == "One approval for rash (skipped if it is already open), then one for AIRE.")
+    @Test("Not connected: a title, the one line and Connect")
+    func notConnected() {
+        let content = cluster(.notConnected)
+        #expect(content.title == "Not connected to Calder")
+        #expect(content.line == "Sign in to load jobs, GPUs and storage from Calder.")
+        #expect(content.action == .connect)
+        #expect(content.action?.isProminent == true)
+        #expect(!content.showsProgress)
+        #expect(!content.line.contains("\n"))
     }
 
-    @Test("A setup problem puts the fix first and demotes Connect: no sign-in fixes it, and one still costs a push")
+    @Test("A failed sign-in or refresh replaces the line, and Connect stays")
+    func failures() {
+        let error = cluster(.notConnected, failure: failure(.transport), error: "Duo push declined for Calder.\nApprove the next one.")
+        #expect(error.line == "Duo push declined for Calder.")
+        #expect(error.help == "Duo push declined for Calder.\nApprove the next one.")
+        #expect(error.action == .connect)
+
+        let lost = cluster(.stale, failure: failure(.transport, count: 3))
+        #expect(lost.line == "Calder did not answer")
+        #expect(lost.help?.contains("3 failures in a row") == true)
+        #expect(lost.action == .connect)
+    }
+
+    @Test("A setup problem: the fix comes first, and the button opens Settings where it is, not a sign-in")
     func setupProblem() {
-        let guide = ConnectHeroSteps.make(clusterName: "Calder", route: .rashJump, failureKind: .configuration)
-        #expect(guide.steps.first?.title == "Fix the setup on this Mac")
-        #expect(guide.steps.first?.detail.contains("Project root") == true)
-        #expect(!guide.connectIsPrimary)
-        #expect(guide.steps.count == 3)
-        #expect(guide.steps[1].detail.contains("rash"))
-        #expect(guide.steps[1].detail.contains("still costs a push, and no snapshot loads"))
-        // Nothing promises a dashboard that cannot load while the failure stands.
-        #expect(guide.steps[2].detail == "It loads once the setup problem below is fixed.")
-        #expect(!guide.steps.contains { $0.detail.contains("refresh every") })
-        #expect(guide.connectHelp.contains("No snapshot loads until the setup problem below is fixed"))
+        let content = cluster(.notConnected, failure: failure(.configuration, message: "Collector script missing at ~/hpc/scripts/hpc_snapshot.py"))
+        #expect(content.title == "Fix the setup on this Mac")
+        #expect(content.line == "Collector script missing at ~/hpc/scripts/hpc_snapshot.py")
+        #expect(content.action == .checkSetup)
+        #expect(content.action?.title == "Check Settings…")
+        #expect(content.action?.isProminent == false)
+        #expect(content.help?.contains("Project root in Settings > General, under Advanced") == true)
+        #expect(content.help?.contains("still costs a Duo push") == true)
+    }
+
+    @Test("Settings opens on the tab whose Advanced rows hold the fix, and shows them")
+    func settingsAdvanced() throws {
+        #expect(SettingsTab.general.advancedKey == SettingsTab.generalAdvancedKey)
+        #expect(SettingsTab.account.advancedKey == SettingsTab.accountAdvancedKey)
+        #expect(SettingsTab.sessions.advancedKey == nil)
+        #expect(SettingsTab.notifications.advancedKey == nil)
+        #expect(SettingsTab.generalAdvancedKey != SettingsTab.accountAdvancedKey)
+    }
+
+    @Test("Waiting states spin; a sign-in offers Cancel, a check offers nothing")
+    func waiting() {
+        let signingIn = cluster(.signingIn, detail: "Approve the Duo push on your phone when it arrives.")
+        #expect(signingIn.showsProgress)
+        #expect(signingIn.title == "Signing in to Calder")
+        #expect(signingIn.line == "Approve the Duo push on your phone when it arrives.")
+        #expect(signingIn.action == .cancelSignIn)
+        #expect(signingIn.help?.contains("skipped too") == true)
+
+        let queued = cluster(.queued, detail: "Calder signs in next — Duo pushes arrive one at a time.")
+        #expect(queued.title == "Waiting to sign in to Calder")
+        #expect(queued.action == .cancelSignIn)
+
+        // A probe may be about to confirm a live session: no Connect.
+        let checking = cluster(.checking, detail: "Looking for an open Calder session…")
+        #expect(checking.showsProgress)
+        #expect(checking.action == nil)
+    }
+
+    @Test("Off and paused offer the one thing that brings the cluster back")
+    func offAndPaused() {
+        let off = cluster(.off(hasCache: true))
+        #expect(off.action == .turnOn)
+        #expect(off.help?.contains("hidden while monitoring is off") == true)
+        #expect(cluster(.off(hasCache: false), terminals: 2).line == "2 terminal sessions are still running; turn monitoring on to reach them.")
+        #expect(cluster(.paused, detail: "No snapshot has been collected yet.").action == .resume)
+    }
+
+    @Test("Before the first snapshot: the tab waits, and a shell works already")
+    func firstSnapshot() {
+        let loading = ClusterEmptyState.firstSnapshot(clusterName: "Calder", tab: .nodes, isLoading: true)
+        #expect(loading.showsProgress)
+        #expect(loading.title == "Collecting the first Calder snapshot")
+        #expect(loading.line == "Nodes appear as soon as it lands; Terminal and Files work already.")
+        #expect(loading.action == .openShell)
+        #expect(ClusterEmptyState.firstSnapshot(clusterName: "Calder", tab: .storage, isLoading: false).line.hasPrefix("Storage appears"))
+    }
+
+    @Test("No shells: New Shell while live, Connect otherwise, nothing while signing in")
+    func terminal() {
+        #expect(TerminalEmptyState.make(clusterName: "AIRE", phase: .live).action == .openShell)
+        #expect(TerminalEmptyState.make(clusterName: "AIRE", phase: .paused).action == .openShell)
+        #expect(TerminalEmptyState.make(clusterName: "AIRE", phase: .notConnected).action == .connect)
+        #expect(TerminalEmptyState.make(clusterName: "AIRE", phase: .off(hasCache: false)).action == .connect)
+        let signingIn = TerminalEmptyState.make(clusterName: "AIRE", phase: .signingIn)
+        #expect(signingIn.action == nil)
+        #expect(signingIn.showsProgress)
+    }
+
+    @Test("No files yet: Open Home while live, Connect otherwise; the shared home in the tooltip")
+    func files() {
+        let live = FilesEmptyState.make(clusterName: "Calder", isLoggedIn: true, spaces: "home and scratch", sharingNote: "note")
+        #expect(live.action == .openHome)
+        #expect(live.line.contains("home and scratch"))
+        #expect(live.help == "note")
+        #expect(FilesEmptyState.make(clusterName: "Calder", isLoggedIn: false, spaces: "home", sharingNote: "").action == .connect)
+        #expect(FilesEmptyState.sharingNote(for: .calder).hasPrefix("Home is shared"))
+    }
+
+    @Test("Every state is one line under its title")
+    func oneLine() {
+        let phases: [ClusterPresentation.Phase] = [.off(hasCache: false), .notConnected, .checking, .queued, .signingIn, .loadingFirstSnapshot, .live, .paused, .stale]
+        for phase in phases {
+            let content = cluster(phase)
+            #expect(!content.title.isEmpty)
+            #expect(!content.line.contains("\n"), "\(phase)")
+        }
     }
 }
 
@@ -520,16 +617,45 @@ struct RouteChangeConfirmationTests {
     }
 }
 
+// MARK: - Keyboard navigation
+
+@Suite("Next and previous cluster")
+struct ClusterNavigationTests {
+    private let clusters: [ClusterID] = [.aire, .calder]
+
+    @Test("⇧⌘] and ⇧⌘[ step through the clusters in sidebar order and wrap around")
+    func steps() {
+        #expect(ClusterNavigation.next(from: .cluster(.aire), in: clusters) == .cluster(.calder))
+        #expect(ClusterNavigation.next(from: .cluster(.calder), in: clusters) == .cluster(.aire))
+        #expect(ClusterNavigation.previous(from: .cluster(.aire), in: clusters) == .cluster(.calder))
+        #expect(ClusterNavigation.previous(from: .cluster(.calder), in: clusters) == .cluster(.aire))
+    }
+
+    @Test("From the overview: the first cluster forward, the last one back")
+    func fromOverview() {
+        #expect(ClusterNavigation.next(from: .overview, in: clusters) == .cluster(.aire))
+        #expect(ClusterNavigation.previous(from: .overview, in: clusters) == .cluster(.calder))
+        #expect(ClusterNavigation.next(from: .overview, in: []) == .overview)
+        #expect(ClusterNavigation.next(from: .cluster(.aire), in: [.aire]) == .cluster(.aire))
+    }
+}
+
 // MARK: - Window size
 
 @Suite("Window size constants")
 struct WindowSizeTests {
-    @Test("The detail column minimum is the window minimum less the sidebar")
+    @Test("The detail column keeps 660 pt beside the sidebar's ideal width, under the toolbar")
     @MainActor
     func detailSize() {
-        #expect(ContentView.minimumWindowSize == CGSize(width: 1000, height: 680))
-        #expect(ContentView.minimumDetailSize.width == ContentView.minimumWindowSize.width - ContentView.sidebarMinimumWidth)
+        #expect(ContentView.minimumWindowSize == CGSize(width: 880, height: 600))
+        #expect(ContentView.sidebarMinimumWidth == 200)
+        #expect(ContentView.sidebarIdealWidth == 220)
+        #expect(ContentView.sidebarMaximumWidth == 280)
+        #expect(ContentView.minimumDetailSize.width == 660)
+        #expect(ContentView.minimumDetailSize.width == ContentView.minimumWindowSize.width - ContentView.sidebarIdealWidth)
+        #expect(ContentView.minimumDetailSize.height == ContentView.minimumWindowSize.height - ContentView.toolbarHeight)
+        #expect(ContentView.minimumContentHeight == ContentView.minimumDetailSize.height)
         #expect(MinimumWindowLayoutTests.detailWidth == ContentView.minimumDetailSize.width)
-        #expect(MinimumWindowLayoutTests.detailHeight == ContentView.minimumWindowSize.height)
+        #expect(MinimumWindowLayoutTests.detailHeight == ContentView.minimumDetailSize.height)
     }
 }

@@ -155,13 +155,15 @@ struct JobQueueCountsTests {
             gpuNode("gpu028", state: "drain*", gres: "gpu:nvidia_l40:3", total: 3, allocated: 0, partition: "gpu_lovelace")
         ])
         let summary = ClusterSidebarSummary(jobs: jobs, fleet: fleet)
-        #expect(summary.lines == ["9 running · 1 pending · 11 held", "0 of 8 H200 idle · +1 more model"])
+        // One line: the queue. VoiceOver also hears the idle GPUs.
+        #expect(summary.text == "9 running · 1 pending · 11 held")
         #expect(summary.spoken == "9 running, 1 pending, 11 held; 0 of 8 H200 idle, and 1 more GPU model")
-        #expect(!summary.lines.joined().contains("12 pending"))
+        #expect(!summary.text.contains("12 pending"))
 
         let cpuOnly = ClusterSidebarSummary(jobs: [job("1", state: "RUNNING")], fleet: GPUFleet(nodes: []))
-        #expect(cpuOnly.lines == ["1 running · 0 pending"])
-        #expect(ClusterSidebarSummary(text: "Signing in…").lines == ["Signing in…"])
+        #expect(cpuOnly.text == "1 running · 0 pending")
+        #expect(cpuOnly.spoken == "1 running, 0 pending")
+        #expect(ClusterSidebarSummary(text: "Signs in next").text == "Signs in next")
     }
 }
 

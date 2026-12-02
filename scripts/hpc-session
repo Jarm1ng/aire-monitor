@@ -190,7 +190,7 @@ if not data.get("sharing", True):
     print("sharing is off in Leeds HPC Monitor")
 PY
   fi
-  # Automatic sign-in, in the Sessions card's words, from the status the
+  # Automatic sign-in, in the app's own words, from the status the
   # app writes (nothing when it is not running).
   app_helper status-lines 2>/dev/null || true
 }
