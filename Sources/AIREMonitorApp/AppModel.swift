@@ -2949,7 +2949,9 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         var targets: [ClusterSession] = []
         if let names = request.clusters, !names.isEmpty {
-            for name in names {
+            // A name given twice is one cluster.
+            var seen: Set<String> = []
+            for name in names where seen.insert(name).inserted {
                 guard let session = sessions.first(where: { $0.id.rawValue == name }) else {
                     return refused("There is no cluster called \(name).")
                 }
@@ -3038,7 +3040,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
         requestReport = AppStateChannel.Status.RequestReport(
             id: request.id,
-            clusters: Dictionary(uniqueKeysWithValues: queued.map { ($0.rawValue, "queued") })
+            clusters: Dictionary(queued.map { ($0.rawValue, "queued") }, uniquingKeysWith: { first, _ in first })
         )
         let names = queued.compactMap { session(for: $0)?.displayName }
         let message = "Signing in to \(names.joined(separator: " and ")): approve the Duo push on your phone."

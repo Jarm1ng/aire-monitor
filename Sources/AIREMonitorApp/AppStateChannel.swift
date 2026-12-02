@@ -340,10 +340,13 @@ final class AppStateChannel {
         let age = now().timeIntervalSince1970 - (request.createdEpoch ?? 0)
         guard age >= -5, age < Self.requestLifetime else {
             Log.app.info("hpc-session request \(request.id, privacy: .public) refused: stale")
+            // `createdEpoch` is the writer's: any number, so never trusted
+            // to fit an Int.
+            let written = age.isFinite && abs(age) < 1e9 ? "\(Int(age)) s ago" : "at an impossible time"
             answer(Response(
                 id: request.id,
                 result: .refused,
-                message: "The request is too old (written \(Int(age)) s ago, perhaps while Leeds HPC Monitor was not running): nothing was done. Run it again."
+                message: "The request is too old (written \(written), perhaps while Leeds HPC Monitor was not running): nothing was done. Run it again."
             ))
             return
         }

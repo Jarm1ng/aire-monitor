@@ -780,6 +780,37 @@ struct AutoConnectAwayExtrasModelTests {
         #expect(leftovers.isEmpty)
     }
 
+    @Test("Requests the command would never write cannot crash the app: a cluster named twice, an impossible time")
+    func oddRequestsDoNotCrash() async throws {
+        let folder = try stateFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let h = try ReconnectHarness(away: true, start: at(2026, 12, 2, 3, 0), appStateDirectory: folder)
+        defer { h.stop() }
+        try await h.start()
+        try await waitUntil("armed") { h.model.autoConnectReadiness == .armed }
+        try await h.drop(.calder)
+        let twice = try await ask(h, folder: folder, ["kind": "reconnect", "clusters": ["calder", "calder"]])
+        #expect(twice["result"] as? String == "accepted")
+        try await waitUntil("signed in once") { h.backend(.calder).loginCalls.count == 1 && h.session(.calder).isLoggedIn }
+        await settle()
+        #expect(h.backend(.calder).loginCalls.count == 1)
+        // Written "in the future" or "in the past" beyond any Int.
+        for created in [1e300, -1e300] {
+            let id = UUID().uuidString
+            let body: [String: Any] = ["version": 1, "id": id, "kind": "reconnect", "clusters": ["aire"], "createdEpoch": created]
+            let temp = folder.appendingPathComponent(".tmp-request")
+            try JSONSerialization.data(withJSONObject: body).write(to: temp)
+            #expect(rename(temp.path, folder.appendingPathComponent("request.json").path) == 0)
+            try await waitUntil("answered") {
+                guard let data = try? Data(contentsOf: folder.appendingPathComponent("response.json")),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    return false
+                }
+                return json["id"] as? String == id && json["result"] as? String == "refused"
+            }
+        }
+    }
+
     @Test("A request in another format (or with none) is refused with an answer, and nothing is done")
     func requestVersion() async throws {
         let folder = try stateFolder()
