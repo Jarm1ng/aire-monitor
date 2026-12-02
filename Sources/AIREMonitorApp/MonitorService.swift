@@ -371,7 +371,8 @@ struct MonitorService: Sendable {
 
     /// The environment for every child process (login helpers, collector,
     /// remote commands, transfers, terminals): the app's own, minus any
-    /// password a user may have exported for the old command-line helpers.
+    /// password a user may have exported for the old command-line helpers,
+    /// the build-only variables, and Python's own variables (`PYTHON*`).
     /// The helpers read the password from stdin; an inherited HPC_PASSWORD
     /// would otherwise reach every ssh and every terminal's shell.
     static func childEnvironment() -> [String: String] {
@@ -385,7 +386,20 @@ struct MonitorService: Sendable {
         for name in passwordEnvironmentNames + buildOnlyEnvironmentNames {
             environment.removeValue(forKey: name)
         }
+        for name in environment.keys where isPythonEnvironmentName(name) {
+            environment.removeValue(forKey: name)
+        }
         return environment
+    }
+
+    /// Python's own variables (PYTHONPATH, PYTHONHOME, PYTHONSTARTUP,
+    /// PYTHONDONTWRITEBYTECODE, ...) of whoever launched the app. The
+    /// collector is the app's own code and runs with none of them: an app
+    /// opened from a terminal with PYTHONDONTWRITEBYTECODE=1 lost the
+    /// collector's bytecode cache, and PYTHONPATH or PYTHONHOME could make it
+    /// import other code.
+    static func isPythonEnvironmentName(_ name: String) -> Bool {
+        name.hasPrefix("PYTHON")
     }
 
     /// Set by xcrun (and so by `swift`, a build or a shell that exported
