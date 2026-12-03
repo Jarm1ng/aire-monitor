@@ -428,6 +428,9 @@ struct PerformanceSoakTests {
         let diagnoseFootprint = ProcessInfo.processInfo.environment["HPC_PERF_SOAK_FOOTPRINT"] == "1"
         var rewrites: [String: (count: Int, bytes: Int)] = [:]
 
+        // `HPC_PERF_SOAK_SAMPLE_PHASE=<phase name>` with
+        // `HPC_PERF_SOAK_SAMPLE=<file>`: sample that phase instead (5 s).
+        let samplePhase = ProcessInfo.processInfo.environment["HPC_PERF_SOAK_SAMPLE_PHASE"]
         func runPhase(_ name: String, rendering: Bool, content: SoakContent = .changing) async throws {
             for backend in backends.values {
                 backend.content = content
@@ -447,6 +450,17 @@ struct PerformanceSoakTests {
                 Self.spinRunLoop(0.05)
             }
             RenderCounter.reset()
+            var phaseSampler: Process?
+            if name == samplePhase, let file = ProcessInfo.processInfo.environment["HPC_PERF_SOAK_SAMPLE"] {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                process.arguments = [String(getpid()), "5", "-mayDie", "-file", file]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+                phaseSampler = process
+            }
+            defer { phaseSampler?.waitUntilExit() }
             counter.model = 0
             counter.sessions = 0
             let digestsBefore = menuBar.builds
@@ -490,7 +504,7 @@ struct PerformanceSoakTests {
         // `HPC_PERF_SOAK_SAMPLE=<file>`: `sample` this process during the
         // window-closed phase (5 s), for where its time goes.
         var sampler: Process?
-        if let file = ProcessInfo.processInfo.environment["HPC_PERF_SOAK_SAMPLE"] {
+        if samplePhase == nil, let file = ProcessInfo.processInfo.environment["HPC_PERF_SOAK_SAMPLE"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
             process.arguments = [String(getpid()), "5", "-mayDie", "-file", file]
