@@ -54,7 +54,7 @@ import subprocess
 import sys
 import time
 import traceback
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Iterable
 
@@ -274,6 +274,26 @@ class NodeSummary:
     cpu_load: float | None
     current_watts: int | None
     average_watts: int | None
+    # What the node's scontrol show node record (already fetched) says
+    # besides. None wherever it does not.
+    # Slurm's whole state with its flags, e.g. 'IDLE+DRAIN'.
+    state_long: str | None = None
+    # Who set the reason and when: the '[user@time]' scontrol appends to it.
+    reason_user: str | None = None
+    reason_time: str | None = None
+    boot_time: str | None = None
+    last_busy_time: str | None = None
+    sockets: int | None = None
+    cores_per_socket: int | None = None
+    threads_per_core: int | None = None
+    real_memory_mb: int | None = None
+    tmp_disk_mb: int | None = None
+    active_features: str | None = None
+    # GPUs per model as the TRES lists name them ('nvidia_h200': 8): the
+    # configured count, and the allocated one (a model the AllocTRES list
+    # leaves out has 0 allocated). None when the TRES lists name no model.
+    gpu_total_by_model: dict[str, int] | None = None
+    gpu_allocated_by_model: dict[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -1488,6 +1508,66 @@ def node_gpu_figures(details: dict[str, str] | None, gres: str) -> tuple[int | N
     return total, allocated, idle
 
 
+# scontrol show node appends who set a reason and when: 'Kill task failed
+# [root@2026-10-11T22:14:03]'.
+REASON_AUTHOR_RE = re.compile(r"\[([^\]@\s]+)@([^\]\s]+)\]\s*$")
+
+
+def reason_author(reason: str | None) -> tuple[str | None, str | None]:
+    """(user, time) from the '[user@time]' at the end of a scontrol Reason."""
+    match = REASON_AUTHOR_RE.search(reason or "")
+    if not match:
+        return None, None
+    return match.group(1), clean_time(match.group(2))
+
+
+def clean_time(value: str | None) -> str | None:
+    """A scontrol time, or None for its 'None' and 'Unknown' and the like."""
+    text = clean_optional(value)
+    if text is None or text in {"None", "none", "0"}:
+        return None
+    return text
+
+
+def tres_gpus_by_model(tres: str) -> dict[str, int] | None:
+    """Typed GPU entries of a TRES list: 'gres/gpu:nvidia_h200=8' ->
+    {'nvidia_h200': 8}. None when the list names no model."""
+    models: dict[str, int] = {}
+    for item in (tres or "").split(","):
+        key, separator, value = item.strip().partition("=")
+        if separator and key.startswith("gres/gpu:"):
+            count = parse_int(value)
+            if count is not None:
+                model = key[len("gres/gpu:"):]
+                models[model] = models.get(model, 0) + count
+    return models or None
+
+
+def node_detail_fields(details: dict[str, str]) -> dict[str, object]:
+    """The NodeSummary fields read straight from a scontrol record."""
+    user, time = reason_author(details.get("Reason"))
+    total_by_model = tres_gpus_by_model(details.get("CfgTRES", ""))
+    allocated_by_model = None
+    if total_by_model is not None:
+        listed = tres_gpus_by_model(details.get("AllocTRES", "")) or {}
+        allocated_by_model = {model: listed.get(model, 0) for model in total_by_model}
+    return {
+        "state_long": clean_optional(details.get("State")),
+        "reason_user": user,
+        "reason_time": time,
+        "boot_time": clean_time(details.get("BootTime")),
+        "last_busy_time": clean_time(details.get("LastBusyTime")),
+        "sockets": parse_int(details.get("Sockets", "")),
+        "cores_per_socket": parse_int(details.get("CoresPerSocket", "")),
+        "threads_per_core": parse_int(details.get("ThreadsPerCore", "")),
+        "real_memory_mb": parse_int(details.get("RealMemory", "")),
+        "tmp_disk_mb": parse_int(details.get("TmpDisk", "")),
+        "active_features": clean_optional(details.get("ActiveFeatures")),
+        "gpu_total_by_model": total_by_model,
+        "gpu_allocated_by_model": allocated_by_model,
+    }
+
+
 def parse_nodes(output: str, details_output: str = "", rejects: list[str] | None = None) -> list[NodeSummary]:
     details_by_node = parse_node_details(details_output)
     nodes_by_name: dict[str, NodeSummary] = {}
@@ -1522,6 +1602,7 @@ def parse_nodes(output: str, details_output: str = "", rejects: list[str] | None
             cpu_load=parse_float(details.get("CPULoad", "")),
             current_watts=parse_int(details.get("CurrentWatts", "")),
             average_watts=parse_int(details.get("AveWatts", "")),
+            **node_detail_fields(details),
         )
         if node_name in nodes_by_name:
             current = merge_node_summary(nodes_by_name[node_name], current)
@@ -1530,28 +1611,9 @@ def parse_nodes(output: str, details_output: str = "", rejects: list[str] | None
 
 
 def merge_node_summary(left: NodeSummary, right: NodeSummary) -> NodeSummary:
-    partitions = sorted(set(left.partitions) | set(right.partitions))
-    return NodeSummary(
-        node=left.node,
-        partitions=partitions,
-        state=left.state,
-        cpu_allocated=left.cpu_allocated,
-        cpu_idle=left.cpu_idle,
-        cpu_other=left.cpu_other,
-        cpu_total=left.cpu_total,
-        memory_mb=left.memory_mb,
-        gres=left.gres,
-        features=left.features,
-        reason=left.reason,
-        gpu_total=left.gpu_total,
-        gpu_allocated=left.gpu_allocated,
-        gpu_idle=left.gpu_idle,
-        memory_allocated_mb=left.memory_allocated_mb,
-        memory_free_mb=left.memory_free_mb,
-        cpu_load=left.cpu_load,
-        current_watts=left.current_watts,
-        average_watts=left.average_watts,
-    )
+    """One node listed under several partitions: the first row, with every
+    partition."""
+    return replace(left, partitions=sorted(set(left.partitions) | set(right.partitions)))
 
 
 # ---------------------------------------------------------------------------

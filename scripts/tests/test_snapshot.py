@@ -288,7 +288,9 @@ CANNED_NODE_DETAILS = "\n".join([
     "NodeName=calder-h200-01 Arch=x86_64 CPUAlloc=64 CPUTot=128 CPULoad=63.20 RealMemory=1546664 "
     "AllocMem=983040 FreeMem=401234 State=MIXED Partitions=gpu_hopper "
     "CfgTRES=cpu=128,mem=1546664M,billing=128,gres/gpu=8,gres/gpu:nvidia_h200=8 "
-    "AllocTRES=cpu=64,mem=960G,gres/gpu=5,gres/gpu:nvidia_h200=5 CurrentWatts=2310 AveWatts=1980",
+    "AllocTRES=cpu=64,mem=960G,gres/gpu=5,gres/gpu:nvidia_h200=5 CurrentWatts=2310 AveWatts=1980 "
+    "BootTime=2026-10-01T09:12:00 LastBusyTime=2026-10-12T11:59:40 Sockets=2 CoresPerSocket=32 ThreadsPerCore=2 "
+    "TmpDisk=3500000 ActiveFeatures=h200,nvlink",
     # Idle: AllocTRES lists nothing at all, which means 0 GPUs in use.
     "NodeName=calder-h200-02 Arch=x86_64 CPUAlloc=0 CPUTot=128 CPULoad=0.04 RealMemory=1546664 "
     "AllocMem=0 FreeMem=1501000 State=IDLE Partitions=gpu_hopper "
@@ -297,6 +299,7 @@ CANNED_NODE_DETAILS = "\n".join([
     "NodeName=calder-h200-05 Arch=x86_64 CPUAlloc=0 CPUTot=128 CPULoad=0.01 RealMemory=1546664 "
     "AllocMem=0 FreeMem=1500000 State=IDLE+DRAIN Partitions=gpu_hopper "
     "CfgTRES=cpu=128,mem=1546664M,billing=128,gres/gpu=8,gres/gpu:nvidia_h200=8 AllocTRES= "
+    "BootTime=None LastBusyTime=2026-10-11T22:10:00 "
     f"CurrentWatts=0 AveWatts=0 Reason={NHC_REASON} [root@2026-10-11T22:14:03]",
     # GPUs not accounted as TRES on this node: allocation is unknowable.
     "NodeName=calder-l40-01 Arch=x86_64 CPUAlloc=16 CPUTot=64 CPULoad=15.80 RealMemory=512000 "
@@ -674,6 +677,49 @@ class PartitionAndNodeTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Jobs and job arrays
 # ---------------------------------------------------------------------------
+
+
+class NodeDetailFieldTests(unittest.TestCase):
+    def nodes(self):
+        return {node.node: node for node in hs.parse_nodes(CANNED_NODES, CANNED_NODE_DETAILS)}
+
+    def test_scontrol_fields(self):
+        node = self.nodes()["calder-h200-01"]
+        self.assertEqual(node.state_long, "MIXED")
+        self.assertEqual((node.sockets, node.cores_per_socket, node.threads_per_core), (2, 32, 2))
+        self.assertEqual((node.real_memory_mb, node.tmp_disk_mb), (1546664, 3500000))
+        self.assertEqual(node.active_features, "h200,nvlink")
+        self.assertEqual((node.boot_time, node.last_busy_time), ("2026-10-01T09:12:00", "2026-10-12T11:59:40"))
+        self.assertEqual((node.gpu_total_by_model, node.gpu_allocated_by_model), ({"nvidia_h200": 8}, {"nvidia_h200": 5}))
+
+    def test_reason_author(self):
+        drained = self.nodes()["calder-h200-05"]
+        self.assertEqual((drained.state_long, drained.reason_user, drained.reason_time),
+                         ("IDLE+DRAIN", "root", "2026-10-11T22:14:03"))
+        # sinfo's reason text is unchanged; scontrol's 'None' boot time is None.
+        self.assertEqual(drained.reason, NHC_REASON)
+        self.assertIsNone(drained.boot_time)
+        self.assertEqual(hs.reason_author("Not responding"), (None, None))
+
+    def test_gpus_per_model(self):
+        nodes = self.nodes()
+        # An idle node's AllocTRES names no GPU: 0 of each configured model.
+        self.assertEqual(nodes["calder-h200-02"].gpu_allocated_by_model, {"nvidia_h200": 0})
+        # TRES lists that name no model: none per model (allocation itself
+        # stays unknown, as before).
+        self.assertIsNone(nodes["calder-l40-01"].gpu_total_by_model)
+        self.assertIsNone(nodes["calder-l40-01"].gpu_allocated)
+        self.assertEqual(hs.tres_gpus_by_model("gres/gpu:a=2,gres/gpu:b=1,gres/gpu=3,gres/gpumem=80G"), {"a": 2, "b": 1})
+
+    def test_merged_rows_keep_details(self):
+        node = self.nodes()["calder-cpu001"]
+        self.assertEqual(node.partitions, ["cpu_turin", "nodes"])
+        self.assertEqual((node.state_long, node.cpu_load), ("MIXED", 99.12))
+
+    def test_no_record_no_details(self):
+        node = hs.parse_nodes("gpu9|gpu|idle|0/64/0/64|512000|gpu:a100:4|(null)|none", "")[0]
+        for name in ("state_long", "reason_user", "boot_time", "sockets", "tmp_disk_mb", "gpu_total_by_model"):
+            self.assertIsNone(getattr(node, name), name)
 
 
 class ArrayTaskTests(unittest.TestCase):
