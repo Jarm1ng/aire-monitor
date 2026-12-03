@@ -537,7 +537,237 @@
     "nodes": 140,
     "jobs_json": 357,
     "node_details": 120,
-    "storage": 450
+    "storage": 450,
+    "reservations": 40,
+    "finished_jobs": 180,
+    "fair_share": 60,
+    "priorities": 50
   },
-  "job_usage": null
+  "job_usage": null,
+  "scheduling": {
+    "reservations": {
+      "status": "ok",
+      "note": null,
+      "lines": 2
+    },
+    "finished_jobs": {
+      "status": "ok",
+      "note": null,
+      "lines": 10
+    },
+    "fair_share": {
+      "status": "ok",
+      "note": null,
+      "lines": 2
+    },
+    "priorities": {
+      "status": "ok",
+      "note": null,
+      "lines": 2
+    }
+  },
+  "reservations": [
+    {
+      "name": "maint-oct",
+      "state": "INACTIVE",
+      "start_time": "2026-10-14T08:00:00",
+      "end_time": "2026-10-14T18:00:00",
+      "duration": "10:00:00",
+      "node_list": "calder-cpu001,calder-h200-[01-02,05],calder-l40-01",
+      "nodes": [
+        "calder-cpu001",
+        "calder-h200-01",
+        "calder-h200-02",
+        "calder-h200-05",
+        "calder-l40-01"
+      ],
+      "node_count": 5,
+      "partition": null,
+      "flags": [
+        "MAINT",
+        "IGNORE_JOBS",
+        "SPEC_NODES",
+        "ALL_NODES"
+      ],
+      "users": "root",
+      "accounts": null,
+      "features": null
+    },
+    {
+      "name": "gpu-course",
+      "state": "ACTIVE",
+      "start_time": "2026-10-12T09:00:00",
+      "end_time": "2026-10-12T17:00:00",
+      "duration": "08:00:00",
+      "node_list": "calder-h200-[01-02]",
+      "nodes": [
+        "calder-h200-01",
+        "calder-h200-02"
+      ],
+      "node_count": 2,
+      "partition": "gpu_hopper",
+      "flags": [
+        "SPEC_NODES"
+      ],
+      "users": null,
+      "accounts": "arc-users",
+      "features": null
+    }
+  ],
+  "finished_jobs": [
+    {
+      "job_id": "40100",
+      "name": "finetune-lora",
+      "partition": "gpu_hopper",
+      "state": "COMPLETED",
+      "state_text": null,
+      "exit_code": 0,
+      "signal": 0,
+      "elapsed": "05:12:09",
+      "time_limit": "2-00:00:00",
+      "start_time": "2026-10-11T14:02:11",
+      "end_time": "2026-10-11T19:14:20",
+      "node_list": "calder-h200-02"
+    },
+    {
+      "job_id": "40102",
+      "name": "eval|sweep",
+      "partition": "gpu_hopper",
+      "state": "FAILED",
+      "state_text": null,
+      "exit_code": 1,
+      "signal": 0,
+      "elapsed": "00:03:41",
+      "time_limit": "1-00:00:00",
+      "start_time": "2026-10-11T20:00:05",
+      "end_time": "2026-10-11T20:03:46",
+      "node_list": "calder-h200-02"
+    },
+    {
+      "job_id": "40103",
+      "name": "preprocess",
+      "partition": "cpu_turin",
+      "state": "TIMEOUT",
+      "state_text": null,
+      "exit_code": 0,
+      "signal": 0,
+      "elapsed": "1-00:00:12",
+      "time_limit": "1-00:00:00",
+      "start_time": "2026-10-10T21:30:00",
+      "end_time": "2026-10-11T21:30:12",
+      "node_list": "calder-cpu001"
+    },
+    {
+      "job_id": "40104_7",
+      "name": "sweep",
+      "partition": "gpu_hopper",
+      "state": "OUT_OF_MEMORY",
+      "state_text": null,
+      "exit_code": 0,
+      "signal": 125,
+      "elapsed": "00:41:02",
+      "time_limit": "04:00:00",
+      "start_time": "2026-10-12T08:10:00",
+      "end_time": "2026-10-12T08:51:02",
+      "node_list": "calder-h200-05"
+    },
+    {
+      "job_id": "40105",
+      "name": "wrong-partition",
+      "partition": "gpu_hopper",
+      "state": "CANCELLED",
+      "state_text": "CANCELLED by 12345",
+      "exit_code": 0,
+      "signal": 0,
+      "elapsed": "00:00:00",
+      "time_limit": "1-00:00:00",
+      "start_time": null,
+      "end_time": "2026-10-12T09:15:44",
+      "node_list": null
+    },
+    {
+      "job_id": "40106",
+      "name": "train",
+      "partition": "gpu_hopper",
+      "state": "NODE_FAIL",
+      "state_text": null,
+      "exit_code": 0,
+      "signal": 0,
+      "elapsed": "02:00:31",
+      "time_limit": "1-00:00:00",
+      "start_time": "2026-10-12T06:00:00",
+      "end_time": "2026-10-12T08:00:31",
+      "node_list": "calder-h200-05"
+    },
+    {
+      "job_id": "40107",
+      "name": "interactive",
+      "partition": "gpu_hopper",
+      "state": "CANCELLED",
+      "state_text": "CANCELLED+",
+      "exit_code": 0,
+      "signal": 15,
+      "elapsed": "00:10:00",
+      "time_limit": "1-00:00:00",
+      "start_time": "2026-10-12T10:00:00",
+      "end_time": "2026-10-12T10:10:00",
+      "node_list": "calder-h200-01"
+    },
+    {
+      "job_id": "40110",
+      "name": "odd",
+      "partition": "cpu_turin",
+      "state": "ENDED",
+      "state_text": "RECONFIG_FAIL",
+      "exit_code": 0,
+      "signal": 0,
+      "elapsed": "00:01:00",
+      "time_limit": "01:00:00",
+      "start_time": "2026-10-12T07:00:00",
+      "end_time": "2026-10-12T07:01:00",
+      "node_list": "calder-cpu001"
+    }
+  ],
+  "fair_share": [
+    {
+      "account": "arc-users",
+      "user": "abcd1234",
+      "raw_shares": 1,
+      "norm_shares": 0.012346,
+      "raw_usage": 4566798,
+      "effective_usage": 0.004512,
+      "fair_share": 0.8125
+    },
+    {
+      "account": "gpu-proj",
+      "user": "abcd1234",
+      "raw_shares": null,
+      "norm_shares": 0.5,
+      "raw_usage": 100,
+      "effective_usage": 1e-06,
+      "fair_share": null
+    }
+  ],
+  "priorities": [
+    {
+      "job_id": "35796",
+      "priority": 7100.0,
+      "age": 1200.0,
+      "fair_share": 4800.0,
+      "job_size": 100.0,
+      "partition": 1000.0,
+      "qos": 0.0,
+      "nice": 0.0
+    },
+    {
+      "job_id": "9918",
+      "priority": 0.0,
+      "age": 0.0,
+      "fair_share": 0.0,
+      "job_size": 0.0,
+      "partition": 0.0,
+      "qos": 0.0,
+      "nice": 0.0
+    }
+  ]
 }

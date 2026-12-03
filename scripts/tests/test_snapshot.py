@@ -347,10 +347,58 @@ CANNED_STORAGE = "\n".join([
 CANNED_REMOTE = f"calder-login-1.arc.leeds.ac.uk|{USER}|/users/{USER}|2026-10-12T13:00:00+01:00"
 
 # Remote clock for the TIME markers: (section, seconds after the start).
+# Scheduling details (--scheduling), as the four commands print them.
+# A coming maintenance window on every node, and a course reservation on
+# two GPU nodes, active now.
+CANNED_RESERVATIONS = "\n".join([
+    "ReservationName=maint-oct StartTime=2026-10-14T08:00:00 EndTime=2026-10-14T18:00:00 Duration=10:00:00 "
+    "Nodes=calder-cpu001,calder-h200-[01-02,05],calder-l40-01 NodeCnt=5 CoreCnt=640 Features=(null) "
+    "PartitionName=(null) Flags=MAINT,IGNORE_JOBS,SPEC_NODES,ALL_NODES TRES=cpu=640 Users=root Groups=(null) "
+    "Accounts=(null) Licenses=(null) State=INACTIVE BurstBuffer=(null) MaxStartDelay=(null)",
+    "ReservationName=gpu-course StartTime=2026-10-12T09:00:00 EndTime=2026-10-12T17:00:00 Duration=08:00:00 "
+    "Nodes=calder-h200-[01-02] NodeCnt=2 CoreCnt=256 Features=(null) PartitionName=gpu_hopper Flags=SPEC_NODES "
+    "TRES=cpu=256 Users=(null) Groups=(null) Accounts=arc-users Licenses=(null) State=ACTIVE BurstBuffer=(null) "
+    "MaxStartDelay=(null)",
+])
+# JobID|Partition|State|ExitCode|Elapsed|Timelimit|Start|End|NodeList|JobName
+# (the job name last: it may contain '|'). The running and pending jobs at
+# the end are still in the queue, so they are left out.
+CANNED_SACCT = "\n".join([
+    "40100|gpu_hopper|COMPLETED|0:0|05:12:09|2-00:00:00|2026-10-11T14:02:11|2026-10-11T19:14:20|calder-h200-02|finetune-lora",
+    "40102|gpu_hopper|FAILED|1:0|00:03:41|1-00:00:00|2026-10-11T20:00:05|2026-10-11T20:03:46|calder-h200-02|eval|sweep",
+    "40103|cpu_turin|TIMEOUT|0:0|1-00:00:12|1-00:00:00|2026-10-10T21:30:00|2026-10-11T21:30:12|calder-cpu001|preprocess",
+    "40104_7|gpu_hopper|OUT_OF_MEMORY|0:125|00:41:02|04:00:00|2026-10-12T08:10:00|2026-10-12T08:51:02|calder-h200-05|sweep",
+    "40105|gpu_hopper|CANCELLED by 12345|0:0|00:00:00|1-00:00:00|None|2026-10-12T09:15:44|None assigned|wrong-partition",
+    "40106|gpu_hopper|NODE_FAIL|0:0|02:00:31|1-00:00:00|2026-10-12T06:00:00|2026-10-12T08:00:31|calder-h200-05|train",
+    "40107|gpu_hopper|CANCELLED+|0:15|00:10:00|1-00:00:00|2026-10-12T10:00:00|2026-10-12T10:10:00|calder-h200-01|interactive",
+    "40110|cpu_turin|RECONFIG_FAIL|0:0|00:01:00|01:00:00|2026-10-12T07:00:00|2026-10-12T07:01:00|calder-cpu001|odd",
+    "40188|gpu_hopper|RUNNING|0:0|01:00:00|2-00:00:00|2026-10-12T11:00:00|Unknown|calder-h200-01|train-llm",
+    "9918|gpu_hopper|PENDING|0:0|00:00:00|04:00:00|Unknown|Unknown|None assigned|eval-after",
+])
+# Account|User|RawShares|NormShares|RawUsage|EffectvUsage|FairShare: one row
+# per account, the second indented as sshare's tree prints it.
+CANNED_SSHARE = "\n".join([
+    f"arc-users|{USER}|1|0.012346|4566798|0.004512|0.812500",
+    f" gpu-proj|{USER}|parent|0.500000|100|0.000001|inf",
+])
+# %i|%Y|%A|%F|%J|%P|%Q|%N for the pending jobs: the array's remainder and
+# the held job.
+CANNED_SPRIO = "\n".join([
+    "35796|7100|1200|4800|100|1000|0|0",
+    "9918|0|0|0|0|0|0|0",
+])
+CANNED_SCHEDULING = {
+    "reservations": CANNED_RESERVATIONS,
+    "finished_jobs": CANNED_SACCT,
+    "fair_share": CANNED_SSHARE,
+    "priorities": CANNED_SPRIO,
+}
+
 CANNED_CLOCK_START = 1760270400.0
 CANNED_STEPS = {
     "prelude": 0.012, "remote": 0.030, "partitions": 0.085, "nodes": 0.140, "jobs_json": 0.357,
     "jobs": 0.050, "node_details": 0.120, "job_details": 0.210, "storage": 0.450,
+    "reservations": 0.040, "finished_jobs": 0.180, "fair_share": 0.060, "priorities": 0.050,
 }
 
 
@@ -366,6 +414,7 @@ def round_trip_output(
     storage=CANNED_STORAGE,
     include_storage=True,
     remote=CANNED_REMOTE,
+    scheduling=None,
 ):
     """The remote script's stdout for one refresh, in the real section
     order with STATUS and TIME markers. pipe_jobs adds the fallback 'jobs'
@@ -396,6 +445,13 @@ def round_trip_output(
         section("job_details", job_details)
     if include_storage:
         section("storage", storage)
+    # Scheduling sections last, as the script runs them: {name: body} or
+    # {name: (body, status)}; each with the helper's line count.
+    for name, value in (scheduling or {}).items():
+        body, status = value if isinstance(value, tuple) else (value, 0)
+        count = len([line for line in body.splitlines()]) if body else 0
+        marker = "" if body.startswith("__HPC-SKIPPED:") else f"__HPC-LINES:{count}__"
+        section(name, "\n".join(part for part in (body, marker) if part), status)
     return "\n".join(lines) + "\n"
 
 
@@ -450,7 +506,8 @@ def build_snapshot_fixture():
     with pinned_timezone("UTC"):
         snapshot = hs.assemble_snapshot(
             calder_config(), CALDER, calder_volumes(),
-            "2026-10-12T12:00:01.250000+00:00", round_trip_output(), None, False,
+            "2026-10-12T12:00:01.250000+00:00", round_trip_output(scheduling=CANNED_SCHEDULING), None, False,
+            scheduling=hs.SCHEDULING_QUERIES,
             now=FIXTURE_NOW,
             started_at="2026-10-12T12:00:00+00:00",
             duration_ms=1250,
@@ -1354,7 +1411,11 @@ class AssembleTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], hs.SCHEMA_VERSION)
         self.assertEqual(keys[1:], ["collected_at", "cluster", "remote", "jobs", "partitions", "nodes", "storage",
                                     "errors", "warnings", "storage_skipped", "started_at", "duration_ms", "timings",
-                                    "job_usage"])
+                                    "job_usage", "scheduling", "reservations", "finished_jobs", "fair_share",
+                                    "priorities"])
+        # Not asked for: no scheduling at all.
+        self.assertEqual([payload[key] for key in ("scheduling", "reservations", "finished_jobs", "fair_share",
+                                                   "priorities")], [None] * 5)
         job_keys = list(payload["jobs"][0])
         start = job_keys.index("array_job_id")
         self.assertEqual(job_keys[start:start + 4], ["array_job_id", "array_pending_tasks", "array_throttle",
@@ -1460,6 +1521,247 @@ class AssembleTests(unittest.TestCase):
         snapshot = assemble("", error="Command failed with exit 255: snapshot collection")
         self.assertEqual(snapshot.errors, ["Command failed with exit 255: snapshot collection"])
         self.assertEqual((snapshot.storage, snapshot.warnings), (None, []))
+
+
+# ---------------------------------------------------------------------------
+# Scheduling details (--scheduling)
+# ---------------------------------------------------------------------------
+
+
+class SchedulingParserTests(unittest.TestCase):
+    def test_reservations(self):
+        rows, other = hs.parse_reservations(CANNED_RESERVATIONS)
+        self.assertEqual(other, [])
+        maint, course = rows
+        self.assertEqual((maint.name, maint.state, maint.start_time, maint.end_time, maint.duration),
+                         ("maint-oct", "INACTIVE", "2026-10-14T08:00:00", "2026-10-14T18:00:00", "10:00:00"))
+        self.assertEqual(maint.flags, ["MAINT", "IGNORE_JOBS", "SPEC_NODES", "ALL_NODES"])
+        self.assertEqual(maint.nodes, ["calder-cpu001", "calder-h200-01", "calder-h200-02", "calder-h200-05",
+                                       "calder-l40-01"])
+        self.assertEqual((maint.node_count, maint.partition, maint.users, maint.accounts), (5, None, "root", None))
+        self.assertEqual((course.partition, course.accounts, course.nodes),
+                         ("gpu_hopper", "arc-users", ["calder-h200-01", "calder-h200-02"]))
+
+    def test_no_reservations_is_an_empty_list(self):
+        # Any output without a ReservationName= record is "none", not an error.
+        for message in ("No reservations in the system", "", "\n\n"):
+            with self.subTest(message=message):
+                rows, _ = hs.parse_reservations(message)
+                self.assertEqual(rows, [])
+
+    def test_reservation_values_with_spaces_and_unset_nodes(self):
+        rows, _ = hs.parse_reservations(
+            "ReservationName=lic StartTime=2026-10-12T10:00:00 EndTime=Unknown Nodes=(null) NodeCnt=0 "
+            "Flags=LICENSE_ONLY Comment=Licence window for the course State=ACTIVE"
+        )
+        self.assertEqual((rows[0].node_list, rows[0].nodes, rows[0].end_time, rows[0].state),
+                         (None, [], None, "ACTIVE"))
+
+    def test_finished_jobs(self):
+        rows, unreadable = hs.parse_finished_jobs(CANNED_SACCT)
+        self.assertEqual(unreadable, [])
+        by_id = {row.job_id: row for row in rows}
+        # Still queued (running, pending): left out.
+        self.assertNotIn("40188", by_id)
+        self.assertNotIn("9918", by_id)
+        self.assertEqual([row.state for row in rows], ["COMPLETED", "FAILED", "TIMEOUT", "OUT_OF_MEMORY", "CANCELLED",
+                                                      "NODE_FAIL", "CANCELLED", "ENDED"])
+        failed = by_id["40102"]
+        # The job name keeps its '|' (it comes last).
+        self.assertEqual((failed.name, failed.exit_code, failed.signal), ("eval|sweep", 1, 0))
+        cancelled = by_id["40105"]
+        self.assertEqual((cancelled.state_text, cancelled.start_time, cancelled.node_list),
+                         ("CANCELLED by 12345", None, None))
+        self.assertEqual((by_id["40107"].state_text, by_id["40107"].signal), ("CANCELLED+", 15))
+        self.assertIsNone(by_id["40100"].state_text)
+        # A word this collector does not know: ended, neutrally.
+        self.assertEqual((by_id["40110"].state, by_id["40110"].state_text), ("ENDED", "RECONFIG_FAIL"))
+        self.assertEqual(by_id["40104_7"].end_time, "2026-10-12T08:51:02")
+
+    def test_finished_jobs_skip_unreadable_lines(self):
+        rows, unreadable = hs.parse_finished_jobs("sacct: error: Problem talking to the database\n1|2|3")
+        self.assertEqual((rows, len(unreadable)), ([], 2))
+
+    def test_fair_share(self):
+        rows, unreadable = hs.parse_fair_share(CANNED_SSHARE)
+        self.assertEqual(unreadable, [])
+        first, second = rows
+        self.assertEqual((first.account, first.user, first.raw_shares, first.raw_usage, first.fair_share),
+                         ("arc-users", USER, 1, 4566798, 0.8125))
+        # Indentation stripped; 'parent' and 'inf' are no numbers.
+        self.assertEqual((second.account, second.raw_shares, second.fair_share), ("gpu-proj", None, None))
+
+    def test_numbers_are_always_finite(self):
+        for value in ("nan", "inf", "-inf", "NaN", "Infinity"):
+            with self.subTest(value=value):
+                self.assertIsNone(hs.parse_finite(value))
+        self.assertEqual((hs.parse_finite("0.5"), hs.parse_whole("123.000000")), (0.5, 123))
+
+    def test_priorities(self):
+        rows, unreadable = hs.parse_priorities(CANNED_SPRIO + "\nYou are not running a supported priority plugin")
+        self.assertEqual(len(unreadable), 1)
+        remainder = rows[0]
+        self.assertEqual((remainder.job_id, remainder.priority, remainder.age, remainder.fair_share,
+                          remainder.job_size, remainder.partition, remainder.qos, remainder.nice),
+                         ("35796", 7100, 1200, 4800, 100, 1000, 0, 0))
+
+
+def scheduling_output(**bodies):
+    """The scheduling sections only, as {name: (body, status)}."""
+    sections, statuses = hs.split_sections(round_trip_output(scheduling=bodies))
+    return sections, statuses
+
+
+class SchedulingResolveTests(unittest.TestCase):
+    def resolve(self, queries=hs.SCHEDULING_QUERIES, **bodies):
+        sections, statuses = scheduling_output(**bodies)
+        return hs.resolve_scheduling(queries, sections, statuses)
+
+    def test_nothing_asked_for(self):
+        self.assertEqual(hs.resolve_scheduling((), {}, {}), (None, {}))
+
+    def test_answers(self):
+        outcomes, rows = self.resolve(**CANNED_SCHEDULING)
+        self.assertEqual({name: outcome.status for name, outcome in outcomes.items()},
+                         dict.fromkeys(hs.SCHEDULING_QUERIES, "ok"))
+        self.assertEqual(outcomes["finished_jobs"].lines, 10)
+        self.assertEqual([len(rows[name]) for name in hs.SCHEDULING_QUERIES], [2, 8, 2, 2])
+
+    def test_empty_answers_are_empty_lists(self):
+        outcomes, rows = self.resolve(reservations="No reservations in the system", finished_jobs="",
+                                      fair_share="", priorities="")
+        self.assertTrue(all(outcome.status == "ok" for outcome in outcomes.values()))
+        self.assertEqual([rows[name] for name in hs.SCHEDULING_QUERIES], [[], [], [], []])
+        self.assertEqual(outcomes["finished_jobs"].lines, 0)
+
+    def test_problems_are_named_quietly(self):
+        outcomes, rows = self.resolve(
+            reservations=("slurm_load_reservations error: Unable to contact slurm controller", 1),
+            finished_jobs=("", 124),
+            fair_share='sshare: error: Invalid field requested: "EffectvUsage"',
+            priorities=("__HPC-SKIPPED:missing__", 0),
+        )
+        self.assertEqual([outcomes[name].status for name in hs.SCHEDULING_QUERIES],
+                         ["failed", "timeout", "failed", "missing"])
+        self.assertEqual(outcomes["reservations"].note,
+                         "slurm_load_reservations error: Unable to contact slurm controller")
+        self.assertEqual(outcomes["fair_share"].note, 'sshare: error: Invalid field requested: "EffectvUsage"')
+        self.assertEqual(outcomes["finished_jobs"].note, "no answer in 5 s")
+        self.assertTrue(all(rows[name] is None for name in hs.SCHEDULING_QUERIES))
+
+    def test_skips_and_kills(self):
+        outcomes, _ = self.resolve(
+            reservations=("__HPC-SKIPPED:no-timeout__", 0),
+            finished_jobs=("__HPC-SKIPPED:budget__", 0),
+            fair_share=("", 137),
+            priorities=("sprio: command not found", 127),
+        )
+        self.assertEqual([outcomes[name].status for name in hs.SCHEDULING_QUERIES],
+                         ["no-timeout", "budget", "timeout", "missing"])
+
+    def test_cut(self):
+        # Asked for but never reached; and one the round trip ended inside.
+        output = round_trip_output(scheduling={"reservations": CANNED_RESERVATIONS})
+        output += "=====HPC-SECTION:finished_jobs=====\n40100|gpu_hopper|COMPLETED\n"
+        sections, statuses = hs.split_sections(output)
+        outcomes, rows = hs.resolve_scheduling(hs.SCHEDULING_QUERIES, sections, statuses)
+        self.assertEqual([outcomes[name].status for name in hs.SCHEDULING_QUERIES], ["ok", "cut", "cut", "cut"])
+        self.assertIsNone(rows["finished_jobs"])
+
+    def test_some_unreadable_lines(self):
+        outcomes, rows = self.resolve(queries=("priorities",), priorities=CANNED_SPRIO + "\nsprio: warning: odd")
+        self.assertEqual(outcomes["priorities"].status, "ok")
+        self.assertEqual(outcomes["priorities"].note, "1 unreadable line: sprio: warning: odd")
+        self.assertEqual(len(rows["priorities"]), 2)
+
+
+class SchedulingAssembleTests(unittest.TestCase):
+    def test_snapshot_carries_the_answers(self):
+        snapshot = assemble(round_trip_output(scheduling=CANNED_SCHEDULING), scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual((snapshot.errors, snapshot.warnings), ([], []))
+        self.assertEqual(sorted(snapshot.scheduling), sorted(hs.SCHEDULING_QUERIES))
+        self.assertEqual(len(snapshot.reservations), 2)
+        self.assertEqual(len(snapshot.finished_jobs), 8)
+        self.assertEqual(len(snapshot.fair_share), 2)
+        self.assertEqual(len(snapshot.priorities), 2)
+        self.assertIn("finished_jobs", snapshot.timings)
+
+    def test_problems_never_become_warnings_or_errors(self):
+        snapshot = assemble(round_trip_output(scheduling={
+            "reservations": ("boom", 1), "finished_jobs": ("", 124), "fair_share": ("__HPC-SKIPPED:missing__", 0),
+        }), scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual((snapshot.errors, snapshot.warnings), ([], []))
+        self.assertEqual(snapshot.scheduling["priorities"].status, "cut")
+        self.assertIsNone(snapshot.reservations)
+
+    def test_a_timeout_that_cut_only_scheduling_is_quiet(self):
+        output = round_trip_output(scheduling={"reservations": CANNED_RESERVATIONS})
+        output += "=====HPC-SECTION:finished_jobs=====\n"
+        snapshot = assemble(output, error="SSH round trip timed out after 30 s", timed_out=True,
+                            scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual((snapshot.errors, snapshot.warnings), ([], []))
+        self.assertEqual(snapshot.scheduling["finished_jobs"].status, "cut")
+        self.assertEqual(len(snapshot.reservations), 2)
+
+    def test_a_timeout_before_storage_finished_still_warns(self):
+        output = round_trip_output(include_storage=False) + "=====HPC-SECTION:storage=====\n"
+        snapshot = assemble(output, error="SSH round trip timed out after 30 s", timed_out=True,
+                            scheduling=hs.SCHEDULING_QUERIES)
+        self.assertTrue(any("cut during storage" in warning for warning in snapshot.warnings), snapshot.warnings)
+        self.assertEqual(snapshot.scheduling["reservations"].status, "cut")
+
+    def test_job_usage_asked_for_and_missing_still_warns(self):
+        output = round_trip_output()
+        self.assertFalse(hs.only_scheduling_cut(*hs.split_sections(output), False, True))
+        self.assertTrue(hs.only_scheduling_cut(*hs.split_sections(output), False, False))
+
+
+class SchedulingScriptTextTests(unittest.TestCase):
+    def script(self, queries=hs.SCHEDULING_QUERIES, **kwargs):
+        return hs.build_remote_script(calder_volumes(), scheduling=queries, **kwargs)
+
+    def test_only_when_asked_for(self):
+        plain = hs.build_remote_script(calder_volumes(), include_job_usage=True)
+        self.assertNotIn("hpc_query", plain)
+        self.assertNotIn("hpc_started", plain)
+        for command in ("show reservation", "sacct", "sshare", "sprio"):
+            self.assertNotIn(command, plain)
+        self.assertNotIn("hpc_query", hs.build_jobs_fallback_script())
+
+    def test_the_exact_commands(self):
+        script = self.script()
+        self.assertIn("hpc_query reservations scontrol -o show reservation\n", script)
+        self.assertIn('hpc_query finished_jobs sacct -u "$USER" -X -n -P -S now-1days '
+                      "-o JobID,Partition,State,ExitCode,Elapsed,Timelimit,Start,End,NodeList,JobName\n", script)
+        self.assertIn("hpc_query fair_share sshare -U -n -P -o "
+                      "Account,User,RawShares,NormShares,RawUsage,EffectvUsage,FairShare\n", script)
+        self.assertIn("hpc_query priorities sprio -u \"$USER\" -h -o '%i|%Y|%A|%F|%J|%P|%Q|%N'\n", script)
+        # Only the queries asked for, always in the same order.
+        only = self.script(("priorities", "reservations"))
+        self.assertEqual([line.split()[1] for line in only.splitlines() if line.startswith("hpc_query ")],
+                         ["reservations", "priorities"])
+
+    def test_bounded_and_budgeted(self):
+        script = self.script(scheduling_budget=29)
+        self.assertIn('hpc_out=$(timeout -k 2 5 "$@" 2>&1)', script)
+        self.assertIn("if timeout -k 2 5 true >/dev/null 2>&1; then", script)
+        self.assertIn("-gt 17 ]", script)
+        self.assertEqual([hs.scheduling_latest_start(budget) for budget in (30, 29, 12, 5)], [18, 17, 0, -7])
+        self.assertIn("tail -n 1000", script)
+        # The clock is the script's first command, before the prelude.
+        self.assertEqual(script.splitlines()[1], "hpc_started=$(date +%s 2>/dev/null) || hpc_started=''")
+
+    def test_last_after_storage_and_job_usage(self):
+        script = self.script(include_job_usage=True)
+        self.assertLess(script.index("section storage"), script.index("section job_usage"))
+        self.assertLess(script.index("section job_usage"), script.index("hpc_query reservations"))
+
+    def test_syntax_in_every_shell(self):
+        for shell in available_shells():
+            with self.subTest(shell=shell):
+                completed = subprocess.run([shell, "-n", "-c", self.script(include_job_usage=True)], check=False,
+                                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -1641,12 +1943,15 @@ class RemoteScriptHarnessTests(unittest.TestCase):
         self.env = {"PATH": self.bin + os.pathsep + "/usr/bin:/bin", "USER": "alice", "HOME": self.home,
                     "LC_ALL": "C"}
 
-    def run_script(self, shell="/bin/sh", include_storage=True, **extra_env):
+    def run_script(self, shell="/bin/sh", include_storage=True, scheduling=(), scheduling_budget=None,
+                   **extra_env):
         for path in (self.calls, self.timeout_log):
             if os.path.exists(path):
                 os.remove(path)
+        script = hs.build_remote_script(self.volumes, include_storage=include_storage, scheduling=scheduling,
+                                        scheduling_budget=scheduling_budget)
         completed = subprocess.run(
-            [shell, "-c", hs.build_remote_script(self.volumes, include_storage=include_storage)],
+            [shell, "-c", script],
             check=False, capture_output=True, text=True, env=dict(self.env, **extra_env), cwd=self.home,
             stdin=subprocess.DEVNULL, timeout=60,
         )
@@ -1687,6 +1992,94 @@ class RemoteScriptHarnessTests(unittest.TestCase):
                                  sorted(["prelude", "remote", "partitions", "nodes", "jobs_json", "node_details",
                                          "storage"]))
                 self.assertEqual({node.node: node.reason for node in snapshot.nodes}["calder-h200-05"], NHC_REASON)
+
+    def scheduling_stubs(self):
+        """scontrol answers reservations; sacct, sshare and sprio print the
+        canned answers. Each logs its call."""
+        calls = hs.shell_single_quote(self.calls)
+        for name, body in (("reservations", CANNED_RESERVATIONS), ("sacct", CANNED_SACCT.replace(USER, "alice")),
+                           ("sshare", CANNED_SSHARE.replace(USER, "alice")), ("sprio", CANNED_SPRIO)):
+            with open(os.path.join(self.data, name), "w", encoding="utf-8") as handle:
+                handle.write(body + "\n")
+        data = hs.shell_single_quote(self.data)
+        _write_stub(self.bin, "scontrol", (
+            f'printf "scontrol %s\\n" "$*" >> {calls}\n'
+            f'if [ "$1" = -o ] && [ "$2" = show ] && [ "$3" = reservation ]; then cat {data}/reservations; exit 0; fi\n'
+            f'if [ "$2" = node ]; then cat {data}/node_details; exit 0; fi\n'
+            'exit 1\n'
+        ))
+        for name in ("sacct", "sshare", "sprio"):
+            _write_stub(self.bin, name, f'printf "{name} %s\\n" "$*" >> {calls}\ncat {data}/{name}\n')
+
+    def test_scheduling_in_every_shell(self):
+        self.scheduling_stubs()
+        for shell in available_shells():
+            with self.subTest(shell=shell):
+                output = self.run_script(shell, include_storage=False, scheduling=hs.SCHEDULING_QUERIES)
+                sections, statuses = hs.split_sections(output)
+                self.assertEqual(list(statuses)[-4:], list(hs.SCHEDULING_QUERIES))
+                calls = self.read_log(self.calls)
+                self.assertIn("scontrol -o show reservation", calls)
+                self.assertIn("sacct -u alice -X -n -P -S now-1days -o "
+                              "JobID,Partition,State,ExitCode,Elapsed,Timelimit,Start,End,NodeList,JobName", calls)
+                self.assertIn("sshare -U -n -P -o Account,User,RawShares,NormShares,RawUsage,EffectvUsage,FairShare",
+                              calls)
+                self.assertIn("sprio -u alice -h -o %i|%Y|%A|%F|%J|%P|%Q|%N", calls)
+                # Every query ran under `timeout -k 2 5`.
+                bounded = [line for line in self.read_log(self.timeout_log) if line.startswith("-k 2 5 ")]
+                self.assertEqual([line.split()[3] for line in bounded if line.split()[3] != "true"],
+                                 ["scontrol", "sacct", "sshare", "sprio"])
+                snapshot = self.snapshot(output, skip_storage=True, scheduling=hs.SCHEDULING_QUERIES)
+                self.assertEqual((snapshot.errors, snapshot.warnings), ([], []))
+                self.assertEqual({name: outcome.status for name, outcome in snapshot.scheduling.items()},
+                                 dict.fromkeys(hs.SCHEDULING_QUERIES, "ok"))
+                self.assertEqual([len(snapshot.reservations), len(snapshot.finished_jobs), len(snapshot.fair_share),
+                                  len(snapshot.priorities)], [2, 8, 2, 2])
+                self.assertEqual(snapshot.finished_jobs[1].name, "eval|sweep")
+
+    def test_scheduling_commands_missing(self):
+        # No sacct, sshare or sprio on this PATH: each is skipped, quietly.
+        output = self.run_script(include_storage=False, scheduling=hs.SCHEDULING_QUERIES)
+        snapshot = self.snapshot(output, skip_storage=True, scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual([snapshot.scheduling[name].status for name in hs.SCHEDULING_QUERIES[1:]],
+                         ["missing", "missing", "missing"])
+        self.assertEqual((snapshot.errors, snapshot.warnings), ([], []))
+        self.assertFalse(any(line.startswith("sacct") for line in self.read_log(self.calls)))
+
+    def test_scheduling_never_runs_unbounded(self):
+        # A `timeout` that cannot bound anything: no query runs at all.
+        self.scheduling_stubs()
+        _write_stub(self.bin, "timeout", 'exit 125\n')
+        output = self.run_script(scheduling=hs.SCHEDULING_QUERIES)
+        snapshot = self.snapshot(output, scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual({outcome.status for outcome in snapshot.scheduling.values()}, {"no-timeout"})
+        calls = self.read_log(self.calls)
+        self.assertFalse(any(call.split()[0] in ("sacct", "sshare", "sprio") for call in calls))
+        self.assertNotIn("scontrol -o show reservation", calls)
+
+    def test_scheduling_skipped_when_the_budget_is_gone(self):
+        self.scheduling_stubs()
+        output = self.run_script(scheduling=hs.SCHEDULING_QUERIES, scheduling_budget=8)
+        snapshot = self.snapshot(output, scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual({outcome.status for outcome in snapshot.scheduling.values()}, {"budget"})
+        self.assertFalse(any(call.split()[0] in ("sacct", "sshare", "sprio") for call in self.read_log(self.calls)))
+
+    def test_scheduling_without_a_clock_runs_nothing(self):
+        # A `date` that cannot print seconds: the budget cannot be checked.
+        self.scheduling_stubs()
+        _write_stub(self.bin, "date", 'case "$1" in +%s) exit 1 ;; esac\nexec /bin/date "$@"\n')
+        output = self.run_script(scheduling=hs.SCHEDULING_QUERIES)
+        snapshot = self.snapshot(output, scheduling=hs.SCHEDULING_QUERIES)
+        self.assertEqual({outcome.status for outcome in snapshot.scheduling.values()}, {"budget"})
+
+    def test_scheduling_query_that_times_out(self):
+        self.scheduling_stubs()
+        output = self.run_script(include_storage=False, scheduling=("finished_jobs",), HPC_SELFTEST_STALL="alice",
+                                 HPC_SELFTEST_STALL_COMMAND="sacct")
+        snapshot = self.snapshot(output, skip_storage=True, scheduling=("finished_jobs",))
+        self.assertEqual(snapshot.scheduling["finished_jobs"].status, "timeout")
+        self.assertIsNone(snapshot.finished_jobs)
+        self.assertEqual((snapshot.errors, snapshot.warnings), ([], []))
 
     def test_fallback_path(self):
         output = self.run_script(HPC_SELFTEST_JSON_RC="1")
@@ -2050,6 +2443,16 @@ class CLITests(unittest.TestCase):
         self.assertEqual((args.hostname, args.cluster_id, args.timeout, args.skip_storage),
                          ("calder.leeds.ac.uk", "calder", hs.DEFAULT_TIMEOUT, False))
         self.assertTrue(hs.parse_args(["--skip-storage"]).skip_storage)
+
+    def test_scheduling_argument(self):
+        self.assertEqual(hs.parse_args([]).scheduling, ())
+        self.assertEqual(hs.parse_args(["--scheduling", "priorities,reservations"]).scheduling,
+                         ("reservations", "priorities"))
+        self.assertEqual(hs.scheduling_queries(" fair_share , fair_share "), ("fair_share",))
+        for bad in ("squeue", "", "reservations,rm -rf"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    hs.scheduling_queries(bad)
 
     def test_timeout_validation(self):
         for bad in ("0", "-5", "ten"):
