@@ -19,10 +19,28 @@ struct MenuBarMenuPreview: View {
             }
         }
         .padding(.vertical, 5)
-        .frame(width: MenuMetrics.minimumWidth)
+        .frame(width: width)
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.97))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+    }
+
+    private var width: CGFloat {
+        Self.width(for: entries)
+    }
+
+    /// At least the menu's minimum; a plain row too long for it widens the
+    /// menu, as AppKit does (job rows are fitted instead).
+    static func width(for entries: [MenuEntry]) -> CGFloat {
+        let font = MenuMetrics.font
+        let widest = entries.compactMap { entry -> CGFloat? in
+            guard case .item(let item) = entry, item.trailing == nil, item.protectedSuffix == nil else {
+                return nil
+            }
+            let title = ceil((item.title as NSString).size(withAttributes: [.font: font]).width)
+            return title + CGFloat(item.indent) * MenuMetrics.indentPerLevel + MenuMetrics.trailingOverhead
+        }.max() ?? 0
+        return max(MenuMetrics.minimumWidth, widest)
     }
 
     @ViewBuilder
@@ -49,30 +67,35 @@ struct MenuBarMenuPreview: View {
 
     private func nativeRow(_ item: MenuItemModel) -> some View {
         let isHighlighted = item.id == highlighted
+        let indent = CGFloat(item.indent) * MenuMetrics.indentPerLevel
+        let isFitted = item.trailing != nil || item.protectedSuffix != nil
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
-                if let suffix = item.protectedSuffix, item.title.hasSuffix(suffix) {
-                    Text(String(item.title.dropLast(suffix.count)))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(suffix)
-                        .lineLimit(1)
-                        .fixedSize()
-                } else {
-                    Text(item.title)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                // The real menu's title: a job's name is shortened so its
+                // figure and id stay whole; any other row keeps its whole
+                // title and widens the menu.
+                Text(MenuMetrics.fittedTitle(item))
+                    .lineLimit(1)
+                    .fixedSize()
                 Spacer(minLength: 12)
                 if let trailing = item.trailing {
                     Text(trailing)
                         .monospacedDigit()
                         .lineLimit(1)
+                        .fixedSize()
+                        // The warning tone, plain while highlighted, as the
+                        // menu's delegate does.
+                        .foregroundStyle(item.trailingIsWarning && !isHighlighted ? Color(nsColor: .systemOrange) : (isHighlighted ? Color.white : Color.primary))
                 }
             }
-            .frame(width: MenuMetrics.trailingTab - CGFloat(item.indent) * MenuMetrics.indentPerLevel, alignment: .leading)
-            .padding(.leading, CGFloat(item.indent) * MenuMetrics.indentPerLevel)
+            .frame(width: isFitted ? MenuMetrics.trailingTab - indent : nil, alignment: .leading)
+            .frame(minWidth: MenuMetrics.trailingTab - indent, alignment: .leading)
+            .padding(.leading, indent)
             Spacer(minLength: 0)
+            if let key = item.keyEquivalent {
+                Text("⌘\(key.uppercased())")
+                    .foregroundStyle(isHighlighted ? Color.white : Color.secondary)
+            }
             if item.submenu != nil {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))

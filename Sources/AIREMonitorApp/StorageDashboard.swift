@@ -23,7 +23,7 @@ struct StorageDashboard: View {
     }
 
     var body: some View {
-        // Parsed once per history version, windowed like the Trends tab.
+        // Parsed once per history version, windowed like Capacity's charts.
         let slice = TrendTimeline.cached(for: history).slice(window)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
@@ -179,7 +179,6 @@ struct StorageCard: View {
         // cards line up even when only some have a trend chart or file bar.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .groupSurface()
-        .animation(AppMotion.ease, value: percent)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.label) storage")
         .accessibilityValue(accessibilitySummary)
@@ -257,12 +256,21 @@ struct StorageCard: View {
         return lines.joined(separator: "\n")
     }
 
+    /// The block as one sentence: "85 percent used: 3,468 GiB used, 628
+    /// GiB free of a 4,096 GiB limit; 4,889,915 of 6,000,000 files;
+    /// warning, Lustre project quota".
     private var accessibilitySummary: String {
         var parts: [String] = []
         if item.usedPercent != nil {
             parts.append("\(Int((item.usedPercent ?? 0).rounded())) percent used")
         } else {
             parts.append("usage not available")
+        }
+        if item.usedGB != nil || item.limitGB != nil {
+            parts[0] += ": \(formatGB(item.usedGB)) used, \(formatGB(item.availableGB)) free of a \(formatGB(item.limitGB)) \(limitTitle.lowercased())"
+        }
+        if let files = item.fileCount, let limit = item.fileLimit ?? item.fileQuota {
+            parts.append("\(groupedNumber(files)) of \(groupedNumber(limit)) files")
         }
         if isOverQuota {
             parts.append("over quota")
@@ -446,7 +454,7 @@ struct StorageFileBar: View {
                 Spacer()
                 Text("\(count.map(groupedNumber) ?? missingValuePlaceholder) of \(groupedNumber(limit))")
                     .monospacedDigit()
-                    .foregroundStyle(tone == .normal || tone == .unavailable ? AppColor.textSecondary : tone.color)
+                    .legibleForeground(tone == .normal || tone == .unavailable ? AppColor.textSecondary : tone.color)
             }
             .font(AppFont.caption)
             .foregroundStyle(AppColor.textSecondary)

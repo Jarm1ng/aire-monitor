@@ -209,6 +209,7 @@ public struct ClusterBlockView: View {
                 }
             }
             .opacity(model.isStale ? Opacity.dimmed : 1)
+            .contentTransition(.numericText())
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.name)

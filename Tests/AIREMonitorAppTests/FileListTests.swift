@@ -196,3 +196,60 @@ struct FileActivityLineTests {
         #expect(FileActivityLine.make(transfers: [], operations: []) == nil)
     }
 }
+
+@Suite("One wording for units")
+struct UnitWordingTests {
+    @Test("Sizes in the storage figures' binary units", arguments: [
+        (Int64(0), "0 B"),
+        (512, "512 B"),
+        (1023, "1,023 B"),
+        (1024, "1.0 KiB"),
+        (1536, "1.5 KiB"),
+        (19_608_371, "18.7 MiB"),
+        (104_857_600, "100 MiB"),
+        (1_073_689_395, "1.0 GiB"),
+        (3_220_000_000, "3.0 GiB")
+    ])
+    func byteSizes(bytes: Int64, expected: String) {
+        #expect(byteSizeText(bytes) == expected)
+    }
+
+    @Test("A file's age reads as the rest of the app's ages, then a date")
+    func fileAges() {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        #expect(FileDisplay.modifiedText(now.addingTimeInterval(-2 * 3600), now: now) == "2 h ago")
+        #expect(FileDisplay.modifiedText(now.addingTimeInterval(-10 * 60), now: now) == "10 min ago")
+        #expect(FileDisplay.modifiedText(now.addingTimeInterval(-3 * 86_400), now: now) == "3 d ago")
+        #expect(FileDisplay.modifiedText(now.addingTimeInterval(-30), now: now) == "just now")
+        // A login node's clock a little ahead: still just now; far ahead stays visible.
+        #expect(FileDisplay.modifiedText(now.addingTimeInterval(60), now: now) == "just now")
+        #expect(FileDisplay.modifiedText(now.addingTimeInterval(2 * 3600 + 30), now: now) == "in 2 h")
+        // Older than a month: the date, no "ago".
+        let old = FileDisplay.modifiedText(now.addingTimeInterval(-40 * 86_400), now: now)
+        #expect(!old.contains("ago"))
+        #expect(old.contains("2026"))
+        #expect(FileDisplay.modifiedText(nil, now: now) == missingValuePlaceholder)
+        // The listing's age, redrawn every 30 s: no seconds figure.
+        #expect(FileDisplay.relativeText(now.addingTimeInterval(-41), now: now) == "just now")
+        #expect(FileDisplay.relativeText(now.addingTimeInterval(-90), now: now) == "1 min ago")
+    }
+
+    @Test("Durations: one wording, compact in rows")
+    func durations() {
+        #expect(slurmDurationText(seconds: 23 * 3600 + 21 * 60, compact: true) == "23 h 21")
+        #expect(slurmDurationText(seconds: 23 * 3600 + 21 * 60) == "23 h 21 min")
+        #expect(slurmDurationText(seconds: 28 * 3600 + 5 * 60, compact: true) == "1 day 4 h")
+        #expect(slurmDurationText(seconds: 45, compact: true) == "45 s")
+        #expect(JobListFormat.duration(seconds: 3 * 86_400) == "3 days")
+    }
+}
+
+@Suite("Job memory in binary units")
+struct JobMemoryUnitTests {
+    @Test("A job's memory reads in GiB and MiB, as storage does")
+    func memory() {
+        #expect(JobUsageFormat.gigabytes(1434) == "1.4 GiB")
+        #expect(JobUsageFormat.gigabytes(512) == "512 MiB")
+        #expect(JobUsageFormat.gigabytes(81_920) == "80.0 GiB")
+    }
+}

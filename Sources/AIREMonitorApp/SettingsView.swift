@@ -3,8 +3,7 @@ import SwiftUI
 
 /// The Settings window (⌘,): the account, how sessions are kept and
 /// shared, notifications and the app's general preferences. Every control
-/// binds to the same AppModel property, and follows the same rules, as the
-/// old sidebar form and Sessions card did.
+/// binds to an AppModel property and follows its rules.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     /// Remembered, and set by the session bar to open a given tab.
@@ -140,7 +139,7 @@ struct AccountSettings: View {
                     HStack(spacing: Spacing.item) {
                         SavedPasswordStatus(model: model)
                         Spacer(minLength: Spacing.item)
-                        Button("Forget Saved Password", role: .destructive) {
+                        Button("Forget saved password", role: .destructive) {
                             model.forgetSavedPassword()
                         }
                         .help("Remove the saved university password from the macOS Keychain")
@@ -148,7 +147,7 @@ struct AccountSettings: View {
                 }
                 if let warning = model.keychainWarning, !warning.isEmpty {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(StatusTone.warning.color)
+                        .legibleForeground(StatusTone.warning.color)
                 }
             }
 
@@ -217,7 +216,7 @@ struct SavedPasswordStatus: View {
     var body: some View {
         if model.savedPasswordRejected {
             Label("The saved password was rejected", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(StatusTone.warning.color)
+                .legibleForeground(StatusTone.warning.color)
                 .help("The cluster refused the saved password last time, so it is not sent again until a typed password works or you forget it.")
         } else {
             Label(
@@ -231,8 +230,7 @@ struct SavedPasswordStatus: View {
 
 // MARK: - Sessions
 
-/// How the sessions are shared and kept: the old Sessions card's
-/// controls, with the same bindings and rules (sharing locked on in away mode).
+/// How the sessions are shared and kept (sharing locked on in away mode).
 struct SessionsSettings: View {
     @ObservedObject var model: AppModel
     @State private var showsSharingDetails = false
@@ -572,7 +570,7 @@ struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Show in Menu Bar", selection: $model.menuBarTitleMode) {
+                Picker("Show in menu bar", selection: $model.menuBarTitleMode) {
                     ForEach(StatusTitleMode.allCases, id: \.self) { mode in
                         Text(mode.menuTitle).tag(mode)
                     }
@@ -591,7 +589,7 @@ struct GeneralSettings: View {
 
             Section {
                 HStack {
-                    Button("Open Desktop Widget") {
+                    Button("Open desktop widget") {
                         model.openDesktopWidget()
                     }
                     .disabled(model.isPreparingDesktopWidget)

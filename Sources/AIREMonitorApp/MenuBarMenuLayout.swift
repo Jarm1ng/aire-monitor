@@ -152,14 +152,6 @@ enum MenuEntry: Equatable, Identifiable {
         }
     }
 
-    /// Hosted SwiftUI rows are informational: disabled, never highlighted,
-    /// skipped by the arrow keys.
-    var isHosted: Bool {
-        switch self {
-        case .clusterHeader, .note, .gpuPool, .storage: return true
-        case .item, .separator: return false
-        }
-    }
 }
 
 // MARK: - Job lines
@@ -297,7 +289,7 @@ enum MenuBarMenuLayout {
         }
         if let oldest = digest.oldestLiveSince, now.timeIntervalSince(oldest) >= SessionAge.renewSuggestedAfter {
             entries.append(.note(id: "renew.note", MenuNote(
-                text: "Signed in \(SessionAge.text(now.timeIntervalSince(oldest))) ago — sessions have ended about 12 h after the VPN began",
+                text: "Signed in \(SlurmTimestamp.ageText(from: oldest, now: now)) — sessions have ended about 12 h after the VPN began",
                 tone: .warning
             )))
         }
@@ -431,7 +423,7 @@ enum MenuBarMenuLayout {
                 statusText: upText,
                 dot: aging ? .warning : .live,
                 accessibilityLabel: "\(name), live" + (cluster.sessionSince.map {
-                    ", signed in \(SessionAge.text(now.timeIntervalSince($0))) ago"
+                    ", signed in \(SlurmTimestamp.ageText(from: $0, now: now))"
                 } ?? "")
             )),
             .item(MenuItemModel(

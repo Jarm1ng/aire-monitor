@@ -157,13 +157,17 @@ struct JobQueueCountsTests {
         let summary = ClusterSidebarSummary(jobs: jobs, fleet: fleet)
         // One line: the queue. VoiceOver also hears the idle GPUs.
         #expect(summary.text == "9 running · 1 pending · 11 held")
+        // Too narrow a row drops the last parts whole, never a figure.
+        #expect(summary.parts == ["9 running", "1 pending", "11 held"])
         #expect(summary.spoken == "9 running, 1 pending, 11 held; 0 of 8 H200 idle, and 1 more GPU model")
         #expect(!summary.text.contains("12 pending"))
 
         let cpuOnly = ClusterSidebarSummary(jobs: [job("1", state: "RUNNING")], fleet: GPUFleet(nodes: []))
         #expect(cpuOnly.text == "1 running · 0 pending")
         #expect(cpuOnly.spoken == "1 running, 0 pending")
+        #expect(cpuOnly.parts == ["1 running", "0 pending"])
         #expect(ClusterSidebarSummary(text: "Signs in next").text == "Signs in next")
+        #expect(ClusterSidebarSummary(text: "Signs in next").parts == ["Signs in next"])
     }
 }
 
@@ -359,7 +363,6 @@ struct OverviewDigestTests {
             input(.aire, snapshot: snapshot(jobs: [])),
             input(.calder, phase: .loadingFirstSnapshot, snapshot: nil)
         ])
-        #expect(loading.missing.first?.tagText == "loading")
         #expect(loading.emptyQueueDetail.contains("Calder is still loading"))
         let unreachable = OverviewDigest(clusters: [
             input(.aire, snapshot: snapshot(jobs: [])),
@@ -422,6 +425,21 @@ struct OverviewDigestTests {
         #expect(items.first { $0.text == "L40 GPUs unavailable" }?.tab == .capacity)
         #expect(items.first { $0.text.hasPrefix("Scratch") }?.tone == .critical)
         #expect(items.first { $0.text.hasSuffix("held") }?.tone == .warning)
+        #expect(items.first { $0.id == "jobs-never" }?.sentence == "1 job can never start: the job it depends on failed. Cancel and resubmit it.")
+    }
+
+    @Test("A job that asks for more than its partition allows can never start either")
+    func neverStartsAsSubmitted() throws {
+        let jobs = [
+            job("1", state: "PENDING", reason: "(PartitionTimeLimit)"),
+            job("2", state: "PENDING", reason: "(DependencyNeverSatisfied)"),
+            job("3", state: "PENDING", reason: "(QOSMaxJobsPerUserLimit)")
+        ]
+        let digest = OverviewDigest(clusters: [input(.calder, snapshot: snapshot(jobs: jobs))])
+        let item = try #require(digest.attention.first?.items.first { $0.id == "jobs-never" })
+        #expect(item.text == "2 jobs can never start")
+        #expect(item.sentence == "2 jobs can never start as submitted. Cancel and resubmit them.")
+        #expect(item.help.contains("partition, QOS or account"))
     }
 
     @Test("Attention rows: one per item, most severe first, each with one sentence and one fix")
@@ -579,58 +597,6 @@ struct OverviewDigestTests {
             OverviewClusterInput(profile: .calder, phase: .notConnected, snapshot: nil, refreshFailure: failure(.transport, count: 5))
         ])
         #expect(notSignedIn.attention.isEmpty)
-    }
-}
-
-// MARK: - Job entries
-
-// MARK: - State pills
-
-@Suite("State pill wording")
-struct StatePillPresentationTests {
-    @Test("Node codes become plain words with the raw code and flags in the tooltip", arguments: [
-        ("mix-", "Mixed", "calendar.badge.clock", "planned by backfill"),
-        ("drain*", "Drained", "exclamationmark.circle", "not responding"),
-        ("down$", "Down", "wrench.and.screwdriver", "maintenance reservation"),
-        ("idle", "Idle", nil, "no CPUs allocated"),
-        ("alloc", "Allocated", nil, "every CPU on the node is allocated")
-    ] as [(String, String, String?, String)])
-    func nodeStates(raw: String, label: String, glyph: String?, helpFragment: String) {
-        let presentation = StatePillPresentation(raw: raw, kind: .automatic)
-        #expect(presentation.label == label)
-        #expect(presentation.flagGlyph == glyph)
-        #expect(presentation.help.contains(raw))
-        #expect(presentation.help.contains(helpFragment))
-    }
-
-    @Test("Job states read as job states; SUSPENDED is not Pending")
-    func jobStates() {
-        #expect(StatePillPresentation(raw: "RUNNING", kind: .automatic).label == "Running")
-        #expect(StatePillPresentation(raw: "SUSPENDED", kind: .job).label == "Suspended")
-        #expect(StatePillPresentation(raw: "SUSPENDED", kind: .job).slurmState == .suspended)
-        #expect(StatePillPresentation(raw: "PD", kind: .job).label == "Pending")
-    }
-
-    @Test("A held job's pill reads Held in grey with the reason; other pending jobs keep Pending")
-    func heldJob() {
-        let held = StatePillPresentation(job: job("9863", state: "PENDING", reason: "(JobHeldUser)"))
-        #expect(held.label == "Held")
-        #expect(held.color == .gray)
-        #expect(held.help == "PENDING — Held by you — release it with scontrol release")
-        #expect(held.accessibilityValue.hasPrefix("Held, "))
-        let admin = StatePillPresentation(job: job("1", state: "PENDING", reason: "(JobHeldAdmin)"))
-        #expect(admin.label == "Held")
-        let queued = StatePillPresentation(job: job("2", state: "PENDING", reason: "(Priority)"))
-        #expect(queued == StatePillPresentation(raw: "PENDING", kind: .job))
-        #expect(queued.label == "Pending")
-        // A running job's reason column holds its node list, never a hold.
-        #expect(StatePillPresentation(job: job("3", state: "RUNNING", reason: "gpu-hold-01")).label == "Running")
-    }
-
-    @Test("Partition availability keeps reading Up / Down")
-    func partitionAvailability() {
-        #expect(StatePillPresentation(raw: "up", kind: .automatic).label == "Up")
-        #expect(StatePillPresentation(raw: "down", kind: .automatic).label == "Down")
     }
 }
 

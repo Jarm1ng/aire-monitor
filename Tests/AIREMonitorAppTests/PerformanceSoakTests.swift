@@ -16,7 +16,7 @@ import Testing
 // on top of a day of history on disk, and prints what each refresh costs
 // the process: CPU, memory, bytes written, wakeups and change
 // notifications. Phases: launch, window closed, window open on the
-// Overview, window open on a cluster's Trends tab. Nothing here touches the
+// Overview, window open on a cluster's Capacity tab. Nothing here touches the
 // network, ~/.ssh or the Keychain: the backend is a fake that decodes
 // canned JSON, and the files go to a temporary project root.
 //

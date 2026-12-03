@@ -17,6 +17,18 @@ struct TerminalQuickCommand: Identifiable, Equatable {
 
     var id: String { title }
 
+    /// The Commands menu's item: the title in title case ("My Jobs", "GPU
+    /// Nodes"); a command's own name ("htop") stays as typed. The tab it
+    /// opens keeps `title`, as a window control does.
+    var menuTitle: String {
+        guard title.first?.isUppercase == true else {
+            return title
+        }
+        return title.split(separator: " ").map { word in
+            word.first?.isLowercase == true ? word.prefix(1).uppercased() + word.dropFirst() : String(word)
+        }.joined(separator: " ")
+    }
+
     /// `partitions` is the latest snapshot's, nil before the first one.
     static func items(for profile: ClusterProfile, partitions: [PartitionSummary]? = nil) -> [TerminalQuickCommand] {
         items(storage: profile.storage, gpuPartition: gpuPartition(for: profile, partitions: partitions))

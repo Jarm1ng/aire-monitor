@@ -159,22 +159,39 @@ public enum AppColor {
             ? NSColor.white.withAlphaComponent(TextContrast.darkSecondaryAlpha)
             : NSColor.black.withAlphaComponent(TextContrast.lightSecondaryAlpha)
     })
-    /// Tertiary text: separators between crumbs, hints.
-    public static let textTertiary = Color(nsColor: .tertiaryLabelColor)
 
-    // Capacity
+    // Capacity. Every meter fill and node map cell is solid and reads at
+    // 3:1 or better on the window and the group surface in both schemes,
+    // pinned to macOS 14's colours (`CapacityContrastTests`): in light mode
+    // the system's cyan and green measure 1.6:1 there, so the light values
+    // are deeper shades of the same hues; dark mode keeps the system's.
+
     /// The allocated share of any capacity meter, GPU and CPU alike.
-    public static let inUse = Color.cyan
+    public static let inUse = solid(light: (0, 110, 158), dark: (90, 200, 245))
     /// A partly used share: a mixed node, a GPU node with a slot still free.
-    public static let partlyInUse = inUse.opacity(Opacity.partial)
+    /// Paler than `inUse` in light mode, dimmer in dark, and still 3:1.
+    public static let partlyInUse = solid(light: (46, 136, 180), dark: (55, 150, 185))
     /// The free share a new job could use.
-    public static let idle = Color.green
+    public static let idle = solid(light: (36, 138, 61), dark: (50, 215, 75))
     /// Idle GPUs on nodes whose CPUs are all taken: idle-looking but
     /// unusable, so grey rather than green.
-    public static let stranded = Color.gray.opacity(Opacity.dimmed)
+    public static let stranded = solid(light: (128, 128, 132), dark: (140, 140, 145))
     /// Capacity that accepts no work: grey, with the hatch where it is a
     /// mark of its own (`HatchMark`, `DiagonalStripes`). Never red.
-    public static let unavailable = Color.gray
+    public static let unavailable = solid(light: (118, 118, 122), dark: (152, 152, 157))
+    /// A meter in the warning tone (a space past its threshold, a job near
+    /// its walltime): the system orange in dark mode, a deeper one in light.
+    public static let warningFill = solid(light: (196, 98, 0), dark: (255, 159, 10))
+    /// A meter in the critical tone (a full space, over quota).
+    public static let criticalFill = solid(light: (206, 40, 36), dark: (255, 69, 58))
+
+    /// An opaque colour with one sRGB value per scheme.
+    public static func solid(light: (Int, Int, Int), dark: (Int, Int, Int)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let (red, green, blue) = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+        })
+    }
     /// A share whose state is not reported.
     public static let unknown = Color.primary.opacity(Opacity.selection)
 
@@ -315,14 +332,47 @@ extension View {
 /// fade without scaling or sliding. Views and actions read `spring`,
 /// `ease` and the transitions, which follow the system setting.
 public enum AppMotion {
-    /// The spring a value settles with (a meter, a figure, a selection).
-    public static func spring(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)
+    /// What may move. Only a change of state animates: a selection, a
+    /// section opening, a banner arriving, the inspector, another tab. A
+    /// refresh that only brings new figures animates nothing (no implicit
+    /// animation is keyed on data). Each kind has one curve and duration;
+    /// none is a spring.
+    public enum Kind: CaseIterable, Sendable {
+        /// The inspector opening, closing or changing subject.
+        case inspector
+        /// Another tab or page, or a page's content swapped for another
+        /// state (connected, signing in, offline).
+        case tabSwitch
+        /// A banner, notice, status line or attention row arriving or leaving.
+        case banner
+        /// A selection, a sort, a hover highlight.
+        case selection
+        /// A section expanding or collapsing.
+        case disclosure
+        /// A meter's fill moving inside one of the above (`MeterMotion`).
+        case meter
     }
 
-    /// The ease of a state change (a section appearing, a hover).
-    public static func ease(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.22)
+    /// The curve for `kind`. With Reduce Motion a short cross-fade, or
+    /// nothing where a fade would only delay what was asked for (a
+    /// selection, a meter).
+    public static func animation(_ kind: Kind, reduceMotion: Bool) -> Animation? {
+        if reduceMotion {
+            switch kind {
+            case .selection, .meter:
+                return nil
+            case .inspector, .tabSwitch, .banner, .disclosure:
+                return .easeInOut(duration: 0.12)
+            }
+        }
+        switch kind {
+        case .inspector: return .easeInOut(duration: 0.25)
+        case .tabSwitch: return .easeInOut(duration: 0.2)
+        case .banner: return .easeOut(duration: 0.22)
+        case .selection: return .easeOut(duration: 0.15)
+        case .disclosure: return .easeInOut(duration: 0.2)
+        case .meter: return .easeInOut(duration: 0.3)
+        }
     }
 
     /// How a view enters and leaves.
@@ -357,13 +407,32 @@ public enum AppMotion {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    @MainActor public static var spring: Animation? { spring(reduceMotion: reducesMotion) }
-    @MainActor public static var ease: Animation? { ease(reduceMotion: reducesMotion) }
+    @MainActor public static var inspector: Animation? { animation(.inspector, reduceMotion: reducesMotion) }
+    @MainActor public static var tabSwitch: Animation? { animation(.tabSwitch, reduceMotion: reducesMotion) }
+    @MainActor public static var banner: Animation? { animation(.banner, reduceMotion: reducesMotion) }
+    @MainActor public static var selection: Animation? { animation(.selection, reduceMotion: reducesMotion) }
+    @MainActor public static var disclosure: Animation? { animation(.disclosure, reduceMotion: reducesMotion) }
+    @MainActor public static var meter: Animation? { animation(.meter, reduceMotion: reducesMotion) }
     /// Scale for a view that grows in: a meter segment, an empty state.
     @MainActor public static var appear: AnyTransition { scaleFade(scale: 0.97, reduceMotion: reducesMotion) }
-    /// A grid of cards growing in from its top edge.
-    @MainActor public static var appearFromTop: AnyTransition { scaleFade(scale: 0.98, anchor: .top, reduceMotion: reducesMotion) }
     @MainActor public static func slide(_ edge: Edge) -> AnyTransition { slideFade(edge, reduceMotion: reducesMotion) }
+}
+
+/// A meter's fill eases with `AppMotion.meter` when something around it
+/// animates (a selection, a section opening) and stays still on a refresh,
+/// where no animation is running: whatever curve the change came with, a
+/// meter never springs.
+public struct MeterMotion: ViewModifier {
+    public init() {}
+
+    public func body(content: Content) -> some View {
+        let meter = AppMotion.meter
+        return content.transaction { transaction in
+            if transaction.animation != nil {
+                transaction.animation = meter
+            }
+        }
+    }
 }
 
 // MARK: - Text contrast
@@ -413,16 +482,53 @@ public enum TextContrast {
     }
 
     /// The fill text is checked against: the selection fill over the
-    /// window background, in the given scheme.
+    /// window background, in the given scheme, on this Mac or on macOS 14,
+    /// whichever is worse for text (the darker in light mode, the lighter
+    /// in dark), so text made legible here is legible there too.
     public static func background(isDark: Bool) -> NSColor {
-        var result = NSColor.white
+        var host = NSColor.white
         NSAppearance(named: isDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             let window = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .white
             let label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
             let selection = label.withAlphaComponent(label.alphaComponent * Opacity.selection)
-            result = composite(selection, over: window)
+            host = composite(selection, over: window)
         }
-        return result
+        let pinned = macOS14Surface(.selection, isDark: isDark)
+        let hostIsWorse = isDark ? luminance(host) > luminance(pinned) : luminance(host) < luminance(pinned)
+        return hostIsWorse ? host : pinned
+    }
+
+    // MARK: macOS 14
+
+    /// macOS 14's window background: the darkest light window and the
+    /// lightest dark one of the systems the app runs on, so the worst case
+    /// for text and fills whatever this Mac draws (later systems have a
+    /// white light window and a darker dark one).
+    public static func macOS14Window(isDark: Bool) -> NSColor {
+        let level: CGFloat = isDark ? 50 : 236
+        return NSColor(srgbRed: level / 255, green: level / 255, blue: level / 255, alpha: 1)
+    }
+
+    /// A surface over macOS 14's window: the window itself, the group fill
+    /// or the selection fill (macOS 14's label colour, black or white at 85
+    /// %, at the role's level).
+    public enum PinnedSurface: CaseIterable, Sendable {
+        case window, group, selection
+    }
+
+    public static func macOS14Surface(_ surface: PinnedSurface, isDark: Bool) -> NSColor {
+        let window = macOS14Window(isDark: isDark)
+        let level: Double
+        switch surface {
+        case .window:
+            return window
+        case .group:
+            level = FillRole.group.level(isDark: isDark, increasedContrast: false)
+        case .selection:
+            level = Opacity.selection * 0.85
+        }
+        let ink = isDark ? NSColor.white : NSColor.black
+        return composite(ink.withAlphaComponent(CGFloat(level)), over: window)
     }
 
     /// `color` as drawn in the given scheme, in sRGB.

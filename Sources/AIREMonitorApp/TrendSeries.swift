@@ -339,6 +339,25 @@ struct TrendSeries: Equatable {
 
     var isEmpty: Bool { samples.isEmpty }
 
+    /// What VoiceOver hears for the chart: its window, then the latest,
+    /// lowest and highest values in it — "the last hour: latest 87%,
+    /// lowest 40%, highest 92%" — or "no points in the last hour".
+    func spokenSummary(isPercentage: Bool) -> String {
+        let phrase = TrendWindow.allCases.min {
+            abs($0.duration - end.timeIntervalSince(start)) < abs($1.duration - end.timeIntervalSince(start))
+        }?.phrase ?? "the window"
+        let values = samples.map(\.value)
+        guard let lowest = values.min(), let highest = values.max(), let last = values.last else {
+            return "no points in \(phrase)"
+        }
+        let text = { trendValueText($0, isPercentage: isPercentage) }
+        let latestText = text(latest ?? last)
+        if lowest == highest {
+            return "\(phrase): \(latestText) throughout"
+        }
+        return "\(phrase): latest \(latestText), lowest \(text(lowest)), highest \(text(highest))"
+    }
+
     /// Share of the domain at either end where an x-axis tick gets no time
     /// label: a centred "22:29" is about 28 pt wide, so at the narrowest
     /// chart (~180 pt plot) half of it needs ~8 % of the width.
@@ -526,7 +545,8 @@ struct CaptionedTrendChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(caption)
+        // What, its window, latest, lowest and highest, then the coverage.
+        .accessibilityValue("\(series.spokenSummary(isPercentage: isPercentage)); \(caption)")
     }
 }
 

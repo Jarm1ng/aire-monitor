@@ -7,11 +7,13 @@ import SwiftUI
 // metrics a cluster tracks at all.
 
 enum GPUSlotPalette {
-    static let idle = AppColor.idle.opacity(Opacity.solid)
+    // Solid, so each cell reads at 3:1 on its surface (`AppColor`'s
+    // capacity colours).
+    static let idle = AppColor.idle
     static let partlyUsed = AppColor.partlyInUse
-    static let allocated = AppColor.inUse.opacity(Opacity.solid)
+    static let allocated = AppColor.inUse
     static let stranded = AppColor.stranded
-    static let unavailable = AppColor.unavailable.opacity(Opacity.partial)
+    static let unavailable = AppColor.unavailable
     static let unknown = Color.primary.opacity(Opacity.track)
 
     static let idleName = "green"
@@ -81,15 +83,6 @@ enum GPUNodeCategory: CaseIterable {
         }
     }
 
-    var colorName: String {
-        switch self {
-        case .allIdle: return GPUSlotPalette.idleName
-        case .partlyUsed: return GPUSlotPalette.partlyUsedName
-        case .full: return GPUSlotPalette.allocatedName
-        case .unavailable: return GPUSlotPalette.unavailableName
-        case .unknown: return GPUSlotPalette.unknownName
-        }
-    }
 }
 
 /// One GPU slot on a node card.
@@ -222,8 +215,7 @@ struct GPUFleetBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
-            SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary)
-                .animation(AppMotion.spring, value: pool)
+            SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary, spokenLabel: "\(pool.label) GPUs", spokenValue: pool.meterSpokenValue)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.group) {

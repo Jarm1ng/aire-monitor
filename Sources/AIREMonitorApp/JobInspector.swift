@@ -57,11 +57,11 @@ struct InspectorToggleButton: View {
 
     var body: some View {
         Button {
-            withAnimation(AppMotion.ease) {
+            withAnimation(AppMotion.inspector) {
                 inspector.isPresented.toggle()
             }
         } label: {
-            Label(inspector.isPresented ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+            Label(inspector.isPresented ? "Hide inspector" : "Show inspector", systemImage: "sidebar.trailing")
         }
         .help(inspector.isPresented ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)")
     }
@@ -216,7 +216,8 @@ struct JobInspectorContent: View {
             }
             StatusDotLabel(
                 text: isGone ? "Gone" : row.statusText,
-                color: isGone ? AppColor.unavailable : row.statusColor
+                color: isGone ? AppColor.unavailable : row.statusColor,
+                isHollow: !isGone && row.statusIsHollow
             )
             .help(isGone ? "No longer in the queue; last state \(job.state)" : row.statusHelp)
         }
@@ -279,7 +280,7 @@ struct JobInspectorContent: View {
                 .transition(.opacity)
             }
         }
-        .animation(AppMotion.ease, value: cancelStatus)
+        .animation(AppMotion.banner, value: cancelStatus)
     }
 
     private func statusColor(_ status: JobCancelStatus) -> Color {
@@ -348,7 +349,7 @@ struct JobInspectorContent: View {
                         if walltime.fraction != nil {
                             CapsuleMeter(
                                 fraction: walltime.fraction,
-                                color: walltime.isNearLimit ? StatusTone.warning.color : AppColor.inUse,
+                                color: walltime.isNearLimit ? AppColor.warningFill : AppColor.inUse,
                                 height: MeterSize.row
                             )
                         }

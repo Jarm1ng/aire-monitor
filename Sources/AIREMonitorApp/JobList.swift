@@ -90,17 +90,18 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         JobListSection.Kind(row)
     }
 
-    /// "Running", "Pending", "Held", "Completing": Slurm's state, except
-    /// that a held job reads "Held" (it will not start until released).
+    /// "Running", "Pending", "Held", "Won't start", "Completing": Slurm's
+    /// state, except a held job and one that can never start
+    /// (`SlurmState(job:)`).
     var stateWord: String { row.statusText }
 
     /// Whether the state word only repeats its section's header: "Running"
     /// under Running, "Pending" under Pending, and on a list without
     /// headers (the overview's My jobs) plain running and pending alike.
     /// Such a word is drawn in the secondary text colour, its dot keeping
-    /// the tone; Held, Completing, Failed, Timeout and the rest keep the
-    /// toned word, which says something the header does not. `section` is
-    /// nil on a list that shows no headers.
+    /// the tone; Held, Won't start, Completing, Failed, Timeout and the
+    /// rest keep the toned word, which says something the header does not.
+    /// `section` is nil on a list that shows no headers.
     func stateWordRepeatsHeader(in section: JobListSection.Kind?) -> Bool {
         var plainRunning = false
         var plainPending = false
@@ -108,7 +109,7 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         case .running:
             plainRunning = true
         case .pending:
-            plainPending = !row.isHeld
+            plainPending = row.slurmState == .pending
         default:
             break
         }
@@ -133,6 +134,34 @@ struct JobListItem: Identifiable, Equatable, Sendable {
                 .joined(separator: " · ")
         }
         return row.reason?.explanation ?? row.job.partition
+    }
+
+    /// The row as one sentence for VoiceOver (its name and id are the
+    /// label): "Running in gpu on gpu003, 21 h 12 of 1 day"; "Pending in
+    /// gpu, waiting for free resources, waiting 2 h 05"; with "on AIRE"
+    /// after the state where the list mixes clusters.
+    func spokenSentence(clusterName: String?, now: Date) -> String {
+        var head = stateWord
+        if let clusterName {
+            head += " on \(clusterName)"
+        }
+        if !row.job.partition.isEmpty {
+            head += " in \(row.job.partition)"
+        }
+        if row.state.occupiesNodes, let nodes = row.nodeListText, !nodes.isEmpty {
+            head += " on \(nodes)"
+        }
+        var parts = [head]
+        if !row.state.occupiesNodes, let reason = row.reason {
+            let explanation = reason.explanation
+            parts.append(explanation.prefix(1).lowercased() + explanation.dropFirst())
+        }
+        if let walltime {
+            parts.append(walltime.text)
+        } else if let waited = waitedText(now: now) {
+            parts.append(waited)
+        }
+        return parts.joined(separator: ", ")
     }
 
     /// "Waiting 2 h 05" since submission, for a queued job.
@@ -697,22 +726,9 @@ enum JobListFormat {
     }
 
     /// A compact duration for rows and figures: "45 s", "37 min",
-    /// "23 h 21" (hours and minutes), "1 day 4 h", "3 days".
+    /// "23 h 21" (hours and minutes), "1 day 4 h", "3 days" — the app's
+    /// one duration wording in its compact form.
     static func duration(seconds total: Int) -> String {
-        let total = max(total, 0)
-        if total < 60 {
-            return "\(total) s"
-        }
-        let days = total / 86_400
-        let hours = total % 86_400 / 3600
-        let minutes = total % 3600 / 60
-        if days > 0 {
-            let dayText = days == 1 ? "1 day" : "\(days) days"
-            return hours > 0 ? "\(dayText) \(hours) h" : dayText
-        }
-        if hours > 0 {
-            return minutes > 0 ? String(format: "%d h %02d", hours, minutes) : "\(hours) h"
-        }
-        return "\(minutes) min"
+        slurmDurationText(seconds: total, compact: true)
     }
 }

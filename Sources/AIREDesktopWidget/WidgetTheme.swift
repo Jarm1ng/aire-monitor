@@ -1,5 +1,6 @@
 import AppKit
 import HPCCore
+import HPCDesign
 import SwiftUI
 
 /// Geometry and cadences. The width is fixed; the height grows by one
@@ -60,18 +61,6 @@ enum WidgetPalette {
     static let red = Color.red
     static let neutral = Color.secondary
 
-    /// Matches the main app's job-state semantics: running = green,
-    /// pending = orange, anything else (suspended, completing, …) neutral.
-    static func jobStateColor(_ state: JobState) -> Color {
-        if state.isRunning {
-            return green
-        }
-        if state.isPending {
-            return orange
-        }
-        return neutral
-    }
-
     /// Occupancy is capacity, not a status: allocated GPUs are cyan (paler
     /// while partly allocated), free ones green, unavailable ones grey —
     /// the app's Nodes heatmap rule. Orange and red stay for warnings and
@@ -89,28 +78,6 @@ enum WidgetPalette {
         return green
     }
 
-    /// One heatmap cell, coloured by what a new job could do there (the same
-    /// rule as the free count): grey when the node accepts no work, faint
-    /// neutral when its allocation is unknown, cyan when no job can start
-    /// (every GPU allocated, or every CPU taken so its idle GPU is
-    /// stranded), pale cyan when partly allocated, green when entirely free.
-    static func heatmapColor(for node: NodeSummary) -> Color {
-        guard node.stateInfo.isAvailable else {
-            return Color.gray.opacity(0.7)
-        }
-        guard let allocated = node.knownGPUAllocated else {
-            return neutral.opacity(0.35)
-        }
-        let total = max(node.gpuCount, 1)
-        if node.cpusFull {
-            return cyan.opacity(0.88)
-        }
-        let ratio = Double(allocated) / Double(total)
-        if ratio > 0 && ratio < 1 {
-            return cyan.opacity(0.5)
-        }
-        return gpuColor(allocatedRatio: ratio).opacity(ratio > 0 ? 0.88 : 0.80)
-    }
 }
 
 extension ClusterIdentity {
@@ -127,7 +94,8 @@ extension View {
         self
             .padding(WidgetLayout.surfacePadding)
             .background(WidgetPalette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // Opaque with Reduce Transparency, as the app's surfaces are.
+            .materialBackground(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(WidgetPalette.border, lineWidth: 1)

@@ -89,13 +89,6 @@ struct MenuBarClusterStatus: Equatable {
 
 // MARK: - Per-cluster digest
 
-/// A running job together with its parsed start time, for picking the job
-/// the status item names.
-struct MenuBarRunningJob: Equatable {
-    let job: Job
-    let start: Date?
-}
-
 /// Value copy of everything the menu bar surfaces need from one cluster.
 struct MenuBarClusterDigest: Identifiable, Equatable {
     let profile: ClusterProfile
@@ -133,10 +126,6 @@ struct MenuBarClusterDigest: Identifiable, Equatable {
     let storage: [MenuBarStorageRow]
     /// The shared home as this cluster's snapshot reported it.
     let sharedHome: StorageSummary?
-    /// The job this cluster would put in the menu bar title: most recent
-    /// start time, then highest Slurm id. Ids are compared only within this
-    /// cluster, never across clusters.
-    let newestRunningJob: MenuBarRunningJob?
     /// When the live SSH session was signed in (its master's start), for
     /// the "session up 10 h 12 min" line; nil when not live or unknown.
     let sessionSince: Date?
@@ -265,24 +254,6 @@ struct MenuBarClusterDigest: Identifiable, Equatable {
             .filter { !$0.kind.isSharedAcrossClusters }
             .map(MenuBarStorageRow.init(storage:))
         sharedHome = spaces.first { $0.kind.isSharedAcrossClusters }
-        newestRunningJob = Self.newestRunning(in: running)
-    }
-
-    private static func newestRunning(in jobs: [Job]) -> MenuBarRunningJob? {
-        jobs
-            .map { MenuBarRunningJob(job: $0, start: $0.startTime.flatMap(SlurmTimestamp.parse)) }
-            .max { lhs, rhs in
-                switch (lhs.start, rhs.start) {
-                case let (left?, right?) where left != right:
-                    return left < right
-                case (nil, .some):
-                    return true
-                case (.some, nil):
-                    return false
-                default:
-                    return lhs.job.jobId.localizedStandardCompare(rhs.job.jobId) == .orderedAscending
-                }
-            }
     }
 
     /// The primary pool (largest), e.g. Calder's H200s beside a few L40s.
@@ -293,13 +264,6 @@ struct MenuBarClusterDigest: Identifiable, Equatable {
     var pendingTaskCount: Int { queueCounts.pending }
     /// Held jobs (array tasks counted individually).
     var heldTaskCount: Int { queueCounts.held }
-
-    /// Whether the dropdown's count line names pending jobs: always, except
-    /// a zero next to held or other jobs ("2 running · 11 held"), as
-    /// `JobQueueCounts.summary` words it.
-    var showsPendingCount: Bool {
-        pendingTaskCount > 0 || (heldTaskCount == 0 && queueCounts.other == 0)
-    }
 
     /// "9 running · 1 pending · 11 held" (+ "· 1 suspended"): the overview's
     /// and the sidebar's wording for the same queue. Queued array tasks are
@@ -423,13 +387,6 @@ struct MenuBarGPUPool: Equatable, Identifiable {
     /// draws in grey are also in plain text, as on the overview tile.
     var detailText: String {
         pool.capacityCaption
-    }
-
-    /// `valueText` and `detailText` for VoiceOver, which would read "?" as
-    /// "question mark".
-    var spokenValueText: String {
-        let idle = pool.idleIsUnknown ? pool.idleSpokenSummary : valueText
-        return "\(idle); \(detailText)"
     }
 
     /// "0 idle L40S GPUs" for the status item's VoiceOver label, or "idle
@@ -827,12 +784,6 @@ struct MenuBarDigest: Equatable {
         enabled.contains(where: \.isRefreshing)
     }
 
-    /// Whether "Refresh all" could do anything: some cluster allows a
-    /// refresh (per ClusterPresentation) and is not already refreshing.
-    var canRefreshAny: Bool {
-        enabled.contains { $0.status.allowsRefresh && !$0.isRefreshing }
-    }
-
     var health: MenuBarHealth {
         let active = enabled
         if active.isEmpty {
@@ -861,28 +812,6 @@ struct MenuBarDigest: Equatable {
     /// The cluster whose sign-in is currently in progress (or next in line).
     var busyCluster: MenuBarClusterDigest? {
         enabled.first { $0.status.phase == .signingIn } ?? enabled.first { $0.status.phase == .queued }
-    }
-
-    /// The running job to name in the status item, from live clusters only.
-    /// Most recent start time wins across clusters (times are absolute, so
-    /// that comparison is meaningful); Slurm job ids are not comparable
-    /// across clusters and are never used here. No start time anywhere:
-    /// first cluster in catalog order.
-    var primaryRunningJob: (cluster: MenuBarClusterDigest, job: Job)? {
-        var best: (cluster: MenuBarClusterDigest, candidate: MenuBarRunningJob)?
-        for cluster in live {
-            guard let candidate = cluster.newestRunningJob else {
-                continue
-            }
-            guard let current = best else {
-                best = (cluster, candidate)
-                continue
-            }
-            if let start = candidate.start, current.candidate.start.map({ start > $0 }) ?? true {
-                best = (cluster, candidate)
-            }
-        }
-        return best.map { ($0.cluster, $0.candidate.job) }
     }
 
     /// "AIRE live · Calder collecting first snapshot", or the sign-in in

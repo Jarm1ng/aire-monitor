@@ -329,7 +329,7 @@ struct SnapshotCache: Sendable {
 
 /// Which trend points a cluster's history keeps: every point from the
 /// newest hour, then the first point of each clock minute back to 24 h
-/// (whole minutes), and nothing older. That fills the Trends tab's 24 h
+/// (whole minutes), and nothing older. That fills the charts' 24 h
 /// window with about
 /// 1,740 points (360 + 1,380 at the 10 s cadence), where keeping every
 /// point would take 8,640. Ages count back from the newest point, never

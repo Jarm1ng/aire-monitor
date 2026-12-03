@@ -41,6 +41,23 @@ public struct SlurmPendingReason: Equatable, Sendable {
         return lowered.contains("held") || lowered.contains("hold")
     }
 
+    /// It can never start as it stands, however much capacity frees up:
+    /// the job it depends on failed, or it asks for more than its
+    /// partition, QOS or account allows any one job. Cancel and resubmit
+    /// (or fix) it. A hold is not this: a held job starts once released.
+    public var neverStarts: Bool {
+        let lowered = code.lowercased()
+        switch lowered {
+        case "dependencyneversatisfied", "badconstraints", "partitiontimelimit", "partitionnodelimit",
+             "invalidaccount", "invalidqos":
+            return true
+        default:
+            // Per-job limits ("QOSMaxWallDurationPerJobLimit",
+            // "AssocMaxGRESPerJob"): more than any one job may have.
+            return (lowered.hasPrefix("qos") || lowered.hasPrefix("assoc")) && lowered.contains("perjob")
+        }
+    }
+
     /// Blocked on another job, not on cluster capacity.
     public var isDependency: Bool {
         code.lowercased().hasPrefix("dependency")

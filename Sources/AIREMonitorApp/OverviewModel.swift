@@ -295,20 +295,6 @@ struct OverviewMissingCluster: Identifiable {
 
     var id: ClusterID { profile.id }
 
-    var tagText: String {
-        switch phase {
-        case .queued, .signingIn:
-            return "signing in"
-        case .loadingFirstSnapshot:
-            return "loading"
-        case .checking:
-            return "checking"
-        case .paused:
-            return "paused"
-        default:
-            return "not connected"
-        }
-    }
 }
 
 /// One enabled cluster that has a snapshot to report from.
@@ -461,20 +447,28 @@ enum OverviewAttention {
             }
         }
 
-        let neverStart = snapshot.jobs
-            .filter { $0.reasonOrNodeList.lowercased().contains("dependencyneversatisfied") }
-            .reduce(0) { $0 + $1.taskMultiplicity }
+        // The Jobs list's "Won't start" (`SlurmPendingReason.neverStarts`).
+        let neverStartJobs = snapshot.jobs.filter { $0.pendingReason?.neverStarts == true }
+        let neverStart = neverStartJobs.reduce(0) { $0 + $1.taskMultiplicity }
         if neverStart > 0 {
+            let onlyDependencies = neverStartJobs.allSatisfy { $0.pendingReason?.code.lowercased() == "dependencyneversatisfied" }
+            let one = neverStart == 1
             items.append(OverviewAttentionItem(
                 id: "jobs-never",
-                text: neverStart == 1 ? "1 job can never start" : "\(neverStart) jobs can never start",
-                help: "Their dependency can no longer be satisfied (the job it waits for failed or was cancelled). Cancel and resubmit them.",
+                text: one ? "1 job can never start" : "\(neverStart) jobs can never start",
+                help: onlyDependencies
+                    ? "Their dependency can no longer be satisfied (the job it waits for failed or was cancelled). Cancel and resubmit them."
+                    : "Slurm says they can never start as submitted: a dependency failed, or they ask for more than the partition, QOS or account allows one job. Cancel and resubmit them.",
                 tone: .critical,
                 systemImage: "link.badge.plus",
                 tab: .jobs,
-                sentence: neverStart == 1
-                    ? "1 job can never start: the job it depends on failed. Cancel and resubmit it."
-                    : "\(neverStart) jobs can never start: the jobs they depend on failed. Cancel and resubmit them."
+                sentence: onlyDependencies
+                    ? (one
+                        ? "1 job can never start: the job it depends on failed. Cancel and resubmit it."
+                        : "\(neverStart) jobs can never start: the jobs they depend on failed. Cancel and resubmit them.")
+                    : (one
+                        ? "1 job can never start as submitted. Cancel and resubmit it."
+                        : "\(neverStart) jobs can never start as submitted. Cancel and resubmit them.")
             ))
         }
 

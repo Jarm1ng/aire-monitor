@@ -137,6 +137,28 @@ struct PartitionStartRow: Identifiable, Equatable {
     var nodesText: String {
         "\(groupedNumber(usableNodes)) of \(groupedNumber(totalNodes))"
     }
+
+    /// The row as one sentence for VoiceOver (its name is the label):
+    /// "default partition, up, jobs run up to 2 days, 0 of 56 H200 GPUs
+    /// idle, 368 idle cores, 5 of 7 nodes usable".
+    var spokenSentence: String {
+        var parts: [String] = []
+        if isDefault {
+            parts.append(isDefaultTrap ? "default partition, but nothing here can start" : "default partition")
+        }
+        parts.append(health.pillText.prefix(1).lowercased() + health.pillText.dropFirst())
+        if maxWalltime != missingValuePlaceholder {
+            parts.append(maxWalltime == "no limit" ? "no time limit" : "jobs run up to \(maxWalltime)")
+        }
+        for pool in gpuPools {
+            parts.append(pool.idleIsUnknown ? pool.idleSpokenSummary : "\(pool.idle) of \(pool.total) \(pool.label) GPUs idle")
+        }
+        if let idleCores {
+            parts.append("\(groupedNumber(idleCores)) idle cores")
+        }
+        parts.append("\(nodesText) nodes usable")
+        return parts.joined(separator: ", ")
+    }
 }
 
 /// The columns of "What can start now" and how wide each is. The partition
@@ -287,7 +309,25 @@ struct NodeCell: Identifiable, Equatable {
     /// "gpu003 · 2 of 3 L40S in use · 8 of 24 CPUs idle · 754 GiB · Mixed",
     /// the cell's tooltip.
     var summary: String {
-        var parts = [node.node]
+        var parts = [node.node] + figureParts
+        parts.append(node.stateInfo.legendText)
+        if hasMyJob {
+            parts.append("your job runs here")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The cell for VoiceOver after its name (the label): the map's word,
+    /// then what it offers — "Partly used: 2 of 3 L40S in use, 8 of 24
+    /// CPUs idle, 754 GiB, Slurm's state Mixed; one of your jobs runs here".
+    var spokenValue: String {
+        let parts = figureParts + ["Slurm's state \(node.stateInfo.legendText)"]
+        let sentence = "\(state.title): " + parts.joined(separator: ", ")
+        return hasMyJob ? sentence + "; one of your jobs runs here" : sentence
+    }
+
+    private var figureParts: [String] {
+        var parts: [String] = []
         if node.gpuCount > 0 {
             let model = slurmGPUModelDisplayName(from: node.gres) ?? "GPU"
             if let allocated = node.knownGPUAllocated {
@@ -303,11 +343,7 @@ struct NodeCell: Identifiable, Equatable {
         if let memory = node.memoryMB {
             parts.append(formatMemoryGB(Double(memory) / 1024))
         }
-        parts.append(node.stateInfo.legendText)
-        if hasMyJob {
-            parts.append("your job runs here")
-        }
-        return parts.joined(separator: " · ")
+        return parts
     }
 
     /// Cells grouped by class in display order, each group in natural name
@@ -466,5 +502,75 @@ struct UnavailableNode: Identifiable, Equatable {
             .sorted { lhs, rhs in
                 lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
+    }
+}
+
+// MARK: - Keyboard
+
+/// The node map with the arrow keys: left and right step through the cells
+/// in reading order, up and down keep the column, across the classes too.
+/// The list is the same rule with one cell a row.
+enum NodeMapNavigation {
+    enum Direction: Sendable {
+        case left, right, up, down
+    }
+
+    /// The cell `direction` leads to from `current`, among `groups` (each
+    /// class's cell ids in display order) drawn `columns` to a row. With
+    /// no cursor yet, or one no longer shown: the first cell.
+    static func move(from current: String?, _ direction: Direction, groups: [[String]], columns: Int) -> String? {
+        let columns = max(columns, 1)
+        let groups = groups.filter { !$0.isEmpty }
+        guard let first = groups.first?.first else {
+            return nil
+        }
+        guard let current,
+              let g = groups.firstIndex(where: { $0.contains(current) }),
+              let i = groups[g].firstIndex(of: current) else {
+            return first
+        }
+        let group = groups[g]
+        let column = i % columns
+        let lastRowStart = (group.count - 1) / columns * columns
+        switch direction {
+        case .left:
+            if i > 0 {
+                return group[i - 1]
+            }
+            return g > 0 ? groups[g - 1].last : current
+        case .right:
+            if i + 1 < group.count {
+                return group[i + 1]
+            }
+            return g + 1 < groups.count ? groups[g + 1].first : current
+        case .up:
+            if i >= columns {
+                return group[i - columns]
+            }
+            guard g > 0 else {
+                return current
+            }
+            let previous = groups[g - 1]
+            let previousLastRow = (previous.count - 1) / columns * columns
+            return previous[min(previousLastRow + column, previous.count - 1)]
+        case .down:
+            if i + columns < group.count {
+                return group[i + columns]
+            }
+            if i < lastRowStart {
+                // A shorter last row below: its last cell.
+                return group.last
+            }
+            guard g + 1 < groups.count else {
+                return current
+            }
+            let next = groups[g + 1]
+            return next[min(column, next.count - 1)]
+        }
+    }
+
+    /// How many cells a row of the map holds at `width`.
+    static func columns(width: CGFloat, cellSize: CGFloat, spacing: CGFloat) -> Int {
+        max(1, Int((width + spacing) / (cellSize + spacing)))
     }
 }

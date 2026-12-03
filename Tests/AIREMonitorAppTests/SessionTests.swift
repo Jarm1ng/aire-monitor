@@ -796,10 +796,10 @@ struct SessionTests {
         #expect(stillFailing.contains("latest_snapshot.json and snapshot_history.jsonl"))
         #expect(!stillFailing.contains("app_state.json"))
         #expect(stillFailing.contains("the desktop widget and the cached snapshot are not updating"))
-        #expect(stillFailing.contains("Trends history is not being saved"))
+        #expect(stillFailing.contains("chart history is not being saved"))
 
         session.cacheWriteProblemChanged(.snapshot, nil)
-        #expect(harness.host.persistenceProblems.last == "Cannot write \(session.displayName)'s snapshot_history.jsonl (\(full)) — Trends history is not being saved. Check free disk space and the permissions of .runtime/clusters/aire.")
+        #expect(harness.host.persistenceProblems.last == "Cannot write \(session.displayName)'s snapshot_history.jsonl (\(full)) — chart history is not being saved. Check free disk space and the permissions of .runtime/clusters/aire.")
 
         session.cacheWriteProblemChanged(.history, nil)
         #expect(harness.host.persistenceProblems.last == .some(nil))

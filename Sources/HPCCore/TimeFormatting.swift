@@ -60,9 +60,16 @@ public func slurmElapsedSeconds(_ text: String) -> Int? {
     slurmDurationSeconds(text)
 }
 
-/// "2 days", "1 day 12 h", "1 h 30 min", "45 s". Seconds only appear for
-/// sub-hour values; a walltime is never meaningfully "2 days 0 h 0 min 5 s".
-public func slurmDurationText(seconds total: Int) -> String {
+/// The app's one duration wording: "2 days", "1 day 12 h", "1 h 30 min",
+/// "45 s". Seconds only appear for sub-hour values; a walltime is never
+/// meaningfully "2 days 0 h 0 min 5 s". `compact` is the same units for a
+/// row or a figure: minutes after hours without their unit ("23 h 21"),
+/// none beside days ("1 day 4 h").
+public func slurmDurationText(seconds total: Int, compact: Bool = false) -> String {
+    let total = max(total, 0)
+    if compact {
+        return compactDurationText(seconds: total)
+    }
     let days = total / 86_400
     let hours = total % 86_400 / 3600
     let minutes = total % 3600 / 60
@@ -81,6 +88,23 @@ public func slurmDurationText(seconds total: Int) -> String {
         parts.append("\(seconds) s")
     }
     return parts.isEmpty ? "0 min" : parts.joined(separator: " ")
+}
+
+private func compactDurationText(seconds total: Int) -> String {
+    if total < 60 {
+        return "\(total) s"
+    }
+    let days = total / 86_400
+    let hours = total % 86_400 / 3600
+    let minutes = total % 3600 / 60
+    if days > 0 {
+        let dayText = days == 1 ? "1 day" : "\(days) days"
+        return hours > 0 ? "\(dayText) \(hours) h" : dayText
+    }
+    if hours > 0 {
+        return minutes > 0 ? String(format: "%d h %02d", hours, minutes) : "\(hours) h"
+    }
+    return "\(minutes) min"
 }
 
 /// Human text for a Slurm time limit (`sinfo %l` / `squeue %l`):
@@ -197,10 +221,14 @@ public enum SlurmTimestamp {
         }
     }
 
-    /// "just now", "41 s ago", "5 min ago", "2 h ago", "3 d ago".
-    public static func ageText(from date: Date, now: Date = Date()) -> String {
+    /// The app's one relative-time wording: "just now", "41 s ago",
+    /// "5 min ago", "2 h ago", "3 d ago" (`distanceText` for the future).
+    /// `minutesOnly` keeps "just now" for the whole first minute, for text
+    /// that is not redrawn every second, where a seconds figure would stand
+    /// still.
+    public static func ageText(from date: Date, now: Date = Date(), minutesOnly: Bool = false) -> String {
         let seconds = Int(now.timeIntervalSince(date))
-        if seconds < 15 {
+        if seconds < (minutesOnly ? 60 : 15) {
             return "just now"
         }
         if seconds < 60 {
@@ -224,11 +252,4 @@ public enum SlurmTimestamp {
         return ageText(from: date, now: reference)
     }
 
-    /// Absolute rendering for tooltips, falling back to the raw string.
-    public static func absoluteText(_ raw: String) -> String {
-        guard let date = parse(raw) else {
-            return raw
-        }
-        return date.formatted(date: .abbreviated, time: .standard)
-    }
 }

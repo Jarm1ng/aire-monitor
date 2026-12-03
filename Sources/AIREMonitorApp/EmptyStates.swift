@@ -24,11 +24,11 @@ struct EmptyStateContent: Equatable {
             switch self {
             case .connect: return "Connect"
             case .cancelSignIn: return "Cancel"
-            case .turnOn: return "Turn On Monitoring"
+            case .turnOn: return "Turn on monitoring"
             case .resume: return "Resume"
             case .checkSetup: return "Check Settings…"
-            case .openShell: return "New Shell"
-            case .openHome: return "Open Home"
+            case .openShell: return "New shell"
+            case .openHome: return "Open home"
             }
         }
 
@@ -194,7 +194,7 @@ enum TerminalEmptyState {
                 title: "Connect to open a shell",
                 line: "Shells use \(name)'s SSH session and never ask for a password.",
                 action: .connect,
-                help: "A shell checks for \(name)'s session first; New Shell can still try one."
+                help: "A shell checks for \(name)'s session first; New shell can still try one."
             )
         }
     }
@@ -263,7 +263,7 @@ struct ClusterEmptyStateView: View {
         ) { action in
             perform(action, content: content)
         }
-        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.tabSwitch, value: presentation.phase)
     }
 
     /// The expected "no session yet" of a cluster nobody signed in to is

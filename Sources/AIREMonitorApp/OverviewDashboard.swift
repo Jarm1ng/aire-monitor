@@ -80,8 +80,8 @@ struct OverviewDashboard: View {
                 InspectorToggleButton(inspector: inspector)
             }
         }
-        .animation(AppMotion.ease, value: digest.reporting.count)
-        .animation(AppMotion.ease, value: attention.count)
+        .animation(AppMotion.tabSwitch, value: digest.reporting.count)
+        .animation(AppMotion.banner, value: attention.count)
     }
 
     // MARK: Toolbar
@@ -179,7 +179,7 @@ struct OverviewDashboard: View {
                 showsSectionHeaders: false,
                 cancelStatus: { item in model.session(for: item.clusterID)?.dashboard.cancelStatus[item.job.jobId] },
                 onOpen: { _ in
-                    withAnimation(AppMotion.ease) {
+                    withAnimation(AppMotion.inspector) {
                         inspector.isPresented = true
                     }
                 },
@@ -333,8 +333,10 @@ private struct OverviewAttentionRowView: View {
         }
         .padding(.vertical, Spacing.iconToLabel)
         .help(item.help)
+        // One element: the cluster, the sentence, and the fix as its action.
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(row.profile.displayName): \(item.sentence)")
+        .accessibilityLabel(row.profile.displayName)
+        .accessibilityValue(item.sentence)
     }
 }
 
@@ -376,7 +378,7 @@ struct OverviewClusterBlock: View {
         // ends where its last row ends instead of carrying an empty band.
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .groupSurface(padding: Spacing.groupLarge)
-        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.tabSwitch, value: presentation.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.displayName) cluster")
     }
@@ -649,7 +651,7 @@ private struct OverviewFigureRow<Figure: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppMotion.ease, value: isHovered)
+        .animation(AppMotion.selection, value: isHovered)
         .help(help)
         .accessibilityHint("Opens its page")
     }

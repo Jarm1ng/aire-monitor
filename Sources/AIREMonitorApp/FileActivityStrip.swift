@@ -33,8 +33,20 @@ struct FilesActivityStatus: View {
             }
         }
         .lineLimit(1)
-        .animation(AppMotion.ease, value: line)
-        .animation(AppMotion.ease, value: banner)
+        // When what the strip shows changes, not on every progress tick.
+        .animation(AppMotion.banner, value: Self.shown(line: line, banner: banner))
+    }
+
+    /// What the strip shows: an error, the activity line, a message, or
+    /// nothing.
+    nonisolated static func shown(line: FileActivityLine?, banner: FileBrowserModel.Banner?) -> Int {
+        if let banner, banner.isError {
+            return 1
+        }
+        if line != nil {
+            return 2
+        }
+        return banner == nil ? 0 : 3
     }
 
     nonisolated static func snapshot(_ item: FileActivity.TransferItem) -> FileActivityLine.Transfer {
@@ -299,7 +311,7 @@ private struct TransferRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 220, alignment: .leading)
-                    .foregroundStyle(StatusTone.critical.color)
+                    .legibleForeground(StatusTone.critical.color)
             }
             .buttonStyle(.plain)
             .help("Show the full error")
@@ -397,7 +409,7 @@ private struct OperationRow: View {
             }
             if operation.unansweredPolls > 0 {
                 Text("waiting for \(operation.clusterName)…")
-                    .foregroundStyle(StatusTone.warning.color)
+                    .legibleForeground(StatusTone.warning.color)
             }
             if operation.cancelRequested {
                 Text("Cancelling…")

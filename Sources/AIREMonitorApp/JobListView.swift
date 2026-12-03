@@ -36,7 +36,7 @@ struct JobListHeaderRow: View {
     private func cell(_ column: JobListColumn) -> some View {
         if let sort {
             Button {
-                withAnimation(AppMotion.ease) {
+                withAnimation(AppMotion.selection) {
                     sort.wrappedValue = sort.wrappedValue.toggled(column)
                 }
             } label: {
@@ -246,6 +246,7 @@ struct JobListRowView: View, Equatable {
             StatusDotLabel(
                 text: item.stateWord,
                 color: item.row.statusColor,
+                isHollow: item.row.statusIsHollow,
                 textColor: item.stateWordRepeatsHeader(in: section) ? AppColor.textSecondary : nil
             )
             .help(item.row.statusHelp)
@@ -258,7 +259,7 @@ struct JobListRowView: View, Equatable {
             HStack(spacing: Spacing.iconToLabel) {
                 CapsuleMeter(
                     fraction: walltime.fraction,
-                    color: walltime.isNearLimit ? StatusTone.warning.color : AppColor.inUse,
+                    color: walltime.isNearLimit ? AppColor.warningFill : AppColor.inUse,
                     height: MeterSize.row
                 )
                 .frame(width: Self.meterWidth)
@@ -349,16 +350,7 @@ struct JobListRowView: View, Equatable {
     }
 
     private var accessibilityValue: String {
-        var parts = [item.stateWord]
-        if layout.columns.contains(.cluster) {
-            parts.append(item.profile.displayName)
-        }
-        parts.append(item.placeText)
-        if let walltime = item.walltime {
-            parts.append(walltime.text)
-        } else if let waited = item.waitedText(now: now) {
-            parts.append(waited)
-        }
+        var parts = [item.spokenSentence(clusterName: layout.columns.contains(.cluster) ? item.profile.displayName : nil, now: now)]
         if let usage = item.usage {
             parts.append("GPU \(JobUsageFigures.text(usage.gpuPercent)), CPU \(JobUsageFigures.text(usage.cpuPercent)), memory \(JobUsageFigures.text(usage.memoryPercent))")
         }
@@ -512,7 +504,7 @@ struct JobRowMenu: View {
 }
 
 /// What can be done to a job of one cluster, wired by the page that shows
-/// it. Remote work goes through the session exactly as the job sheet did.
+/// it. Remote work goes through the cluster's session.
 struct JobActions {
     var tailOutput: (Job) -> Void
     var browseWorkDir: (Job) -> Void

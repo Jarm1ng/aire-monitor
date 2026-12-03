@@ -63,7 +63,9 @@ struct ReadmeScreenshotTests {
             }
 
             let job = try #require(calder.snapshot?.jobs.first { $0.jobId == Self.bigJobID })
-            // The inspector for the big job, cropped below its usage.
+            // The inspector for the big job, cropped below its usage, on
+            // the window's background as in the app (on transparency its
+            // text would be white on GitHub's white page).
             try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: InspectorPresentation.idealWidth, height: 980), name: "job-usage-\(suffix)") {
                 JobInspectorContent(
                     profile: calder.profile,
@@ -73,6 +75,7 @@ struct ReadmeScreenshotTests {
                     actions: JobActions(tailOutput: { _ in }, browseWorkDir: { _ in }, cancel: { _ in }),
                     isSampling: .constant(true)
                 )
+                .background(DashboardBackdrop())
             }
 
             // The sidebar's session bar and the menu bar dropdown, each at
@@ -85,10 +88,13 @@ struct ReadmeScreenshotTests {
             }
             // The menu bar's menu, drawn by the offscreen stand-in (an
             // NSMenu cannot be rendered), with the first job highlighted.
-            let entries = MenuBarMenuLayout.build(digest: MenuBarDigest(model: model))
+            let entries = MenuBarMenuLayout.build(
+                digest: MenuBarDigest(model: model),
+                attention: MenuAttentionLine.lines(OverviewDigest(sessions: model.sessions).attentionRows)
+            )
             let firstJob = entries.first { $0.id.contains(".job.") }?.id
             let menu = MenuBarMenuPreview(entries: entries, highlighted: firstJob)
-            try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuMetrics.minimumWidth), name: "menubar-\(suffix)", rounded: 10) {
+            try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuBarMenuPreview.width(for: entries)), name: "menubar-\(suffix)", rounded: 10) {
                 menu
             }
         }
@@ -125,8 +131,9 @@ struct ReadmeScreenshotTests {
             ]).environment(\.colorScheme, scheme)
             try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(strip, width: 340), name: "statusitem-\(suffix)") { strip }
             for (name, state) in [("two-live", digest), ("one-not-connected", calderOnly), ("dropped", dropped), ("signing-in", signingIn)] {
-                let menu = MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: state))
-                try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuMetrics.minimumWidth), name: "menu-\(name)-\(suffix)", rounded: 10) { menu }
+                let entries = MenuBarMenuLayout.build(digest: state)
+                let menu = MenuBarMenuPreview(entries: entries)
+                try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuBarMenuPreview.width(for: entries)), name: "menu-\(name)-\(suffix)", rounded: 10) { menu }
             }
             if let calder = digest.clusters.first(where: { $0.id == .calder }) {
                 let submenu = MenuBarMenuPreview(entries: MenuBarMenuLayout.submenu(for: calder.id, digest: digest))
@@ -328,7 +335,9 @@ struct ReadmeScreenshotTests {
             .frame(height: 30)
             .background(Self.sidebarFill(scheme))
             HStack(spacing: 0) {
+                // The list's own selection would render as a black bar.
                 AppSidebar(model: model)
+                    .environment(\.drawsSidebarSelection, true)
                     .frame(width: Self.sidebarWidth)
                     .background(Self.sidebarFill(scheme))
                 Rectangle()

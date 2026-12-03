@@ -102,14 +102,6 @@ struct PartitionGroup: Identifiable {
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
-    /// "8 × H200" — the per-node GPU shape of a GPU partition.
-    var gpuShapeText: String? {
-        guard gpusPerNode > 0 else {
-            return nil
-        }
-        return "\(gpusPerNode) × \(gpuModel ?? "GPU")"
-    }
-
     /// The profile's one-line summary, or a description built from data for
     /// partitions the profile does not know ("H200 GPU partition").
     var summary: String {
@@ -128,12 +120,6 @@ struct PartitionGroup: Identifiable {
         case .other:
             return "partition"
         }
-    }
-
-    /// High-memory and teaching queues: the specialist pools beside the
-    /// general CPU and GPU partitions.
-    var isSpecialist: Bool {
-        role == .highMemory || role == .teaching
     }
 
     var systemImage: String {
@@ -256,18 +242,5 @@ enum PartitionHealth: Equatable {
         case .down(let state):
             return "Slurm reports the partition as \(state): jobs can be submitted but will not start."
         }
-    }
-}
-
-struct DefaultPartitionMark: View {
-    let group: PartitionGroup
-
-    var body: some View {
-        StatusCapsule(
-            text: "Default",
-            color: group.isDefaultWithoutUsableNodes ? StatusTone.warning.color : AppColor.textSecondary,
-            help: group.defaultHelp
-        )
-        .accessibilityLabel("Default partition")
     }
 }

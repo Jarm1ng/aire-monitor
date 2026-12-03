@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import AIREMonitorApp
 
-// Logic behind the per-cluster dashboards (Jobs, Partitions, Nodes,
-// Storage, Trends): every figure here is a number users act on, and each
+// Logic behind the per-cluster pages (Jobs, Capacity, Storage and their
+// charts): every figure here is a number users act on, and each
 // case below is a live situation the audit found mis-shown.
 
 // MARK: - Fixtures
@@ -192,6 +192,29 @@ struct PendingReasonTests {
         #expect(arrayTask0.pendingReason == nil)
     }
 
+    @Test("Reasons that never start as submitted", arguments: [
+        ("(DependencyNeverSatisfied)", true),
+        ("(BadConstraints)", true),
+        ("(PartitionTimeLimit)", true),
+        ("(PartitionNodeLimit)", true),
+        ("(InvalidQOS)", true),
+        ("(QOSMaxWallDurationPerJobLimit)", true),
+        ("(AssocMaxGRESPerJob)", true),
+        // Waiting, however long: these start once something frees up.
+        ("(Dependency)", false),
+        ("(Priority)", false),
+        ("(Resources)", false),
+        ("(QOSMaxJobsPerUserLimit)", false),
+        ("(QOSMaxSubmitJobPerUserLimit)", false),
+        ("(AssocGrpGRES)", false),
+        ("(ReqNodeNotAvail, Reserved for maintenance)", false),
+        ("(PartitionDown)", false),
+        ("(JobHeldUser)", false)
+    ])
+    func neverStarts(raw: String, expected: Bool) throws {
+        #expect(try #require(SlurmPendingReason(raw)).neverStarts == expected)
+    }
+
     @Test("Relative times work in both directions")
     func distance() {
         let now = Date(timeIntervalSince1970: 1_000_000)
@@ -239,13 +262,15 @@ struct StorageToneTests {
     @Test("A storage meter is never green: the in-use colour while fine, the tones from their thresholds")
     func meterColour() {
         #expect(StatusTone.normal.storageMeterColor == AppColor.inUse)
-        #expect(StatusTone.warning.storageMeterColor == StatusTone.warning.color)
-        #expect(StatusTone.critical.storageMeterColor == StatusTone.critical.color)
-        #expect(StatusTone.unavailable.storageMeterColor == StatusTone.unavailable.color)
+        // The meter fills of the tones: deeper than the text tones in light
+        // mode, so a bar reads at 3:1 on its surface.
+        #expect(StatusTone.warning.storageMeterColor == AppColor.warningFill)
+        #expect(StatusTone.critical.storageMeterColor == AppColor.criticalFill)
+        #expect(StatusTone.unavailable.storageMeterColor == AppColor.unavailable)
         let healthy = StorageSummary(label: "Scratch", usedPercent: 74)
         #expect(StorageCard.statusColor(for: healthy) == AppColor.inUse)
         #expect(StorageCard.statusColor(for: healthy) != StatusTone.normal.color)
-        #expect(StorageCard.statusColor(for: StorageSummary(label: "Scratch", usedPercent: 85)) == StatusTone.warning.color)
+        #expect(StorageCard.statusColor(for: StorageSummary(label: "Scratch", usedPercent: 85)) == AppColor.warningFill)
     }
 }
 
@@ -356,8 +381,9 @@ struct PartitionHealthTests {
         #expect(mixed.color != SlurmState(node: "alloc").color)
         #expect(mixed.color != SlurmState(node: "idle").color)
         #expect(SlurmState(node: "mix-").color == mixed.color)
-        // A queued job keeps its orange; a drained node stays grey.
-        #expect(SlurmState(job: "PENDING").color == .orange)
+        // A queued job is not a warning; a drained node stays grey.
+        #expect(SlurmState(job: "PENDING").color == AppColor.textSecondary)
+        #expect(SlurmState(job: "PENDING").isHollow)
         #expect(SlurmState(node: "drain").color == AppColor.unavailable)
     }
 
@@ -414,7 +440,7 @@ struct NodesDashboardLogicTests {
     func idleTint() throws {
         let unknown = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)]).primary)
         #expect(unknown.idleIsUnknown)
-        #expect(unknown.idleTint == AppColor.unavailable)
+        #expect(unknown.idleTint == StatusTone.unavailable.color)
         #expect(unknown.idleFigure == "?")
         #expect(unknown.idleSpokenSummary == "idle H200 GPUs unknown: allocation unknown for 8 of 8")
         let full = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "alloc", allocated: 8)]).primary)
@@ -422,16 +448,16 @@ struct NodesDashboardLogicTests {
         #expect(full.idleFigure == "0")
         #expect(full.idleSpokenSummary == full.idleSummary)
         let free = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 2)]).primary)
-        #expect(free.idleTint == AppColor.idle)
+        #expect(free.idleTint == StatusTone.normal.color)
         #expect(free.idleFigure == "6")
         // Some known idle beside unknown ones: the known count stands.
         let partial = try #require(GPUFleet(nodes: [
             h200Node("calder-h200-01", state: "mix", allocated: 2),
             h200Node("calder-h200-02", state: "mix", allocated: nil)
         ]).primary)
-        #expect(!partial.idleIsUnknown && partial.idleFigure == "6" && partial.idleTint == AppColor.idle)
+        #expect(!partial.idleIsUnknown && partial.idleFigure == "6" && partial.idleTint == StatusTone.normal.color)
         let drained = try #require(GPUFleet(nodes: [lovelaceDrained]).primary)
-        #expect(drained.idleTint == AppColor.unavailable)
+        #expect(drained.idleTint == StatusTone.unavailable.color)
     }
 
     /// Node details missing on Calder: 5 available H200 nodes report no
@@ -479,7 +505,7 @@ struct NodesDashboardLogicTests {
     func inUseColour() {
         // A busy GPU pool is not a fault, so its slots and node cells never
         // turn orange or red.
-        #expect(GPUSlotPalette.allocated == AppColor.inUse.opacity(Opacity.solid))
+        #expect(GPUSlotPalette.allocated == AppColor.inUse)
         #expect(NodeCellView.fill(.full) == GPUSlotPalette.allocated)
         #expect(NodeCellView.fill(.full) != StatusTone.warning.color)
         #expect(NodeCellView.fill(.full) != StatusTone.critical.color)

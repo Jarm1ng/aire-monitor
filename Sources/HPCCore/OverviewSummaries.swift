@@ -72,8 +72,7 @@ extension GPUPool {
     /// "77 in use · 1 stranded · 6 unavailable". Zero parts are left out,
     /// except "in use", so the line never comes out empty — unless GPUs of
     /// unknown allocation stand in for it: "6 unavailable · 78 unknown",
-    /// never a definite "0 in use" for GPUs nobody reported on (as
-    /// `inUseCaption`).
+    /// never a definite "0 in use" for GPUs nobody reported on.
     public var breakdownSummary: String {
         var parts: [String] = []
         if allocated > 0 || unknown == 0 {
@@ -128,14 +127,22 @@ extension GPUPool {
         return "idle \(label) GPUs unknown: allocation unknown for \(unknown) of \(total)"
     }
 
-    /// "12 in use", or with unknown allocation "12 in use · 40 unknown" /
-    /// "56 unknown": a bare "0 in use" would claim an empty pool for GPUs
-    /// nobody reported on (the mirror of `idleFigure`'s "?").
-    public var inUseCaption: String {
-        guard unknown > 0 else {
-            return "\(allocated) in use"
+    /// What the pool's meter says to VoiceOver: "75 of 84 allocated, 9
+    /// unavailable, 0 idle". Stranded, unavailable and unknown GPUs are
+    /// named when there are any; idle always is, a "0 idle" being the news.
+    public var meterSpokenValue: String {
+        var parts = ["\(allocated) of \(total) allocated"]
+        if stranded > 0 {
+            parts.append("\(stranded) stranded")
         }
-        return allocated == 0 ? "\(unknown) unknown" : "\(allocated) in use · \(unknown) unknown"
+        if unavailable > 0 {
+            parts.append("\(unavailable) unavailable")
+        }
+        if unknown > 0 {
+            parts.append("\(unknown) unknown")
+        }
+        parts.append(idleIsUnknown ? "idle unknown" : "\(idle) idle")
+        return parts.joined(separator: ", ")
     }
 
     /// Every node of the pool accepts no new work (down, drained,
@@ -159,7 +166,7 @@ extension GPUPool {
     }
 
     /// The one status tone of a pool's idle capacity, on every surface
-    /// (overview tile, cluster header chip, menu bar row, Trends): green
+    /// (the overview's block, the toolbar chip, the menu bar row, Capacity): green
     /// (`.normal`) while some GPU can start a job now; orange (`.warning`)
     /// when the pool is known to be full — a busy pool, not a fault, so
     /// never red; grey (`.unavailable`) when nothing can start there
@@ -207,24 +214,8 @@ extension GPUFleet {
         return hidden > 0 ? "\(joined) · +\(hidden) more" : joined
     }
 
-    /// The largest pool's idle phrase, then how many other models there
-    /// are: "0 of 56 H200 idle · +1 more model". "+1" straight after
-    /// "idle" would read as one more idle GPU. The phrase is the pool's
-    /// `idleFigureSummary` ("? of 84 L40S idle" while its allocation is
-    /// unknown). An idle L40 is not an idle H200, so pools are never
-    /// summed. Nil for a cluster without GPUs.
-    public var primaryIdleText: String? {
-        guard let primary = pools.first else {
-            return nil
-        }
-        let others = pools.count - 1
-        guard others > 0 else {
-            return primary.idleFigureSummary
-        }
-        return "\(primary.idleFigureSummary) · +\(others) more model\(others == 1 ? "" : "s")"
-    }
-
-    /// `primaryIdleText` for VoiceOver: no "?" or "+" to read out.
+    /// The largest pool's idle GPUs for VoiceOver ("0 of 8 H200 idle, and 1
+    /// more GPU model"): no "?" or "+" to read out.
     public var primaryIdleSpokenText: String? {
         guard let primary = pools.first else {
             return nil
@@ -245,6 +236,12 @@ extension JobQueueCounts {
     /// suspended. Held jobs are never part of "pending": they will not
     /// start until released, so they are always named on their own.
     public func summary(otherLabel: String) -> String {
+        summaryParts(otherLabel: otherLabel).joined(separator: " · ")
+    }
+
+    /// The summary's parts in order ("1 running", "13 pending", "2 held"),
+    /// for a line that drops its last parts whole where it is too narrow.
+    public func summaryParts(otherLabel: String = "other") -> [String] {
         var parts = ["\(running) running"]
         if pending > 0 || (held == 0 && other == 0) {
             parts.append("\(pending) pending")
@@ -255,6 +252,6 @@ extension JobQueueCounts {
         if other > 0 {
             parts.append("\(other) \(otherLabel)")
         }
-        return parts.joined(separator: " · ")
+        return parts
     }
 }

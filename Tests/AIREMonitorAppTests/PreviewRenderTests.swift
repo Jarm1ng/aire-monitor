@@ -150,9 +150,9 @@ struct MinimumWindowLayoutTests {
         #expect(abs(window.frame.height - minimum.height) <= 1, "height \(window.frame.height)")
     }
 
-    @Test("The session bar fits the narrowest sidebar in every state", arguments: PreviewModels.SessionsCardState.allCases)
-    func sessionBar(state: PreviewModels.SessionsCardState) {
-        let model = PreviewModels.sessionsCardModel(state)
+    @Test("The session bar fits the narrowest sidebar in every state", arguments: PreviewModels.SessionBarState.allCases)
+    func sessionBar(state: PreviewModels.SessionBarState) {
+        let model = PreviewModels.sessionBarModel(state)
         let measurement = LayoutHost.measure(
             SessionBar(model: model),
             width: ContentView.sidebarMinimumWidth,
@@ -208,6 +208,15 @@ struct PreviewRenderTests {
     private let outputDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HPC_RENDER_PREVIEWS"] ?? "/tmp")
     /// Job actions that do nothing, for renders.
     static let noJobActions = JobActions(tailOutput: { _ in }, browseWorkDir: { _ in }, cancel: { _ in })
+
+    /// The attention lines the status item's menu starts with, as the
+    /// controller builds them.
+    /// Room for a menu that a long row widens.
+    static let menuRenderWidth: CGFloat = 480
+
+    static func menuAttention(_ model: AppModel) -> [MenuAttentionLine] {
+        MenuAttentionLine.lines(OverviewDigest(sessions: model.sessions).attentionRows)
+    }
     private let dataDirectory = ProcessInfo.processInfo.environment["HPC_PREVIEW_DATA"]
 
     private static let comfortable = CGSize(width: 1440, height: 920)
@@ -282,10 +291,10 @@ struct PreviewRenderTests {
 
             // Menu bar menu (a stand-in: an NSMenu cannot be drawn offscreen).
             try render(
-                MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: model)))
+                MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: model), attention: Self.menuAttention(model)))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(10),
-                size: CGSize(width: MenuMetrics.minimumWidth + 20, height: 760),
+                size: CGSize(width: Self.menuRenderWidth, height: 760),
                 appearance: appearance,
                 name: "menubar-live-\(suffix)"
             )
@@ -391,10 +400,10 @@ struct PreviewRenderTests {
                 )
                 // The menu bar while Calder is signed in but has no snapshot yet.
                 try render(
-                    MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: partial)))
+                    MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: partial), attention: Self.menuAttention(partial)))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(10),
-                    size: CGSize(width: MenuMetrics.minimumWidth + 20, height: 760),
+                    size: CGSize(width: Self.menuRenderWidth, height: 760),
                     appearance: appearance,
                     name: "menubar-partial-\(suffix)"
                 )
@@ -529,13 +538,44 @@ struct PreviewRenderTests {
         }
     }
 
+    @Test("Render the node map's cells with and without Differentiate Without Colour")
+    func renderNodeCellCues() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            let rows = VStack(alignment: .leading, spacing: 12) {
+                ForEach([false, true], id: \.self) { marked in
+                    HStack(spacing: 16) {
+                        Text(marked ? "Differentiate Without Colour" : "Colour only")
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
+                            .frame(width: 190, alignment: .leading)
+                        ForEach(NodeCellState.allCases, id: \.self) { state in
+                            VStack(spacing: 4) {
+                                NodeCellView(cell: NodeCell(sampleState: state), forcesOccupancyMark: marked)
+                                Text(state.title)
+                                    .font(AppFont.caption)
+                                    .foregroundStyle(AppColor.textSecondary)
+                            }
+                            .frame(width: 76)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(width: 720, alignment: .leading)
+            .background(DashboardBackdrop())
+            try render(rows, size: CGSize(width: 720, height: 130), appearance: appearance, name: "node-cells-cues-\(suffix)")
+        }
+    }
+
     @Test("Render the session bar in every state")
     func renderSessionBarStates() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        for state in PreviewModels.SessionsCardState.allCases {
+        for state in PreviewModels.SessionBarState.allCases {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
-                let model = PreviewModels.sessionsCardModel(state)
+                let model = PreviewModels.sessionBarModel(state)
                 let bar = SessionBar(model: model)
                     .frame(width: ContentView.sidebarIdealWidth)
                     .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
@@ -681,8 +721,8 @@ struct PreviewRenderTests {
                     try shot(model, "banner-\(state.rawValue)")
                 }
 
-                for state in PreviewModels.SessionsCardState.allCases {
-                    let model = PreviewModels.sessionsCardModel(state)
+                for state in PreviewModels.SessionBarState.allCases {
+                    let model = PreviewModels.sessionBarModel(state)
                     model.selection = .cluster(.aire)
                     try shot(model, "session-bar-\(state.rawValue)")
                 }
@@ -732,7 +772,7 @@ struct PreviewRenderTests {
                     }
                 }
             }
-            let settingsModel = PreviewModels.sessionsCardModel(.awayKeychain)
+            let settingsModel = PreviewModels.sessionBarModel(.awayKeychain)
             let tabs: [(String, AnyView)] = [
                 ("account", AnyView(AccountSettings(model: settingsModel))),
                 ("sessions", AnyView(SessionsSettings(model: settingsModel))),
@@ -1213,10 +1253,9 @@ enum PreviewModels {
         return model
     }
 
-    /// The session bar's states for layout checks and renders (the old
-    /// Sessions card's, hence the name): the
+    /// The session bar's states for layout checks and renders: the
     /// automatic sign-in settings, and what the drop rows and notes say.
-    enum SessionsCardState: String, CaseIterable, Sendable {
+    enum SessionBarState: String, CaseIterable, Sendable {
         case off
         case presentDropped
         case awayQuietHours
@@ -1228,7 +1267,7 @@ enum PreviewModels {
         case awayRashBothDropped
     }
 
-    static func sessionsCardModel(_ state: SessionsCardState) -> AppModel {
+    static func sessionBarModel(_ state: SessionBarState) -> AppModel {
         let now = Date()
         let dropped: [ClusterID] = state == .awayRashBothDropped ? [.aire, .calder] : (state == .off ? [] : [.calder])
         let model = fixtureModel { session, snapshot in

@@ -108,7 +108,7 @@ extension ClusterSession {
     ///
     /// `carryCutRows`: a row cut short this time keeps the previous row of
     /// its label when that one had figures, so one slow `df`/`lfs` does not
-    /// wipe good figures (or punch a gap in Trends) while the session
+    /// wipe good figures (or punch a gap in the charts) while the session
     /// retries a minute later. The session allows it only for a while after
     /// the last complete collection (`storageCarryLimit`), so figures are
     /// never passed off as current for long.

@@ -6,7 +6,7 @@ import SwiftUI
 /// The session bar at the bottom of the sidebar: the account and route,
 /// one line per session, automatic sign-in, and Connect or the running
 /// sign-in. A pure function of the model's state (`Input`), so every state
-/// the old Sessions card showed is covered by a unit test.
+/// it shows is covered by a unit test.
 struct SessionBarPresentation: Equatable {
     struct Line: Equatable, Identifiable {
         enum Tone: Equatable {
@@ -32,7 +32,7 @@ struct SessionBarPresentation: Equatable {
 
         var title: String {
             switch self {
-            case .signInNow: return "Sign In Now"
+            case .signInNow: return "Sign in now"
             case .allowNow: return "Allow now"
             }
         }
@@ -267,7 +267,7 @@ struct SessionBar: View {
                 .fill(AppColor.hairline)
                 .frame(height: 1)
         }
-        .animation(AppMotion.ease, value: model.isAnyLoginActive)
+        .animation(AppMotion.banner, value: model.isAnyLoginActive)
     }
 
     private func content(_ bar: SessionBarPresentation) -> some View {

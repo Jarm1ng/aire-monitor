@@ -78,6 +78,10 @@ struct ContentView: View {
                 }
             }
             .frame(minWidth: Self.minimumDetailSize.width)
+            // A figure that changes inside a state change (a partition
+            // picked, a section opened) rolls its digits; on a refresh
+            // nothing animates, so it simply changes.
+            .contentTransition(.numericText())
             .background(DashboardBackdrop())
             .onPreferenceChange(InspectorShownKey.self) { shown in
                 inspectorShown = shown
@@ -197,11 +201,6 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         return "⌥⌘\(index)"
     }
 
-    /// Tabs that only need the SSH session, not a snapshot: they work as
-    /// soon as the master is up, before (or without) any collector run.
-    var needsSnapshot: Bool {
-        self != .files && self != .terminal
-    }
 }
 
 /// A small count on a tab pill ("Jobs 14", "Nodes ⚠ 2"), replacing the row
@@ -216,7 +215,7 @@ struct DashboardTabBadge: Equatable {
 }
 
 /// One cluster's tabbed dashboard. All state comes from the session, and
-/// per-tab UI state (selected tab, filters, open job sheet) lives on the
+/// per-tab UI state (selected tab, filters, the inspector's selection) lives on the
 /// session's `ClusterDashboardState`, so switching clusters in the sidebar
 /// and back restores exactly where the user was.
 struct ClusterDashboardView: View {
@@ -236,7 +235,7 @@ struct ClusterDashboardView: View {
 
     @Environment(\.signInFlow) private var signInFlow
     @Environment(\.jobCancelFlow) private var cancelFlow
-    /// Shared by the Jobs queue chart, Trends and Storage, so all chart the
+    /// Shared by the Jobs queue chart, Capacity and Storage, so all chart the
     /// same period.
     @AppStorage(TrendWindow.storageKey) private var trendWindow: TrendWindow = .hour
 
@@ -322,8 +321,8 @@ struct ClusterDashboardView: View {
         .onChange(of: session.snapshot?.jobs) { _, jobs in
             dashboard.noteJobs(jobs ?? [])
         }
-        .animation(AppMotion.ease, value: showsTabs)
-        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.tabSwitch, value: showsTabs)
+        .animation(AppMotion.tabSwitch, value: presentation.phase)
     }
 
     // MARK: Inspector and job actions
@@ -424,7 +423,7 @@ struct ClusterDashboardView: View {
                 isSampling: model.sampleJobUsage,
                 actions: jobActions,
                 onOpen: {
-                    withAnimation(AppMotion.ease) {
+                    withAnimation(AppMotion.inspector) {
                         inspector.isPresented = true
                     }
                 }
@@ -440,7 +439,7 @@ struct ClusterDashboardView: View {
                     trendWindow: trendWindow,
                     dashboard: dashboard,
                     onOpenNode: {
-                        withAnimation(AppMotion.ease) {
+                        withAnimation(AppMotion.inspector) {
                             inspector.isPresented = true
                         }
                     }
@@ -545,14 +544,14 @@ struct ClusterDashboardView: View {
     /// the job selected, the inspector staying open on it.
     private func openJob(_ jobID: String) {
         dashboard.selectJob(jobID, in: session.snapshot?.jobs ?? [])
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .jobs
         }
         inspector.isPresented = true
     }
 
     private func openShell() {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.focusOrOpenShell(settings: session.settings)
@@ -565,7 +564,7 @@ struct ClusterDashboardView: View {
         guard let workDir = job.workDir, !workDir.isEmpty else {
             return
         }
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .files
         }
         session.files.navigate(to: workDir)
@@ -574,7 +573,7 @@ struct ClusterDashboardView: View {
     /// Files tab → terminal: opens a shell landing in `path` (quoted inside
     /// `openShell(settings:startDirectory:)`).
     private func openShellSession(at path: String) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openShell(settings: session.settings, startDirectory: path)
@@ -584,7 +583,7 @@ struct ClusterDashboardView: View {
     /// session. The remote path is untrusted listing data, so it is
     /// single-quoted before interpolation.
     private func openVimSession(for path: String) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.open(
@@ -597,7 +596,7 @@ struct ClusterDashboardView: View {
     /// Jumps to the terminal tab and tails the job's stdout over this
     /// cluster's SSH session.
     private func openTailSession(for job: Job) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openTail(job: job, settings: session.settings)
@@ -822,7 +821,7 @@ struct DashboardTabBar<Actions: View>: View {
                     badge: badges[tab],
                     namespace: pillNamespace
                 ) {
-                    withAnimation(AppMotion.spring) {
+                    withAnimation(AppMotion.tabSwitch) {
                         selection = tab
                     }
                 }
@@ -883,7 +882,7 @@ private struct DashboardTabPill: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppMotion.ease, value: isHovered)
+        .animation(AppMotion.selection, value: isHovered)
         .help(helpText)
     }
 
@@ -979,7 +978,7 @@ struct FilesTabActions: View {
             Button {
                 showNewFolderSheet = true
             } label: {
-                Label("New Folder", systemImage: "folder.badge.plus")
+                Label("New folder", systemImage: "folder.badge.plus")
             }
             .disabled(files.currentPath.isEmpty)
             .help("Create a folder in the current \(clusterName) directory")
@@ -1038,7 +1037,7 @@ struct TerminalTabActions: View {
                             prefersDedicatedSession: item.opensDedicatedSession
                         )
                     } label: {
-                        Label(item.title, systemImage: item.systemImage)
+                        Label(item.menuTitle, systemImage: item.systemImage)
                     }
                     .help(item.command)
                 }

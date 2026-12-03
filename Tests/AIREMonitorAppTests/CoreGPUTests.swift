@@ -134,18 +134,15 @@ struct CoreNodeGPUFactTests {
 
 @Suite("Core · GPU pools")
 struct CoreGPUFleetTests {
-    @Test("Unknown allocation is never a definite figure: '?' idle and an in-use caption that names the unknown GPUs")
+    @Test("Unknown allocation is never a definite figure: '?' idle, never '0 of 8'")
     func unknownAllocationCaptions() throws {
         let unknownNode = NodeSummary(node: "g1", partitions: ["gpu"], state: "mix", gres: "gpu:h200:8")
         let known = NodeSummary(node: "g2", partitions: ["gpu"], state: "mix", cpuIdle: 4, gres: "gpu:h200:8", gpuAllocated: 3)
         let allUnknown = try #require(GPUFleet(nodes: [unknownNode]).pools.first)
         #expect(allUnknown.idleFigure == "?")
-        #expect(allUnknown.inUseCaption == "8 unknown")
         #expect(!allUnknown.breakdownHelp.contains("0 of 8"))
         let partly = try #require(GPUFleet(nodes: [unknownNode, known]).pools.first)
-        #expect(partly.inUseCaption == "3 in use · 8 unknown")
-        let complete = try #require(GPUFleet(nodes: [known]).pools.first)
-        #expect(complete.inUseCaption == "3 in use")
+        #expect(partly.idleFigure != "0")
     }
 
     @Test("AIRE: one L40S pool with idle, stranded and unavailable GPUs kept apart")
@@ -322,8 +319,8 @@ struct CoreGPUFleetTests {
 // MARK: - Shared pool tone and captions
 
 /// One rule for a pool's idle tone and one caption under its idle figure,
-/// so the overview tile, the cluster header chip, the menu bar row and
-/// Trends can never colour or word the same pool differently.
+/// so the overview's block, the toolbar chip, the menu bar row and
+/// Capacity can never colour or word the same pool differently.
 @Suite("Core · GPU pool tone and captions")
 struct CoreGPUPoolToneTests {
     private func node(
@@ -401,8 +398,8 @@ struct CoreGPUPoolToneTests {
         #expect(draining.capacityCaption == "3 in use · 5 unavailable")
     }
 
-    @Test("The largest pool's phrase says 'more model', never a bare '+1' after 'idle'")
-    func primaryIdleText() {
+    @Test("The largest pool's spoken phrase says 'more GPU model', never a '?'")
+    func primaryIdleSpokenText() {
         let l40 = NodeSummary(
             node: "gpu028", partitions: ["gpu_lovelace"], state: "drain*",
             cpuAllocated: 0, cpuIdle: 64, cpuTotal: 64,
@@ -410,14 +407,9 @@ struct CoreGPUPoolToneTests {
         )
         let a100 = node("x", gres: "gpu:a100:8", allocated: 8)
         let h200 = node("calder-h200-01", allocated: 8)
-        #expect(GPUFleet(nodes: [h200]).primaryIdleText == "0 of 8 H200 idle")
-        #expect(GPUFleet(nodes: [h200, l40]).primaryIdleText == "0 of 8 H200 idle · +1 more model")
-        #expect(GPUFleet(nodes: [h200, node("y", gres: "gpu:a100:8", allocated: 8), a100, l40]).primaryIdleText == "0 of 16 A100 idle · +2 more models")
         #expect(GPUFleet(nodes: [h200, l40]).primaryIdleSpokenText == "0 of 8 H200 idle, and 1 more GPU model")
         let unknown = GPUFleet(nodes: [node("calder-h200-01", allocated: nil), l40])
-        #expect(unknown.primaryIdleText == "? of 8 H200 idle · +1 more model")
         #expect(unknown.primaryIdleSpokenText?.contains("?") == false)
-        #expect(GPUFleet(nodes: []).primaryIdleText == nil)
         #expect(GPUFleet(nodes: []).primaryIdleSpokenText == nil)
     }
 }

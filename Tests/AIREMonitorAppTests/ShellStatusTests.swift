@@ -380,9 +380,12 @@ struct FilesFooterLegibilityTests {
         // Plain system orange, which the footer used before, measures about 2:1.
         let plain = try #require(NSColor(Color.orange).usingColorSpace(.sRGB))
         #expect(contrast(plain, background) < 3)
-        // Dark mode keeps the bright tint; an uncapped listing is quiet
-        // secondary text, the app's legible secondary in both schemes.
-        #expect(FilesDashboard.itemsSummaryColor(truncated: true, in: .dark) == Color.orange)
+        // Dark mode keeps an orange legible on macOS 14's lighter dark
+        // window too; an uncapped listing is quiet secondary text, the
+        // app's legible secondary in both schemes.
+        let darkBackground = TextContrast.background(isDark: true)
+        let dark = TextContrast.resolved(FilesDashboard.itemsSummaryColor(truncated: true, in: .dark), isDark: true)
+        #expect(contrast(TextContrast.composite(dark, over: darkBackground), darkBackground) >= 4.5)
         #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .dark) == AppColor.textSecondary)
         #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .light) == Color.secondary.legibleText(in: .light))
         #expect(FilesDashboard.itemsSummaryColor(truncated: false, in: .light) != Color.secondary)
