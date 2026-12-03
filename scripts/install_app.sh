@@ -38,6 +38,9 @@
 #
 # The bundle identifier stays local.aire.monitor, so the notification
 # permission, the saved Keychain password and the preferences carry over.
+# Each new build still has to be allowed once to read that password (Allow
+# now, then Always Allow), whatever signs it: see sign_bundle in
+# scripts/build_bundle.sh.
 # The copy is staged next to its destination, its signature verified, and
 # only then swapped in. An unchanged install is left alone (and only brought
 # forward). A copy that is running and has to be replaced, or one running

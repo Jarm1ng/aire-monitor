@@ -280,9 +280,15 @@ describe_identity() {
 # likely cause of the notification authorisation that failed on every launch),
 # and Keychain sees a different app after every build.
 #
-# Even a proper ad-hoc signature is identified by its code hash, which
-# changes on every rebuild, so the first Keychain read after a rebuild still
-# asks for permission. A stable self-signed certificate avoids that: Keychain
+# Whatever signs it, the first Keychain read after a new build asks for
+# permission once. An ad-hoc signature is identified by its code hash, which
+# changes on every rebuild. A self-signed certificate gives the app a stable
+# designated requirement and a named Authority (codesign -dvv), but without
+# an Apple Team ID the login keychain still ties an item's access to the
+# code hash: tested with throwaway items, a second build signed with the same
+# self-signed certificate and identifier could not read, without the user,
+# an item the first created (-25293). So each new build needs Allow now, then
+# Always Allow, once, either way. To sign with such a certificate: Keychain
 # Access > Certificate Assistant > Create a Certificate..., name it
 # "Leeds HPC Monitor Local", identity type "Self Signed Root", certificate
 # type "Code Signing". This script then picks it up automatically, also when
@@ -539,8 +545,8 @@ install_bundle() {
         "$LSREGISTER" -f "$bundle" >/dev/null 2>&1 || true
     fi
     echo "Built $product.app ($CONFIGURATION, signed $(describe_identity))."
-    if [[ "$SIGN_IDENTITY" == "-" && "$product" == "AIREMonitorApp" ]]; then
-        APP_SIGNED_AD_HOC=true
+    if [[ "$product" == "AIREMonitorApp" ]]; then
+        APP_REBUILT=true
     fi
 }
 
@@ -631,7 +637,7 @@ BIN_DIR="$BUILD_DIR/$CONFIGURATION"
 LSREGISTER="${HPC_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 STAGING_DIRS=()
 RESTART_PRODUCTS=()
-APP_SIGNED_AD_HOC=false
+APP_REBUILT=false
 trap cleanup EXIT
 
 # The app's bundle is an install source when install_app.sh says so, or
@@ -656,8 +662,8 @@ run_swift_build
 for product in "${PRODUCTS[@]}"; do
     install_bundle "$product"
 done
-if [[ "$APP_SIGNED_AD_HOC" == true && "$SIGN_IDENTITY_SOURCE" == "default" ]]; then
-    echo "note: the app is signed ad hoc, so Keychain may ask again for the saved password after this rebuild; see sign_bundle in scripts/build_bundle.sh to set up a stable signing identity." >&2
+if [[ "$APP_REBUILT" == true ]]; then
+    echo "note: this is a new build of the app, so Keychain asks once before it reads the saved password: click Allow now (session bar or Settings > Sessions), then choose Always Allow. A signing certificate does not avoid this (see sign_bundle in scripts/build_bundle.sh)." >&2
 fi
 
 # Bring back what was stopped for the swap, then open the requested product

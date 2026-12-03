@@ -428,6 +428,22 @@ struct SchedulingSurfaceTests {
         #expect(!ClusterStatusDetails.cadence(input(on: false)).contains("scheduling"))
     }
 
+    @Test("The log line: each query's status and row count, no names")
+    func logLine() {
+        let snapshot = ClusterSnapshot(
+            collectedAt: "x",
+            scheduling: statuses("ok", [.reservations, .finishedJobs, .fairShare]).merging(["priorities": SchedulingQueryStatus(status: "timeout")]) { $1 },
+            reservations: [Reservation(name: "maint-oct"), Reservation(name: "gpu-course")],
+            finishedJobs: [FinishedJob(jobId: "1", name: "secret-name", state: "COMPLETED", endTime: "2026-10-12T10:00:00")],
+            fairShare: []
+        )
+        let line = SchedulingLog.line(asked: SchedulingQuery.allCases, snapshot: snapshot)
+        #expect(line == "scheduling details: reservations ok 2 rows; finished_jobs ok 1 row; fair_share ok 0 rows; priorities timeout")
+        #expect(line?.contains("secret-name") == false && line?.contains("maint-oct") == false, "counts only, no names")
+        #expect(SchedulingLog.line(asked: [.reservations], snapshot: nil) == "scheduling details: reservations no answer")
+        #expect(SchedulingLog.line(asked: [], snapshot: snapshot) == nil)
+    }
+
     @Test("The collector is asked for exactly the queries due; collector.json never carries them")
     func arguments() {
         let settings = makeSettings(catalogProfile(.calder))
