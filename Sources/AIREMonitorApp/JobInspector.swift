@@ -381,7 +381,9 @@ struct JobInspectorContent: View {
             Label(cancelStatus == .cancelling ? "Cancelling…" : wording.actionTitle + "…", systemImage: "xmark.octagon")
         }
         .tint(.red)
-        .disabled(!actions.canCancel(job))
+        // A job that left the queue (its last sighting, or a finished
+        // record) has nothing to cancel, whatever the actions say.
+        .disabled(isGone || !actions.canCancel(job))
         .help(isGone ? "This job is no longer in the queue" : wording.help)
         .accessibilityHint(wording.accessibilityHint)
     }

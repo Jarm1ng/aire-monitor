@@ -637,6 +637,97 @@ struct PreviewRenderTests {
         }
     }
 
+    /// The scheduling details on Calder, with invented answers: Capacity's
+    /// reservation lines and node marks, the Jobs page's Finished section
+    /// and a queued job that waits for maintenance, the inspectors, the
+    /// status popover; then the same places while the queries do not answer.
+    @Test("Render the scheduling details for review")
+    func renderSchedulingDetails() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let clusterClock = DateFormatter()
+        clusterClock.locale = Locale(identifier: "en_US_POSIX")
+        clusterClock.timeZone = SlurmTimestamp.clusterTimeZone
+        clusterClock.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let now = Date()
+        func at(_ offset: TimeInterval) -> String { clusterClock.string(from: now.addingTimeInterval(offset)) }
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            let model = makeModel()
+            let calder = try #require(model.session(for: .calder))
+            let snapshot = try #require(calder.snapshot)
+            let nodes = snapshot.nodes.map(\.node)
+            let gpuNodes = snapshot.nodes.filter { $0.gpuCount > 0 }.map(\.node)
+            let reservations = [
+                Reservation(name: "maint-dec", state: "INACTIVE", startTime: at(2 * 3600), endTime: at(12 * 3600),
+                            nodes: nodes, nodeCount: nodes.count, flags: ["MAINT", "IGNORE_JOBS", "ALL_NODES"]),
+                Reservation(name: "gpu-course", state: "ACTIVE", startTime: at(-3 * 3600), endTime: at(5 * 3600),
+                            nodes: Array(gpuNodes.prefix(2)), nodeCount: min(gpuNodes.count, 2), partition: "gpu_hopper",
+                            flags: ["SPEC_NODES"])
+            ]
+            let finished = [
+                FinishedJob(jobId: "40100", name: "finetune-lora", partition: "gpu_hopper", state: "COMPLETED", exitCode: 0, signal: 0,
+                            elapsed: "05:12:09", timeLimit: "2-00:00:00", startTime: at(-9 * 3600), endTime: at(-4 * 3600), nodeList: gpuNodes.first),
+                FinishedJob(jobId: "40102", name: "eval|sweep", partition: "gpu_hopper", state: "FAILED", exitCode: 1, signal: 0,
+                            elapsed: "00:03:41", timeLimit: "1-00:00:00", startTime: at(-3 * 3600), endTime: at(-3 * 3600 + 221), nodeList: gpuNodes.first),
+                FinishedJob(jobId: "40103", name: "preprocess", partition: "cpu_turin", state: "TIMEOUT", exitCode: 0, signal: 15,
+                            elapsed: "1-00:00:12", timeLimit: "1-00:00:00", startTime: at(-26 * 3600), endTime: at(-2 * 3600), nodeList: nodes.last),
+                FinishedJob(jobId: "40104_7", name: "sweep", partition: "gpu_hopper", state: "OUT_OF_MEMORY", exitCode: 0, signal: 125,
+                            elapsed: "00:41:02", timeLimit: "04:00:00", startTime: at(-90 * 60), endTime: at(-49 * 60), nodeList: gpuNodes.last),
+                FinishedJob(jobId: "40105", name: "wrong-partition", partition: "gpu_hopper", state: "CANCELLED", stateText: "CANCELLED by 12345",
+                            exitCode: 0, signal: 0, elapsed: "00:00:00", timeLimit: "1-00:00:00", endTime: at(-30 * 60))
+            ]
+            let pending = snapshot.jobs.filter { $0.jobState.isPending }
+            let priorities = pending.map {
+                JobPriority(jobId: $0.jobId, priority: 7100, age: 1200, fairShare: 4800, jobSize: 100, partition: 1000, qos: 0, nice: 0)
+            }
+            calder.installPreviewScheduling(SchedulingDetails(
+                reservations: .answered(reservations, at: now),
+                finishedJobs: .answered(finished, at: now),
+                fairShare: .answered([FairShareRow(account: "arc-users", fairShare: 0.8125)], at: now),
+                priorities: .answered(priorities, at: now)
+            ))
+            calder.dashboard.selectedTab = .capacity
+            try renderDetail(model: model, session: calder, size: Self.comfortableDetail, appearance: appearance, name: "scheduling-capacity-\(suffix)")
+            calder.dashboard.selectedTab = .jobs
+            calder.dashboard.finishedJobsShown = true
+            try renderDetail(model: model, session: calder, size: CGSize(width: 1100, height: 1000), appearance: appearance, name: "scheduling-jobs-\(suffix)")
+
+            let width = InspectorPresentation.idealWidth
+            if let job = pending.first(where: { !$0.isArrayRemainder }) ?? pending.first {
+                let windows = ReservationSchedule.windows(reservations, now: now)
+                let inspector = JobInspectorContent(
+                    profile: calder.profile, job: job, priority: priorities.first { $0.jobId == job.jobId }, priorityAnsweredAt: now,
+                    maintenance: MaintenanceConflict.conflicts(jobs: [job], windows: windows, nodes: snapshot.nodes, now: now)[job.jobId],
+                    actions: Self.noJobActions, isSampling: .constant(true)
+                )
+                try render(inspector, size: CGSize(width: width, height: 1000), appearance: appearance, name: "scheduling-inspector-pending-\(suffix)")
+            }
+            let record = finished[2]
+            let gone = JobInspectorContent(profile: calder.profile, job: record.asJob, isGone: true, finalRecord: record,
+                                           actions: Self.noJobActions, isSampling: .constant(true))
+            try render(gone, size: CGSize(width: width, height: 800), appearance: appearance, name: "scheduling-inspector-finished-\(suffix)")
+            if let node = gpuNodes.first {
+                try render(NodeInspector(session: calder, nodeName: node) { _ in }, size: CGSize(width: width, height: 1100),
+                           appearance: appearance, name: "scheduling-node-inspector-\(suffix)")
+            }
+            let popover = ClusterStatusPopover(model: model, session: calder, signInFlow: nil) {}
+                .frame(width: 360)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(DashboardBackdrop())
+            let height = NSHostingController(rootView: popover).sizeThatFits(in: CGSize(width: 360, height: 10_000)).height
+            try render(popover, size: CGSize(width: 360, height: ceil(height)), appearance: appearance, name: "scheduling-status-popover-\(suffix)")
+
+            // The same places while the queries do not answer.
+            calder.installPreviewScheduling(SchedulingDetails(
+                reservations: .unavailable, finishedJobs: .unavailable, fairShare: .unavailable, priorities: .unavailable
+            ))
+            calder.dashboard.selectedTab = .capacity
+            try renderDetail(model: model, session: calder, size: Self.comfortableDetail, appearance: appearance, name: "scheduling-capacity-unavailable-\(suffix)")
+            calder.dashboard.selectedTab = .jobs
+            try renderDetail(model: model, session: calder, size: CGSize(width: 1100, height: 900), appearance: appearance, name: "scheduling-jobs-unavailable-\(suffix)")
+        }
+    }
+
     /// The shell for review, in both colour schemes, at the minimum window
     /// and at 1440 x 900: the cluster page with its toolbar and tab row,
     /// the overview, the banner for each failure kind, the session bar in

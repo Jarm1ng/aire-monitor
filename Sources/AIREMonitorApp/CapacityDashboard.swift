@@ -66,7 +66,9 @@ struct CapacityDashboard: View, Equatable {
         let now = Date()
         let windows = ReservationSchedule.windows(reservations, now: now)
         let clusterNodes = Set(snapshot.nodes.map(\.node))
-        let held = ReservationSchedule.windowsByNode(windows)
+        // A window over every node marks none: its line already says
+        // "all nodes", and a mark on every cell would tell nothing.
+        let held = ReservationSchedule.windowsByNode(windows.filter { !ReservationSchedule.coversAllNodes($0, clusterNodes: clusterNodes) })
         let cells = snapshot.nodes.map { node in
             NodeCell(
                 node: node,
@@ -847,6 +849,7 @@ struct NodeMapLegend: View {
         let counts = Dictionary(grouping: cells, by: \.state).mapValues(\.count)
         let shown = NodeCellState.allCases.filter { $0 != .unknown || (counts[$0] ?? 0) > 0 }
         let mine = cells.filter(\.hasMyJob).count
+        let reserved = cells.filter { $0.reservation != nil }.count
         OverviewFlowLegend {
             ForEach(shown, id: \.self) { state in
                 HStack(spacing: Spacing.tight) {
@@ -869,13 +872,24 @@ struct NodeMapLegend: View {
                 }
                 .help("Nodes where one of your jobs runs")
             }
+            if reserved > 0 {
+                HStack(spacing: Spacing.tight) {
+                    ReservationCornerMark()
+                        .fill(AppColor.textSecondary)
+                        .frame(width: 10, height: 10)
+                        .overlay(RoundedRectangle(cornerRadius: Radius.cell, style: .continuous).strokeBorder(AppColor.textSecondary, lineWidth: 1))
+                    Text("Reserved \(groupedNumber(reserved))")
+                        .fixedSize()
+                }
+                .help("Nodes a current or coming reservation holds (a window over every node marks none: its line says so)")
+            }
         }
         .font(AppFont.caption)
         .foregroundStyle(AppColor.textSecondary)
         // Read once: the sample cells say nothing, the counts are the value.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Node map legend")
-        .accessibilityValue(Self.spokenValue(counts: counts, shown: shown, mine: mine))
+        .accessibilityValue(Self.spokenValue(counts: counts, shown: shown, mine: mine) + (reserved > 0 ? ", \(pluralized(reserved, "node")) reserved" : ""))
     }
 
     nonisolated static func spokenValue(counts: [NodeCellState: Int], shown: [NodeCellState], mine: Int) -> String {

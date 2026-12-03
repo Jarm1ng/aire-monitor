@@ -279,10 +279,16 @@ enum ReservationSchedule {
         return "\(from) to \(SchedulingText.moment(end, sameDayAs: start, calendar: calendar, locale: locale))"
     }
 
+    /// Whether the window holds every node: ALL_NODES, or every node
+    /// the cluster lists.
+    static func coversAllNodes(_ window: ReservationWindow, clusterNodes: Set<String>) -> Bool {
+        window.reservation.coversAllNodes || (!clusterNodes.isEmpty && clusterNodes.isSubset(of: Set(window.reservation.nodes)))
+    }
+
     /// "all nodes", "2 nodes in gpu_hopper".
     static func scope(_ window: ReservationWindow, clusterNodes: Set<String>) -> String {
         let reservation = window.reservation
-        if reservation.coversAllNodes || (!clusterNodes.isEmpty && clusterNodes.isSubset(of: Set(reservation.nodes))) {
+        if coversAllNodes(window, clusterNodes: clusterNodes) {
             return "all nodes"
         }
         let count = reservation.nodeCount ?? reservation.nodes.count

@@ -623,6 +623,11 @@ final class ClusterSession: ObservableObject, Identifiable {
         jobUsageHistory = history
     }
 
+    /// Preview hook: shows these scheduling details without asking Slurm.
+    func installPreviewScheduling(_ details: SchedulingDetails) {
+        scheduling = details
+    }
+
     /// Preview/test hook: shows the given state without touching SSH, the
     /// cache directory or timers. The state counts as settled (the first
     /// probe has completed), so presentations do not read "Checking".
