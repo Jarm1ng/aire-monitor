@@ -51,7 +51,19 @@ enum CoreFixtures {
             memoryFreeMB: down ? nil : 150000,
             cpuLoad: down ? 0 : Double(cpuAllocated),
             currentWatts: down ? 0 : 1100,
-            averageWatts: down ? 0 : 950
+            averageWatts: down ? 0 : 950,
+            stateLong: state.uppercased(),
+            reasonUser: reason == "none" ? nil : "root",
+            reasonTime: reason == "none" ? nil : "2026-10-12T16:05:00",
+            bootTime: "2026-09-29T08:40:00",
+            lastBusyTime: down ? "2026-10-12T16:00:00" : nil,
+            sockets: 2,
+            coresPerSocket: 12,
+            threadsPerCore: 1,
+            realMemoryMB: 256656,
+            tmpDiskMB: 819200,
+            gpuTotalByModel: ["l40s": 3],
+            gpuAllocatedByModel: gpuAllocated.map { ["l40s": $0] }
         )
     }
 
@@ -155,7 +167,15 @@ enum CoreFixtures {
             arrayJobID: arrayJobID,
             arrayPendingTasks: arrayPendingTasks,
             arrayThrottle: arrayThrottle,
-            pendingTaskCount: pendingTaskCount
+            pendingTaskCount: pendingTaskCount,
+            account: "arc-users",
+            qos: "normal",
+            // A held job's priority is 0 until released.
+            priority: reason.contains("Held") ? 0 : (running ? 8200 : 7100),
+            features: partition == "gpu_hopper" ? "h200" : nil,
+            scheduledNodes: !running && reason == "(Resources)" ? "calder-h200-04" : nil,
+            memoryPerNodeMB: 81920,
+            cpusPerTask: 8
         )
     }
 
@@ -249,7 +269,19 @@ enum CoreFixtures {
             memoryFreeMB: usable ? 1400000 : nil,
             cpuLoad: Double(cpuAllocated),
             currentWatts: 0,
-            averageWatts: 0
+            averageWatts: 0,
+            stateLong: state.uppercased(),
+            reasonUser: reason == "none" ? nil : "root",
+            reasonTime: reason == "none" ? nil : "2026-10-11T22:14:03",
+            bootTime: "2026-10-01T09:12:00",
+            lastBusyTime: cpuAllocated > 0 ? nil : "2026-10-12T21:58:00",
+            sockets: 2,
+            coresPerSocket: 32,
+            threadsPerCore: 2,
+            realMemoryMB: 1546664,
+            tmpDiskMB: 3500000,
+            gpuTotalByModel: ["nvidia_h200": 8],
+            gpuAllocatedByModel: gpuAllocated.map { ["nvidia_h200": $0] }
         )
     }
 
@@ -314,15 +346,15 @@ enum CoreFixtures {
         PartitionSummary(partition: "cpu_genoa", nodeCount: 1, state: "drain$", cpusPerNode: 168, memoryMBPerNode: 734374, timeLimit: "2-00:00:00", isDefault: true),
         PartitionSummary(partition: "cpu_genoa", nodeCount: 2, state: "drain*", cpusPerNode: 168, memoryMBPerNode: 734374, timeLimit: "2-00:00:00", isDefault: true),
         PartitionSummary(partition: "cpu_genoa", nodeCount: 5, state: "drain", cpusPerNode: 168, memoryMBPerNode: 734374, timeLimit: "2-00:00:00", isDefault: true),
-        PartitionSummary(partition: "cpu_turin", nodeCount: 1, state: "down$", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "cpu_turin", nodeCount: 1, state: "down*", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "cpu_turin", nodeCount: 36, state: "mix", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "cpu_turin", nodeCount: 2, state: "alloc", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "cpu_turin", nodeCount: 58, state: "idle", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00"),
+        PartitionSummary(partition: "cpu_turin", nodeCount: 1, state: "down$", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00", defaultTime: "1:00:00"),
+        PartitionSummary(partition: "cpu_turin", nodeCount: 1, state: "down*", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00", defaultTime: "1:00:00"),
+        PartitionSummary(partition: "cpu_turin", nodeCount: 36, state: "mix", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00", defaultTime: "1:00:00"),
+        PartitionSummary(partition: "cpu_turin", nodeCount: 2, state: "alloc", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00", defaultTime: "1:00:00"),
+        PartitionSummary(partition: "cpu_turin", nodeCount: 58, state: "idle", cpusPerNode: 128, memoryMBPerNode: 772480, timeLimit: "2-00:00:00", defaultTime: "1:00:00"),
         PartitionSummary(partition: "gpu_lovelace", nodeCount: 1, state: "drain*", gres: "gpu:nvidia_l40:3", cpusPerNode: 24, memoryMBPerNode: 256859, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "gpu_hopper", nodeCount: 4, state: "mix-", gres: "gpu:nvidia_h200:8", cpusPerNode: 128, memoryMBPerNode: 1546664, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "gpu_hopper", nodeCount: 1, state: "drain", gres: "gpu:nvidia_h200:8", cpusPerNode: 128, memoryMBPerNode: 1546664, timeLimit: "2-00:00:00"),
-        PartitionSummary(partition: "gpu_hopper", nodeCount: 2, state: "mix", gres: "gpu:nvidia_h200:8", cpusPerNode: 128, memoryMBPerNode: 1546664, timeLimit: "2-00:00:00")
+        PartitionSummary(partition: "gpu_hopper", nodeCount: 4, state: "mix-", gres: "gpu:nvidia_h200:8", cpusPerNode: 128, memoryMBPerNode: 1546664, timeLimit: "2-00:00:00", defaultTime: "4:00:00"),
+        PartitionSummary(partition: "gpu_hopper", nodeCount: 1, state: "drain", gres: "gpu:nvidia_h200:8", cpusPerNode: 128, memoryMBPerNode: 1546664, timeLimit: "2-00:00:00", defaultTime: "4:00:00"),
+        PartitionSummary(partition: "gpu_hopper", nodeCount: 2, state: "mix", gres: "gpu:nvidia_h200:8", cpusPerNode: 128, memoryMBPerNode: 1546664, timeLimit: "2-00:00:00", defaultTime: "4:00:00")
     ]
 
     static let calderJobs: [Job] = [
@@ -342,19 +374,22 @@ enum CoreFixtures {
             label: "Home", path: "/users/abcd1234", filesystem: "10.10.0.15:/export/users", source: "quota",
             usedGB: 44.53, quotaGB: 65, limitGB: 65, availableGB: 20.47, usedPercent: 68.5,
             fileCount: 294000, fileQuota: 1500000, fileLimit: 1500000, overQuota: false,
-            quotaType: "nfs", mount: "/users"
+            quotaType: "nfs", mount: "/users",
+            filesystemSizeGB: 97_656, filesystemAvailableGB: 32_226, filesystemUsedPercent: 67
         ),
         StorageSummary(
             label: "Scratch", path: "/scratch-calder/users/abcd1234", filesystem: "10.20.0.10@o2ib:/scratch", source: "lfs quota",
             usedGB: 926.8, quotaGB: nil, limitGB: 1024, availableGB: 97.2, usedPercent: 90.5,
             fileCount: 751065, fileQuota: nil, fileLimit: 1500000, overQuota: false,
-            quotaType: "lustre-project", projectID: 110042, mount: "/scratch-calder"
+            quotaType: "lustre-project", projectID: 110042, mount: "/scratch-calder",
+            filesystemSizeGB: 5_535_000, filesystemAvailableGB: 4_372_650, filesystemUsedPercent: 21
         ),
         StorageSummary(
             label: "Flash", path: "/flash-calder/users/abcd1234", filesystem: "10.20.0.11@o2ib:/flash", source: "lfs quota",
             usedGB: 639.0, quotaGB: nil, limitGB: 1024, availableGB: 385.0, usedPercent: 62.4,
             fileCount: 271493, fileQuota: nil, fileLimit: 1500000, overQuota: false,
-            quotaType: "lustre-project", projectID: 110042, mount: "/flash-calder"
+            quotaType: "lustre-project", projectID: 110042, mount: "/flash-calder",
+            filesystemSizeGB: 390_625, filesystemAvailableGB: 117_187, filesystemUsedPercent: 70
         )
     ]
 
