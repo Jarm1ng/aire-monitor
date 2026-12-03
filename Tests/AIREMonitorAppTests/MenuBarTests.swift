@@ -722,3 +722,30 @@ struct MenuBarTimeTests {
         #expect(digest.newestRunningJob?.job.jobId == "9")
     }
 }
+
+@MainActor
+@Suite("Menu job titles")
+struct MenuJobTitleTests {
+    @Test("A long job name is shortened in the middle so its id and walltime stay whole")
+    func fitsBesideFigure() {
+        let item = MenuItemModel(
+            id: "job-1",
+            title: "sweep-baseline-lr0.001-wd0.05-seed42-epochs300-scorer · 1234567",
+            trailing: "21 h 12 of 1 day",
+            protectedSuffix: " · 1234567",
+            indent: 1
+        )
+        let title = MenuMetrics.fittedTitle(item)
+        #expect(title.hasSuffix(" · 1234567"))
+        #expect(title.contains("…"))
+        let font = MenuMetrics.font
+        let width: (String) -> CGFloat = { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }
+        #expect(width(title) + width("21 h 12 of 1 day") + 16 <= MenuMetrics.trailingTab - MenuMetrics.indentPerLevel)
+    }
+
+    @Test("Rows without a figure or an id keep their full title")
+    func plainRowsKeepTitle() {
+        let item = MenuItemModel(id: "long", title: String(repeating: "Renew All Sessions ", count: 6))
+        #expect(MenuMetrics.fittedTitle(item) == item.title)
+    }
+}

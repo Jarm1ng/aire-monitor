@@ -208,6 +208,15 @@ struct PreviewRenderTests {
     private let outputDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HPC_RENDER_PREVIEWS"] ?? "/tmp")
     /// Job actions that do nothing, for renders.
     static let noJobActions = JobActions(tailOutput: { _ in }, browseWorkDir: { _ in }, cancel: { _ in })
+
+    /// The attention lines the status item's menu starts with, as the
+    /// controller builds them.
+    /// Room for a menu that a long row widens.
+    static let menuRenderWidth: CGFloat = 480
+
+    static func menuAttention(_ model: AppModel) -> [MenuAttentionLine] {
+        MenuAttentionLine.lines(OverviewDigest(sessions: model.sessions).attentionRows)
+    }
     private let dataDirectory = ProcessInfo.processInfo.environment["HPC_PREVIEW_DATA"]
 
     private static let comfortable = CGSize(width: 1440, height: 920)
@@ -282,10 +291,10 @@ struct PreviewRenderTests {
 
             // Menu bar menu (a stand-in: an NSMenu cannot be drawn offscreen).
             try render(
-                MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: model)))
+                MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: model), attention: Self.menuAttention(model)))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(10),
-                size: CGSize(width: MenuMetrics.minimumWidth + 20, height: 760),
+                size: CGSize(width: Self.menuRenderWidth, height: 760),
                 appearance: appearance,
                 name: "menubar-live-\(suffix)"
             )
@@ -391,10 +400,10 @@ struct PreviewRenderTests {
                 )
                 // The menu bar while Calder is signed in but has no snapshot yet.
                 try render(
-                    MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: partial)))
+                    MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: MenuBarDigest(model: partial), attention: Self.menuAttention(partial)))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(10),
-                    size: CGSize(width: MenuMetrics.minimumWidth + 20, height: 760),
+                    size: CGSize(width: Self.menuRenderWidth, height: 760),
                     appearance: appearance,
                     name: "menubar-partial-\(suffix)"
                 )

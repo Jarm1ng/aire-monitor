@@ -49,6 +49,29 @@ enum MenuMetrics {
     /// start; hosted rows end their figures at the same x.
     static var trailingTab: CGFloat { minimumWidth - trailingOverhead }
 
+    /// The title a native row shows. Only job rows are fitted: they carry a
+    /// figure (or an id) that must stay whole, so the name is shortened in
+    /// the middle, never the id after it. Other rows keep their full text;
+    /// a rare long one widens the menu instead.
+    static func fittedTitle(_ model: MenuItemModel) -> String {
+        guard model.trailing != nil || model.protectedSuffix != nil else {
+            return model.title
+        }
+        let font = font
+        let measure: (String) -> CGFloat = { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }
+        var budget = trailingTab - CGFloat(model.indent) * indentPerLevel
+        if let trailing = model.trailing {
+            budget -= measure(trailing) + 16
+        }
+        let title = TextFitting.middleTruncated(model.title, toFit: max(budget, 60), measure: measure)
+        guard title != model.title, let suffix = model.protectedSuffix, model.title.hasSuffix(suffix) else {
+            return title
+        }
+        let name = String(model.title.dropLast(suffix.count))
+        let fitted = TextFitting.middleTruncated(name, toFit: max(budget - measure(suffix), 40), measure: measure)
+        return (fitted.isEmpty ? "…" : fitted) + suffix
+    }
+
     /// AppKit's indent per `indentationLevel` (12 pt on recent releases).
     static let indentPerLevel: CGFloat = {
         func width(_ level: Int) -> CGFloat {
@@ -217,24 +240,7 @@ final class StatusMenuBuilder: NSObject, NSMenuDelegate {
     private func configureNative(_ item: NSMenuItem, _ model: MenuItemModel) {
         let indentWidth = CGFloat(model.indent) * MenuMetrics.indentPerLevel
         let font = MenuMetrics.font
-        let measure: (String) -> CGFloat = { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }
-        var title = model.title
-        // Only job rows are fitted: they carry a figure (or an id) that must
-        // stay visible. Other rows keep their full text; a rare long one
-        // widens the menu instead.
-        if model.trailing != nil || model.protectedSuffix != nil {
-            var budget = MenuMetrics.trailingTab - indentWidth
-            if let trailing = model.trailing {
-                budget -= measure(trailing) + 16
-            }
-            title = TextFitting.middleTruncated(model.title, toFit: max(budget, 60), measure: measure)
-            if title != model.title, let suffix = model.protectedSuffix, model.title.hasSuffix(suffix) {
-                // Shorten the name, never the id after it.
-                let name = String(model.title.dropLast(suffix.count))
-                let fitted = TextFitting.middleTruncated(name, toFit: max(budget - measure(suffix), 40), measure: measure)
-                title = (fitted.isEmpty ? "…" : fitted) + suffix
-            }
-        }
+        let title = MenuMetrics.fittedTitle(model)
         tonedTitles[ObjectIdentifier(item)] = nil
         if let trailing = model.trailing {
             let style = NSMutableParagraphStyle()
