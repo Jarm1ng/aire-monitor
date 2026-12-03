@@ -35,6 +35,56 @@ struct JobListItem: Identifiable, Equatable, Sendable {
     /// Unique across clusters: Slurm ids are only unique within one.
     var id: JobReference { JobReference(clusterID: profile.id, jobID: row.job.jobId) }
 
+    /// What a row draws from the item, so a row re-renders only when that
+    /// changes: a running job's elapsed time moves every refresh, its
+    /// "21 h 12 of 1 day" only each minute and its 40 pt meter by a pixel
+    /// every few minutes. The end time is kept to the minute (the
+    /// tooltip's "reaches the limit in …").
+    struct Shown: Equatable, Sendable {
+        let cluster: ClusterID
+        let clusterOrder: Int
+        let job: String
+        let name: String
+        let state: String
+        let tone: SlurmState
+        let reason: String?
+        let partition: String
+        let nodes: String?
+        let multiplicity: Int
+        let gpu: String?
+        let walltime: String?
+        /// The meter's fill in half-percent steps.
+        let meter: Int?
+        let nearLimit: Bool
+        let usage: JobUsageFigures?
+        let endMinute: Int?
+        let submitted: Date?
+        let workDir: String?
+    }
+
+    var shown: Shown {
+        Shown(
+            cluster: profile.id,
+            clusterOrder: clusterOrder,
+            job: row.job.jobId,
+            name: row.job.name,
+            state: row.job.state,
+            tone: row.slurmState,
+            reason: row.job.jobState.occupiesNodes ? nil : row.job.reasonOrNodeList,
+            partition: row.job.partition,
+            nodes: row.nodeListText,
+            multiplicity: row.multiplicity,
+            gpu: row.gpuText,
+            walltime: walltime?.text,
+            meter: walltime?.fraction.map { Int(($0 * 200).rounded()) },
+            nearLimit: walltime?.isNearLimit ?? false,
+            usage: usage,
+            endMinute: endDate.map { Int($0.timeIntervalSince1970 / 60) },
+            submitted: submitDate,
+            workDir: row.job.workDir
+        )
+    }
+
     init(
         row: JobRow,
         profile: ClusterProfile,

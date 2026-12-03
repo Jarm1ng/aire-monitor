@@ -154,8 +154,11 @@ struct JobListRowView: View, Equatable {
 
     @Environment(\.colorScheme) private var colorScheme
 
+    /// What the row draws (`JobListItem.Shown`), not the whole job: a
+    /// refresh moves every running job's elapsed time, while its row
+    /// changes only each minute.
     nonisolated static func == (lhs: JobListRowView, rhs: JobListRowView) -> Bool {
-        lhs.item == rhs.item && lhs.layout == rhs.layout && lhs.isSelected == rhs.isSelected
+        lhs.item.shown == rhs.item.shown && lhs.layout == rhs.layout && lhs.isSelected == rhs.isSelected
             && lhs.isFocused == rhs.isFocused && lhs.cancelStatus == rhs.cancelStatus && lhs.now == rhs.now
             && lhs.section == rhs.section
     }
@@ -408,8 +411,10 @@ struct JobListRows<Menu: View>: View {
     var body: some View {
         let _ = RenderCounter.tick("JobListRows")
         let order = JobListNavigation.order(of: sections)
-        // One clock for every row's "waiting 2 h 05", ticking each minute.
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        // One clock for every row's "waiting 2 h 05", on the minute: a
+        // periodic schedule from `.now` would restart with each render and
+        // hand every row a new date, so none could be skipped.
+        TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(sections) { section in
                     if showsSectionHeaders {
