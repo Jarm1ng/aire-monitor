@@ -402,7 +402,9 @@ struct JobInspectorContent: View {
                 if job.endTime != nil {
                     InspectorTimestampRow(label: "Expected end", raw: job.endTime, isEstimate: true)
                 }
-                InspectorRow(label: "Time limit", value: formatSlurmTimeLimit(job.timeLimit), help: job.timeLimit)
+                // A duration, in the body font: the monospaced identifier
+                // font draws "3 h" with a full-cell space.
+                InspectorRow(label: "Time limit", value: formatSlurmTimeLimit(job.timeLimit), help: job.timeLimit, monospaced: false)
             } else {
                 InspectorTimestampRow(label: "Started", raw: job.startTime)
                 InspectorTimestampRow(label: row.state.occupiesNodes ? "Ends by" : "Ended", raw: job.endTime)
