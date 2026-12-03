@@ -1057,7 +1057,7 @@ struct CapacityUnavailableSection: View {
                     .font(AppFont.sectionTitle)
                 Text(groupedNumber(nodes.count))
                     .font(AppFont.figure)
-                    .foregroundStyle(nodes.isEmpty ? AppColor.textPrimary : StatusTone.unavailable.color)
+                    .legibleForeground(nodes.isEmpty ? AppColor.textPrimary : StatusTone.unavailable.color)
                 Text("of \(groupedNumber(total))")
                     .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(AppColor.textSecondary)

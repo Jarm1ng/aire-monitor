@@ -147,7 +147,7 @@ struct AccountSettings: View {
                 }
                 if let warning = model.keychainWarning, !warning.isEmpty {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(StatusTone.warning.color)
+                        .legibleForeground(StatusTone.warning.color)
                 }
             }
 
@@ -216,7 +216,7 @@ struct SavedPasswordStatus: View {
     var body: some View {
         if model.savedPasswordRejected {
             Label("The saved password was rejected", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(StatusTone.warning.color)
+                .legibleForeground(StatusTone.warning.color)
                 .help("The cluster refused the saved password last time, so it is not sent again until a typed password works or you forget it.")
         } else {
             Label(

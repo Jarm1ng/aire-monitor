@@ -79,6 +79,26 @@ public struct StatusDotLabel: View {
     }
 }
 
+// MARK: - Legible tones
+
+/// Text in a tone, made legible for the scheme (`Color.legibleText(in:)`):
+/// the plain system orange or grey reads at about 2:1 on a light surface.
+public struct LegibleForeground: ViewModifier {
+    let color: Color
+    @Environment(\.colorScheme) private var colorScheme
+
+    public func body(content: Content) -> some View {
+        content.foregroundStyle(color.legibleText(in: colorScheme))
+    }
+}
+
+extension View {
+    /// `color` as the text colour, darkened or lightened to 4.5:1.
+    public func legibleForeground(_ color: Color) -> some View {
+        modifier(LegibleForeground(color: color))
+    }
+}
+
 // MARK: - Status tones
 
 extension StatusTone {

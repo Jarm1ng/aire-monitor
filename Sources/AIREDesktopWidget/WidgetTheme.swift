@@ -1,5 +1,6 @@
 import AppKit
 import HPCCore
+import HPCDesign
 import SwiftUI
 
 /// Geometry and cadences. The width is fixed; the height grows by one
@@ -93,7 +94,8 @@ extension View {
         self
             .padding(WidgetLayout.surfacePadding)
             .background(WidgetPalette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // Opaque with Reduce Transparency, as the app's surfaces are.
+            .materialBackground(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(WidgetPalette.border, lineWidth: 1)

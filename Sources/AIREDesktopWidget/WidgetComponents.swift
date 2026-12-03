@@ -1,5 +1,6 @@
 import AppKit
 import HPCCore
+import HPCDesign
 import SwiftUI
 
 struct WidgetIconButtonStyle: ButtonStyle {
@@ -13,7 +14,7 @@ struct WidgetIconButtonStyle: ButtonStyle {
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(configuration.isPressed ? WidgetPalette.fillStrong : WidgetPalette.fill)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .materialBackground(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -46,7 +47,7 @@ struct StatusChip: View {
         .padding(.vertical, 4)
         .frame(maxWidth: 200, alignment: .leading)
         .background(color.opacity(0.10), in: Capsule())
-        .background(.thinMaterial, in: Capsule())
+        .materialBackground(.thinMaterial, in: Capsule())
         .overlay(
             Capsule()
                 .stroke(color.opacity(0.15), lineWidth: 1)

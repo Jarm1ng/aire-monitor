@@ -454,7 +454,7 @@ struct StorageFileBar: View {
                 Spacer()
                 Text("\(count.map(groupedNumber) ?? missingValuePlaceholder) of \(groupedNumber(limit))")
                     .monospacedDigit()
-                    .foregroundStyle(tone == .normal || tone == .unavailable ? AppColor.textSecondary : tone.color)
+                    .legibleForeground(tone == .normal || tone == .unavailable ? AppColor.textSecondary : tone.color)
             }
             .font(AppFont.caption)
             .foregroundStyle(AppColor.textSecondary)

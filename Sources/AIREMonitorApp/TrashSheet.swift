@@ -319,7 +319,7 @@ private struct TrashRunCard: View {
             if let error = run.error {
                 Text(error)
                     .font(AppFont.caption)
-                    .foregroundStyle(run.isReachable ? Color.red : StatusTone.warning.color)
+                    .legibleForeground(run.isReachable ? StatusTone.critical.color : StatusTone.warning.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }

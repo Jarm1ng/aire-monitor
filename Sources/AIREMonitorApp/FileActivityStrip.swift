@@ -311,7 +311,7 @@ private struct TransferRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 220, alignment: .leading)
-                    .foregroundStyle(StatusTone.critical.color)
+                    .legibleForeground(StatusTone.critical.color)
             }
             .buttonStyle(.plain)
             .help("Show the full error")
@@ -409,7 +409,7 @@ private struct OperationRow: View {
             }
             if operation.unansweredPolls > 0 {
                 Text("waiting for \(operation.clusterName)…")
-                    .foregroundStyle(StatusTone.warning.color)
+                    .legibleForeground(StatusTone.warning.color)
             }
             if operation.cancelRequested {
                 Text("Cancelling…")
