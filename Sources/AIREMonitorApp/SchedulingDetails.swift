@@ -10,53 +10,64 @@ import HPCCore
 
 // MARK: - When each query is asked
 
-/// When each scheduling query is asked (`ClusterSession`): every 5 min, on
-/// a manual refresh and on the first refresh after a sign-in, never more
-/// often, whatever page is open. A query that did not answer three due
-/// times in a row is asked only every 30 min until it answers again.
+/// When each scheduling query is asked (`ClusterSession`). A query counts
+/// as asked when the refresh that carries it starts, whatever becomes of
+/// that round trip (an answer, a failure, a timeout, a cancelled or
+/// superseded refresh): from then it is not asked again for 5 min, 30 min
+/// while it backs off, or 30 s for a manual refresh. A struggling login
+/// node is asked less, never more. The exceptions:
+/// - a query the script skipped for lack of time did not run: it may be
+///   asked again a minute after the skip;
+/// - after a sign-in (and at the start, or when the setting is switched
+///   on) every query is due once; that once is used up when a refresh
+///   carrying them starts, and a sign-in clears the failure counts.
+/// A refresh that asked and ended without the queries' statuses counts as
+/// one failure for each (they may be what made it slow); three failures in
+/// a row back off to every 30 min until the query answers again.
 /// Priorities are asked only while one of the user's jobs is queued.
 struct SchedulingSchedule: Equatable {
     static let interval: TimeInterval = 300
     static let backoffInterval: TimeInterval = 1800
     static let failuresBeforeBackoff = 3
-    /// A query the round trip had no time left for is asked again after
-    /// this (it never ran, so its due time is not used up).
+    /// A query the script skipped for lack of time is asked again this long
+    /// after the skip.
     static let retryAfterBudgetSkip: TimeInterval = 60
     /// Manual refreshes this close together ask once.
     static let manualSpacing: TimeInterval = 30
 
     struct Entry: Equatable {
-        /// When it last ran, answered or not.
-        var lastRun: Date?
+        /// When a refresh carrying it last started.
+        var lastAsked: Date?
         var consecutiveFailures = 0
+        /// The script reported it skipped for lack of time, after `lastAsked`.
         var skippedForBudgetAt: Date?
     }
 
     private(set) var entries: [SchedulingQuery: Entry] = [:]
-    /// Set by a sign-in: the next refresh asks every query (back-off aside).
-    private(set) var signedIn = true
+    /// Every query is due once: at the start, after a sign-in, and when the
+    /// setting is switched on. Used up when a refresh carrying them starts.
+    private(set) var dueOnce = true
 
     func isBackingOff(_ query: SchedulingQuery) -> Bool {
         (entries[query]?.consecutiveFailures ?? 0) >= Self.failuresBeforeBackoff
     }
 
     func isDue(_ query: SchedulingQuery, now: Date, manual: Bool) -> Bool {
-        let entry = entries[query] ?? Entry()
-        if !manual, let skipped = entry.skippedForBudgetAt, skipped >= (entry.lastRun ?? .distantPast),
-           now.timeIntervalSince(skipped) < Self.retryAfterBudgetSkip {
-            return false
-        }
-        guard let lastRun = entry.lastRun else {
+        if dueOnce {
             return true
         }
-        let since = now.timeIntervalSince(lastRun)
+        let entry = entries[query] ?? Entry()
+        guard let asked = entry.lastAsked else {
+            return true
+        }
+        if let skipped = entry.skippedForBudgetAt, skipped >= asked {
+            return now.timeIntervalSince(skipped) >= Self.retryAfterBudgetSkip
+        }
+        let since = now.timeIntervalSince(asked)
         if isBackingOff(query) {
             return since >= Self.backoffInterval
         }
-        if manual {
-            return since >= Self.manualSpacing
-        }
-        return signedIn || since >= Self.interval
+        return since >= (manual ? Self.manualSpacing : Self.interval)
     }
 
     /// The queries this refresh asks, in the collector's order.
@@ -66,35 +77,55 @@ struct SchedulingSchedule: Equatable {
         }
     }
 
-    /// After a refresh that asked `asked`: what each one's status says. A
-    /// refresh that brought no statuses (the round trip failed) changes
-    /// nothing, so the queries stay due.
-    mutating func record(_ statuses: [String: SchedulingQueryStatus]?, asked: [SchedulingQuery], at now: Date) {
-        guard !asked.isEmpty, let statuses else {
+    /// A refresh carrying `queries` starts: they count as asked now.
+    mutating func noteAsked(_ queries: [SchedulingQuery], at now: Date) {
+        guard !queries.isEmpty else {
             return
         }
-        signedIn = false
+        dueOnce = false
+        for query in queries {
+            var entry = entries[query] ?? Entry()
+            entry.lastAsked = now
+            entry.skippedForBudgetAt = nil
+            entries[query] = entry
+        }
+    }
+
+    /// The refresh that asked `asked` ended: what each one's status says.
+    /// No statuses at all (the round trip failed, timed out or brought an
+    /// unusable answer) is one failure for each.
+    mutating func record(_ statuses: [String: SchedulingQueryStatus]?, asked: [SchedulingQuery], at now: Date) {
         for query in asked {
             var entry = entries[query] ?? Entry()
-            switch statuses[query.rawValue]?.outcome {
+            switch statuses?[query.rawValue]?.outcome {
             case .ok?:
-                entry.lastRun = now
                 entry.consecutiveFailures = 0
-                entry.skippedForBudgetAt = nil
             case .budget?:
                 entry.skippedForBudgetAt = now
             default:
-                // failed, timeout, missing, no-timeout, cut, or no word at
-                // all: it did not answer.
-                entry.lastRun = now
+                // failed, timeout, missing, no-timeout, cut, no word for it,
+                // or no statuses at all: it did not answer.
                 entry.consecutiveFailures += 1
             }
             entries[query] = entry
         }
     }
 
+    /// A sign-in: a new session starts fresh. Every query is due once, and
+    /// no query backs off any more.
     mutating func noteSignIn() {
-        signedIn = true
+        dueOnce = true
+        for query in entries.keys {
+            entries[query]?.consecutiveFailures = 0
+        }
+    }
+
+    /// Another account: what the queries failed at so far was the other
+    /// account's. When each was asked stays: the clusters were asked then.
+    mutating func clearFailures() {
+        for query in entries.keys {
+            entries[query]?.consecutiveFailures = 0
+        }
     }
 }
 

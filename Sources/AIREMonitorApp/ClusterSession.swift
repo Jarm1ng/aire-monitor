@@ -1680,6 +1680,8 @@ final class ClusterSession: ObservableObject, Identifiable {
         if collectJobUsage {
             lastJobUsageRequest = now()
         }
+        // Asked now, whatever becomes of this round trip.
+        schedulingSchedule.noteAsked(schedulingQueries, at: now())
         refreshGeneration += 1
         let generation = refreshGeneration
         let startedAt = now()
@@ -1867,10 +1869,13 @@ final class ClusterSession: ObservableObject, Identifiable {
                 handleSchedulerError(nextSnapshot, failedSections: failedSections, message: message, settings: requestSettings, showsErrors: showsErrors)
                 outcome = "slurm error (\(failedSections.sorted().joined(separator: ",")))"
             case .transport(let message):
+                // No usable answer: one failure for each query it carried.
+                schedulingSchedule.record(nil, asked: requestedScheduling, at: now())
                 handleTransportFailure(message: message, showsErrors: showsErrors)
                 outcome = "failed"
             }
         case .failure(let error):
+            schedulingSchedule.record(nil, asked: requestedScheduling, at: now())
             if RefreshFailure.isConfigurationError(error) {
                 handleConfigurationFailure(error, showsErrors: showsErrors)
                 outcome = "configuration error"
@@ -1922,7 +1927,8 @@ final class ClusterSession: ObservableObject, Identifiable {
         storageLabelsWithFigures = []
         set(\.storageCollectedAt, nil)
         // Finished jobs, fair share and priorities are this account's too.
-        schedulingSchedule = SchedulingSchedule()
+        // When each query was asked stays: the cluster was asked then.
+        schedulingSchedule.clearFailures()
         set(\.scheduling, SchedulingDetails())
         if let snapshot, snapshot.storage != nil || !snapshot.jobs.isEmpty {
             applySnapshot(Self.withoutAccountData(in: snapshot))

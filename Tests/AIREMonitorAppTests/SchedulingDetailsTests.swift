@@ -35,6 +35,23 @@ private func clock(_ text: String) -> String {
 struct SchedulingScheduleTests {
     private let base: [SchedulingQuery] = [.reservations, .finishedJobs, .fairShare]
 
+    /// One refresh as the session runs it: the queries due count as asked
+    /// when it starts; it ends `duration` later with `statuses` (nil: the
+    /// round trip failed).
+    @discardableResult
+    private func refresh(
+        _ schedule: inout SchedulingSchedule,
+        at now: Date,
+        manual: Bool = false,
+        statuses outcome: String?,
+        duration: TimeInterval = 5
+    ) -> [SchedulingQuery] {
+        let asked = schedule.queriesDue(now: now, manual: manual, hasPendingJobs: false)
+        schedule.noteAsked(asked, at: now)
+        schedule.record(outcome.map { statuses($0) }, asked: asked, at: now + duration)
+        return asked
+    }
+
     @Test("At first every query; priorities only while a job is queued")
     func first() {
         let schedule = SchedulingSchedule()
@@ -42,86 +59,117 @@ struct SchedulingScheduleTests {
         #expect(schedule.queriesDue(now: t0, manual: false, hasPendingJobs: true) == SchedulingQuery.allCases)
     }
 
-    @Test("Every 5 minutes, never on the refreshes between")
+    @Test("Every 5 minutes from when the refresh started, never on the refreshes between")
     func interval() {
         var schedule = SchedulingSchedule()
-        schedule.record(statuses("ok"), asked: base, at: t0)
+        refresh(&schedule, at: t0, statuses: "ok", duration: 25)
         for seconds in [10.0, 60, 299] {
             #expect(schedule.queriesDue(now: t0 + seconds, manual: false, hasPendingJobs: false).isEmpty, "at \(seconds) s")
         }
+        #expect(schedule.queriesDue(now: t0 + 300, manual: false, hasPendingJobs: false) == base,
+                "300 s after the start, not after the answer")
+    }
+
+    @Test("Ten failed refreshes 10 s apart: each query asked exactly once")
+    func tenFailures() {
+        var schedule = SchedulingSchedule()
+        var asked: [SchedulingQuery: Int] = [:]
+        for index in 0..<10 {
+            for query in refresh(&schedule, at: t0 + Double(index) * 10, statuses: nil) {
+                asked[query, default: 0] += 1
+            }
+        }
+        #expect(asked == [.reservations: 1, .finishedJobs: 1, .fairShare: 1])
+    }
+
+    @Test("An hour of failed refreshes: asked at 0, 300 and 600 s, then not before 2,400 s")
+    func hourOfFailures() {
+        var schedule = SchedulingSchedule()
+        var times: [TimeInterval] = []
+        for second in stride(from: 0.0, to: 3600, by: 10) {
+            if refresh(&schedule, at: t0 + second, statuses: nil).contains(.reservations) {
+                times.append(second)
+            }
+        }
+        #expect(times == [0, 300, 600, 2400])
+        #expect(zip(times.dropFirst(), times).map { $0 - $1 } == [300, 300, 1800])
+    }
+
+    @Test("Asked even when the round trip never ends: a superseded refresh still used its due time")
+    func superseded() {
+        var schedule = SchedulingSchedule()
+        let asked = schedule.queriesDue(now: t0, manual: false, hasPendingJobs: false)
+        schedule.noteAsked(asked, at: t0)
+        // No record: the refresh was superseded before it ended.
+        #expect(schedule.queriesDue(now: t0 + 10, manual: false, hasPendingJobs: false).isEmpty)
         #expect(schedule.queriesDue(now: t0 + 300, manual: false, hasPendingJobs: false) == base)
     }
 
-    @Test("A manual refresh asks, but not twice within 30 s")
+    @Test("A manual refresh asks, but not within 30 s of the last ask, and not while backing off")
     func manual() {
         var schedule = SchedulingSchedule()
-        schedule.record(statuses("ok"), asked: base, at: t0)
+        refresh(&schedule, at: t0, statuses: "ok")
         #expect(schedule.queriesDue(now: t0 + 10, manual: true, hasPendingJobs: false).isEmpty)
         #expect(schedule.queriesDue(now: t0 + 30, manual: true, hasPendingJobs: false) == base)
+        var failing = SchedulingSchedule()
+        for index in 0..<3 {
+            refresh(&failing, at: t0 + Double(index) * 300, statuses: "failed")
+        }
+        #expect(failing.queriesDue(now: t0 + 900, manual: true, hasPendingJobs: false).isEmpty)
     }
 
-    @Test("The first refresh after a sign-in asks every query")
+    @Test("After a sign-in every query is due once, used up when the refresh carrying them starts")
     func signIn() {
         var schedule = SchedulingSchedule()
-        schedule.record(statuses("ok"), asked: base, at: t0)
+        for index in 0..<3 {
+            refresh(&schedule, at: t0 + Double(index) * 300, statuses: "failed")
+        }
+        #expect(schedule.isBackingOff(.reservations))
         schedule.noteSignIn()
-        #expect(schedule.queriesDue(now: t0 + 10, manual: false, hasPendingJobs: false) == base)
-        schedule.record(statuses("ok"), asked: base, at: t0 + 10)
-        #expect(schedule.queriesDue(now: t0 + 20, manual: false, hasPendingJobs: false).isEmpty, "and only that one")
+        #expect(!schedule.isBackingOff(.reservations), "a new session starts fresh")
+        // Due at once, though asked 10 s ago...
+        #expect(refresh(&schedule, at: t0 + 610, statuses: nil) == base)
+        // ...and once only, though that refresh failed.
+        #expect(schedule.queriesDue(now: t0 + 620, manual: false, hasPendingJobs: false).isEmpty)
+        #expect(schedule.queriesDue(now: t0 + 910, manual: false, hasPendingJobs: false) == base, "then every 5 minutes")
     }
 
     @Test("Three due times without an answer: every 30 minutes until it answers again", arguments: [
-        "failed", "timeout", "missing", "no-timeout", "cut", "something new"
-    ])
-    func backoff(outcome: String) {
+        "failed", "timeout", "missing", "no-timeout", "cut", "something new", nil
+    ] as [String?])
+    func backoff(outcome: String?) {
         var schedule = SchedulingSchedule()
-        var now = t0
-        for _ in 0..<3 {
-            #expect(schedule.queriesDue(now: now, manual: false, hasPendingJobs: false) == base)
-            schedule.record(statuses(outcome), asked: base, at: now)
-            now += 300
+        for index in 0..<3 {
+            #expect(refresh(&schedule, at: t0 + Double(index) * 300, statuses: outcome) == base)
         }
         #expect(schedule.isBackingOff(.reservations))
-        // A due time later: still waiting, a manual refresh included.
-        #expect(schedule.queriesDue(now: now, manual: false, hasPendingJobs: false).isEmpty)
-        #expect(schedule.queriesDue(now: now, manual: true, hasPendingJobs: false).isEmpty)
-        let lastRun = now - 300
-        #expect(schedule.queriesDue(now: lastRun + 1799, manual: false, hasPendingJobs: false).isEmpty)
-        #expect(schedule.queriesDue(now: lastRun + 1800, manual: false, hasPendingJobs: false) == base)
-        // It answers: back to every 5 minutes.
-        schedule.record(statuses("ok"), asked: base, at: lastRun + 1800)
+        #expect(schedule.queriesDue(now: t0 + 600 + 1799, manual: false, hasPendingJobs: false).isEmpty)
+        #expect(refresh(&schedule, at: t0 + 600 + 1800, statuses: "ok") == base)
         #expect(!schedule.isBackingOff(.reservations))
-        #expect(schedule.queriesDue(now: lastRun + 2100, manual: false, hasPendingJobs: false) == base)
+        #expect(schedule.queriesDue(now: t0 + 600 + 2100, manual: false, hasPendingJobs: false) == base, "every 5 minutes again")
     }
 
     @Test("Each query backs off on its own")
     func perQuery() {
         var schedule = SchedulingSchedule()
-        var now = t0
-        for _ in 0..<3 {
+        for index in 0..<3 {
+            let now = t0 + Double(index) * 300
+            let asked = schedule.queriesDue(now: now, manual: false, hasPendingJobs: false)
+            schedule.noteAsked(asked, at: now)
             var mixed = statuses("ok", base)
             mixed[SchedulingQuery.finishedJobs.rawValue] = SchedulingQueryStatus(status: "timeout")
-            schedule.record(mixed, asked: base, at: now)
-            now += 300
+            schedule.record(mixed, asked: asked, at: now + 5)
         }
-        #expect(schedule.queriesDue(now: now, manual: false, hasPendingJobs: false) == [.reservations, .fairShare])
+        #expect(schedule.queriesDue(now: t0 + 900, manual: false, hasPendingJobs: false) == [.reservations, .fairShare])
     }
 
-    @Test("No time left in the round trip: asked again a minute later, its due time not used up")
+    @Test("Skipped for time: it did not run, so it is asked again a minute after the skip")
     func budget() {
         var schedule = SchedulingSchedule()
-        schedule.record(statuses("budget"), asked: base, at: t0)
-        #expect(schedule.queriesDue(now: t0 + 10, manual: false, hasPendingJobs: false).isEmpty)
-        #expect(schedule.queriesDue(now: t0 + 10, manual: true, hasPendingJobs: false) == base, "a manual refresh tries now")
-        #expect(schedule.queriesDue(now: t0 + 60, manual: false, hasPendingJobs: false) == base)
+        refresh(&schedule, at: t0, statuses: "budget", duration: 20)
+        #expect(schedule.queriesDue(now: t0 + 79, manual: false, hasPendingJobs: false).isEmpty)
+        #expect(schedule.queriesDue(now: t0 + 80, manual: false, hasPendingJobs: false) == base)
         #expect(!schedule.isBackingOff(.reservations), "a skip is not a failure")
-    }
-
-    @Test("A refresh that brought no statuses (the round trip failed) leaves the queries due")
-    func noStatuses() {
-        var schedule = SchedulingSchedule()
-        schedule.record(nil, asked: base, at: t0)
-        #expect(schedule.queriesDue(now: t0 + 10, manual: false, hasPendingJobs: false) == base)
     }
 }
 
@@ -452,6 +500,50 @@ struct SessionSchedulingCadenceTests {
         harness.clock.advance(1500)
         try await harness.tick()
         #expect(harness.backend.schedulingRequests.last == base, "30 minutes after the last try")
+    }
+
+    @Test("Slurm failing over the session: each query asked once in ten refreshes 10 s apart, then 5 minutes later")
+    func failingSlurm() async throws {
+        let failing = makeSnapshot(errors: ["Section 'jobs' failed with exit 1"])
+        let harness = try SessionHarness(backend: FakeBackend(snapshot: failing))
+        harness.host.schedulingDetails = true
+        try await harness.startAndSettle()
+        for _ in 0..<9 {
+            harness.clock.advance(10)
+            try await harness.tick()
+        }
+        #expect(harness.backend.schedulingRequests.filter { !$0.isEmpty } == [base], "asked once in ten refreshes")
+        harness.clock.advance(210)
+        try await harness.tick()
+        #expect(harness.backend.schedulingRequests.last == base, "300 s after the first ask")
+    }
+
+    @Test("A round trip that fails outright: its queries were asked, and count one failure each")
+    func failingRoundTrip() async throws {
+        let harness = try SessionHarness(backend: FakeBackend(snapshot: snapshot("ok")))
+        harness.host.schedulingDetails = true
+        try await harness.startAndSettle()
+        harness.backend.setFallback(.failure(MonitorError.processFailed("Command failed with exit 255: snapshot collection")))
+        harness.clock.advance(300)
+        try await harness.tick()
+        #expect(harness.backend.schedulingRequests.last == base)
+        harness.clock.advance(10)
+        try await harness.tick()
+        #expect(harness.backend.schedulingRequests.last == [], "not asked again after a failed round trip")
+    }
+
+    @Test("Switching the setting on asks once, at the next refresh, by the sign-in rule")
+    func switchedOnOnce() async throws {
+        let harness = try SessionHarness(backend: FakeBackend(snapshot: snapshot("failed")))
+        try await harness.startAndSettle()
+        harness.host.schedulingDetails = true
+        let before = harness.backend.completedCollections
+        harness.session.schedulingDetailsChanged(isOn: true)
+        try await waitUntil("refresh") { harness.backend.completedCollections > before && !harness.session.refreshInFlight }
+        #expect(harness.backend.schedulingRequests.last == base)
+        harness.clock.advance(10)
+        try await harness.tick()
+        #expect(harness.backend.schedulingRequests.last == [], "once")
     }
 
     @Test("Off: never asked; switching it on asks at once, off forgets")
