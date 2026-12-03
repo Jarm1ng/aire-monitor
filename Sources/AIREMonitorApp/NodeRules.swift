@@ -214,7 +214,6 @@ struct GPUFleetBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
             SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary)
-                .animation(AppMotion.spring, value: pool)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.group) {

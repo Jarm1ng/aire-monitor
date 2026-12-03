@@ -263,7 +263,7 @@ struct ClusterEmptyStateView: View {
         ) { action in
             perform(action, content: content)
         }
-        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.tabSwitch, value: presentation.phase)
     }
 
     /// The expected "no session yet" of a cluster nobody signed in to is

@@ -33,8 +33,20 @@ struct FilesActivityStatus: View {
             }
         }
         .lineLimit(1)
-        .animation(AppMotion.ease, value: line)
-        .animation(AppMotion.ease, value: banner)
+        // When what the strip shows changes, not on every progress tick.
+        .animation(AppMotion.banner, value: Self.shown(line: line, banner: banner))
+    }
+
+    /// What the strip shows: an error, the activity line, a message, or
+    /// nothing.
+    nonisolated static func shown(line: FileActivityLine?, banner: FileBrowserModel.Banner?) -> Int {
+        if let banner, banner.isError {
+            return 1
+        }
+        if line != nil {
+            return 2
+        }
+        return banner == nil ? 0 : 3
     }
 
     nonisolated static func snapshot(_ item: FileActivity.TransferItem) -> FileActivityLine.Transfer {

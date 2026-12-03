@@ -313,14 +313,47 @@ extension View {
 /// fade without scaling or sliding. Views and actions read `spring`,
 /// `ease` and the transitions, which follow the system setting.
 public enum AppMotion {
-    /// The spring a value settles with (a meter, a figure, a selection).
-    public static func spring(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)
+    /// What may move. Only a change of state animates: a selection, a
+    /// section opening, a banner arriving, the inspector, another tab. A
+    /// refresh that only brings new figures animates nothing (no implicit
+    /// animation is keyed on data). Each kind has one curve and duration;
+    /// none is a spring.
+    public enum Kind: CaseIterable, Sendable {
+        /// The inspector opening, closing or changing subject.
+        case inspector
+        /// Another tab or page, or a page's content swapped for another
+        /// state (connected, signing in, offline).
+        case tabSwitch
+        /// A banner, notice, status line or attention row arriving or leaving.
+        case banner
+        /// A selection, a sort, a hover highlight.
+        case selection
+        /// A section expanding or collapsing.
+        case disclosure
+        /// A meter's fill moving inside one of the above (`MeterMotion`).
+        case meter
     }
 
-    /// The ease of a state change (a section appearing, a hover).
-    public static func ease(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.22)
+    /// The curve for `kind`. With Reduce Motion a short cross-fade, or
+    /// nothing where a fade would only delay what was asked for (a
+    /// selection, a meter).
+    public static func animation(_ kind: Kind, reduceMotion: Bool) -> Animation? {
+        if reduceMotion {
+            switch kind {
+            case .selection, .meter:
+                return nil
+            case .inspector, .tabSwitch, .banner, .disclosure:
+                return .easeInOut(duration: 0.12)
+            }
+        }
+        switch kind {
+        case .inspector: return .easeInOut(duration: 0.25)
+        case .tabSwitch: return .easeInOut(duration: 0.2)
+        case .banner: return .easeOut(duration: 0.22)
+        case .selection: return .easeOut(duration: 0.15)
+        case .disclosure: return .easeInOut(duration: 0.2)
+        case .meter: return .easeInOut(duration: 0.3)
+        }
     }
 
     /// How a view enters and leaves.
@@ -355,11 +388,32 @@ public enum AppMotion {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    @MainActor public static var spring: Animation? { spring(reduceMotion: reducesMotion) }
-    @MainActor public static var ease: Animation? { ease(reduceMotion: reducesMotion) }
+    @MainActor public static var inspector: Animation? { animation(.inspector, reduceMotion: reducesMotion) }
+    @MainActor public static var tabSwitch: Animation? { animation(.tabSwitch, reduceMotion: reducesMotion) }
+    @MainActor public static var banner: Animation? { animation(.banner, reduceMotion: reducesMotion) }
+    @MainActor public static var selection: Animation? { animation(.selection, reduceMotion: reducesMotion) }
+    @MainActor public static var disclosure: Animation? { animation(.disclosure, reduceMotion: reducesMotion) }
+    @MainActor public static var meter: Animation? { animation(.meter, reduceMotion: reducesMotion) }
     /// Scale for a view that grows in: a meter segment, an empty state.
     @MainActor public static var appear: AnyTransition { scaleFade(scale: 0.97, reduceMotion: reducesMotion) }
     @MainActor public static func slide(_ edge: Edge) -> AnyTransition { slideFade(edge, reduceMotion: reducesMotion) }
+}
+
+/// A meter's fill eases with `AppMotion.meter` when something around it
+/// animates (a selection, a section opening) and stays still on a refresh,
+/// where no animation is running: whatever curve the change came with, a
+/// meter never springs.
+public struct MeterMotion: ViewModifier {
+    public init() {}
+
+    public func body(content: Content) -> some View {
+        let meter = AppMotion.meter
+        return content.transaction { transaction in
+            if transaction.animation != nil {
+                transaction.animation = meter
+            }
+        }
+    }
 }
 
 // MARK: - Text contrast

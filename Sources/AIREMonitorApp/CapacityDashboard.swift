@@ -161,7 +161,7 @@ struct CapacityStartSection: View {
                         partitionWidth: partitionWidth,
                         isSelected: selection == row.name
                     ) {
-                        withAnimation(AppMotion.ease) {
+                        withAnimation(AppMotion.selection) {
                             selection = selection == row.name ? nil : row.name
                         }
                     }
@@ -697,7 +697,7 @@ private struct CapacityNodeList: View {
             HStack(spacing: JobListColumn.spacing) {
                 ForEach(NodeListColumn.allCases) { column in
                     Button {
-                        withAnimation(AppMotion.ease) {
+                        withAnimation(AppMotion.selection) {
                             sort = sort.toggled(column)
                         }
                     } label: {
@@ -874,7 +874,7 @@ struct CapacityUnavailableSection: View {
                 }
             }
         }
-        .animation(AppMotion.ease, value: isExpanded)
+        .animation(AppMotion.disclosure, value: isExpanded)
     }
 
     private var heading: some View {

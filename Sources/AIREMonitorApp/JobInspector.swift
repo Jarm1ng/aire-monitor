@@ -57,7 +57,7 @@ struct InspectorToggleButton: View {
 
     var body: some View {
         Button {
-            withAnimation(AppMotion.ease) {
+            withAnimation(AppMotion.inspector) {
                 inspector.isPresented.toggle()
             }
         } label: {
@@ -280,7 +280,7 @@ struct JobInspectorContent: View {
                 .transition(.opacity)
             }
         }
-        .animation(AppMotion.ease, value: cancelStatus)
+        .animation(AppMotion.banner, value: cancelStatus)
     }
 
     private func statusColor(_ status: JobCancelStatus) -> Color {

@@ -119,7 +119,7 @@ struct WidgetPanel: View {
             .padding(.vertical, WidgetLayout.verticalPadding)
         }
         .frame(width: WidgetLayout.width, height: model.panelHeight, alignment: .topLeading)
-        .animation(.easeInOut(duration: 0.28), value: model.visibleFeeds.map(\.id))
+        .animation(AppMotion.banner, value: model.visibleFeeds.map(\.id))
     }
 
     private var header: some View {

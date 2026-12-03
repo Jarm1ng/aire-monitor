@@ -20,8 +20,6 @@ struct WidgetIconButtonStyle: ButtonStyle {
                     .stroke(WidgetPalette.border, lineWidth: 1)
             )
             .opacity(isEnabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

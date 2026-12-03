@@ -267,7 +267,7 @@ struct SessionBar: View {
                 .fill(AppColor.hairline)
                 .frame(height: 1)
         }
-        .animation(AppMotion.ease, value: model.isAnyLoginActive)
+        .animation(AppMotion.banner, value: model.isAnyLoginActive)
     }
 
     private func content(_ bar: SessionBarPresentation) -> some View {

@@ -57,8 +57,8 @@ struct TerminalDashboard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(AppMotion.ease, value: manager.sessions.isEmpty)
-        .animation(AppMotion.ease, value: manager.notice)
+        .animation(AppMotion.tabSwitch, value: manager.sessions.isEmpty)
+        .animation(AppMotion.banner, value: manager.notice)
         // Keyed by cluster: the same view slot is reused when the sidebar
         // switches clusters, so plain onAppear would miss that switch and
         // leave this cluster's terminals at a stale text size.
@@ -88,7 +88,7 @@ struct TerminalDashboard: View {
                 }
             }
         }
-        .animation(AppMotion.ease, value: manager.sessions.count)
+        .animation(AppMotion.tabSwitch, value: manager.sessions.count)
         .accessibilityLabel("\(clusterName) terminal sessions")
     }
 
@@ -133,8 +133,8 @@ private struct TerminalSessionPane: View {
             }
         }
         // The terminal fills the page: no card around it.
-        .animation(AppMotion.ease, value: session.status)
-        .animation(AppMotion.ease, value: session.isConnectionStalled)
+        .animation(AppMotion.banner, value: session.status)
+        .animation(AppMotion.banner, value: session.isConnectionStalled)
     }
 
     private struct StatusBarContent {
@@ -284,8 +284,8 @@ private struct SessionTab: View {
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .help("\(label.help) — \(presentation.label). \(presentation.help)")
-        .animation(AppMotion.ease, value: isActive)
-        .animation(AppMotion.ease, value: isHovered)
+        .animation(AppMotion.selection, value: isActive)
+        .animation(AppMotion.selection, value: isHovered)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(label.text) on \(session.clusterName), \(presentation.label)")
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)

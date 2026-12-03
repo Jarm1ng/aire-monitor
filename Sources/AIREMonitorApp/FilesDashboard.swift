@@ -196,7 +196,7 @@ struct FilesDashboard: View {
     /// over this cluster's session. The path is untrusted listing data and
     /// is single-quoted before interpolation.
     private func openPager(for path: String) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             session.dashboard.selectedTab = .terminal
         }
         session.terminals.open(

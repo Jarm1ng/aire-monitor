@@ -78,6 +78,10 @@ struct ContentView: View {
                 }
             }
             .frame(minWidth: Self.minimumDetailSize.width)
+            // A figure that changes inside a state change (a partition
+            // picked, a section opened) rolls its digits; on a refresh
+            // nothing animates, so it simply changes.
+            .contentTransition(.numericText())
             .background(DashboardBackdrop())
             .onPreferenceChange(InspectorShownKey.self) { shown in
                 inspectorShown = shown
@@ -317,8 +321,8 @@ struct ClusterDashboardView: View {
         .onChange(of: session.snapshot?.jobs) { _, jobs in
             dashboard.noteJobs(jobs ?? [])
         }
-        .animation(AppMotion.ease, value: showsTabs)
-        .animation(AppMotion.ease, value: presentation.phase)
+        .animation(AppMotion.tabSwitch, value: showsTabs)
+        .animation(AppMotion.tabSwitch, value: presentation.phase)
     }
 
     // MARK: Inspector and job actions
@@ -419,7 +423,7 @@ struct ClusterDashboardView: View {
                 isSampling: model.sampleJobUsage,
                 actions: jobActions,
                 onOpen: {
-                    withAnimation(AppMotion.ease) {
+                    withAnimation(AppMotion.inspector) {
                         inspector.isPresented = true
                     }
                 }
@@ -435,7 +439,7 @@ struct ClusterDashboardView: View {
                     trendWindow: trendWindow,
                     dashboard: dashboard,
                     onOpenNode: {
-                        withAnimation(AppMotion.ease) {
+                        withAnimation(AppMotion.inspector) {
                             inspector.isPresented = true
                         }
                     }
@@ -540,14 +544,14 @@ struct ClusterDashboardView: View {
     /// the job selected, the inspector staying open on it.
     private func openJob(_ jobID: String) {
         dashboard.selectJob(jobID, in: session.snapshot?.jobs ?? [])
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .jobs
         }
         inspector.isPresented = true
     }
 
     private func openShell() {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.focusOrOpenShell(settings: session.settings)
@@ -560,7 +564,7 @@ struct ClusterDashboardView: View {
         guard let workDir = job.workDir, !workDir.isEmpty else {
             return
         }
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .files
         }
         session.files.navigate(to: workDir)
@@ -569,7 +573,7 @@ struct ClusterDashboardView: View {
     /// Files tab → terminal: opens a shell landing in `path` (quoted inside
     /// `openShell(settings:startDirectory:)`).
     private func openShellSession(at path: String) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openShell(settings: session.settings, startDirectory: path)
@@ -579,7 +583,7 @@ struct ClusterDashboardView: View {
     /// session. The remote path is untrusted listing data, so it is
     /// single-quoted before interpolation.
     private func openVimSession(for path: String) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.open(
@@ -592,7 +596,7 @@ struct ClusterDashboardView: View {
     /// Jumps to the terminal tab and tails the job's stdout over this
     /// cluster's SSH session.
     private func openTailSession(for job: Job) {
-        withAnimation(AppMotion.spring) {
+        withAnimation(AppMotion.tabSwitch) {
             dashboard.selectedTab = .terminal
         }
         session.terminals.openTail(job: job, settings: session.settings)
@@ -817,7 +821,7 @@ struct DashboardTabBar<Actions: View>: View {
                     badge: badges[tab],
                     namespace: pillNamespace
                 ) {
-                    withAnimation(AppMotion.spring) {
+                    withAnimation(AppMotion.tabSwitch) {
                         selection = tab
                     }
                 }
@@ -878,7 +882,7 @@ private struct DashboardTabPill: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(AppMotion.ease, value: isHovered)
+        .animation(AppMotion.selection, value: isHovered)
         .help(helpText)
     }
 

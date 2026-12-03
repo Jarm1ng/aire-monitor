@@ -36,7 +36,7 @@ struct JobListHeaderRow: View {
     private func cell(_ column: JobListColumn) -> some View {
         if let sort {
             Button {
-                withAnimation(AppMotion.ease) {
+                withAnimation(AppMotion.selection) {
                     sort.wrappedValue = sort.wrappedValue.toggled(column)
                 }
             } label: {

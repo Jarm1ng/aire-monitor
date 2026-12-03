@@ -73,7 +73,7 @@ struct JobsDashboard: View {
                                 cancelStatus: { dashboard.cancelStatus[$0.job.jobId] },
                                 onOpen: { _ in onOpen() },
                                 onKeyboardMove: { id in
-                                    withAnimation(AppMotion.ease) {
+                                    withAnimation(AppMotion.selection) {
                                         proxy.scrollTo(id)
                                     }
                                 },

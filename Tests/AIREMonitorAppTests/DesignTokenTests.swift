@@ -116,7 +116,10 @@ struct DesignTokenSourceScanTests {
         ("weight outside regular, medium and semibold", regex(#"\.bold\(\)|(weight: |\.weight\(|\.fontWeight\()\.(bold|heavy|black|light|thin|ultraLight)\b"#)),
         ("literal corner radius", regex(#"cornerRadius: *[0-9]"#)),
         ("spacing or padding that is not a token", regex(#"(\.padding\((\.[a-zA-Z]+, )?|[sS]pacing: (?!(CGFloat|TimeInterval|Double|Int)\b)|minLength: |Surface\((padding|horizontal|vertical): |, vertical: )[^)\n]*?(?<![\w.])([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]+)\b"#)),
-        ("literal opacity level", regex(#"(\.opacity\(|[oO]pacity: |[oO]pacity = )[^)\n]*?(?<![\w.])0?\.[0-9]+"#))
+        ("literal opacity level", regex(#"(\.opacity\(|[oO]pacity: |[oO]pacity = )[^)\n]*?(?<![\w.])0?\.[0-9]+"#)),
+        // Motion goes through AppMotion's kinds: no raw curve, no spring.
+        ("animation outside AppMotion", regex(#"withAnimation\(\s*\.|\.animation\(\s*\.(?!none\b)|\.spring\(|interactiveSpring"#)),
+        ("hover or press scale", regex(#"scaleEffect\([^)\n]*(isHovered|isPressed|hover)"#))
     ]
 
     static func scan(_ text: String, file: String) -> [Violation] {
@@ -179,7 +182,10 @@ struct DesignTokenSourceScanTests {
             ".fill(Color.primary.opacity(0.06))",
             ".opacity(isMuted ? 0.8 : 1)",
             "var timeGridOpacity = 0.05",
-            "ChartAxes(timeGridOpacity: 0.25)"
+            "ChartAxes(timeGridOpacity: 0.25)",
+            "withAnimation(.easeOut(duration: 0.2)) {",
+            ".animation(.spring(), value: total)",
+            ".scaleEffect(isHovered ? 1.04 : 1)"
         ]
         for sample in samples {
             #expect(!Self.scan(sample, file: "Sample.swift").isEmpty, "not caught: \(sample)")
@@ -198,6 +204,9 @@ struct DesignTokenSourceScanTests {
             ".fill(Color.primary.opacity(Opacity.selection))",
             ".opacity(isPending ? Opacity.dimmed : 1)",
             ".transition(.opacity.combined(with: .move(edge: .top)))",
+            "withAnimation(AppMotion.selection) {",
+            ".animation(AppMotion.banner, value: notice)",
+            ".scaleEffect(0.5)",
             "Text(AppFont.caption.description)",
             "static let earlyRetrySpacing: TimeInterval = 120",
             "var spacing: CGFloat = 4",
@@ -215,10 +224,23 @@ struct DesignTokenSourceScanTests {
 struct DesignTokenAccessibilityTests {
     @Test("Reduce Motion: no springs, a short ease, transitions that only fade")
     func reduceMotion() {
-        #expect(AppMotion.spring(reduceMotion: false) != nil)
-        #expect(AppMotion.spring(reduceMotion: true) == nil)
-        #expect(AppMotion.ease(reduceMotion: false) == .easeInOut(duration: 0.22))
-        #expect(AppMotion.ease(reduceMotion: true) == .easeInOut(duration: 0.12))
+        // One curve and duration per kind, none a spring.
+        #expect(AppMotion.animation(.inspector, reduceMotion: false) == .easeInOut(duration: 0.25))
+        #expect(AppMotion.animation(.tabSwitch, reduceMotion: false) == .easeInOut(duration: 0.2))
+        #expect(AppMotion.animation(.banner, reduceMotion: false) == .easeOut(duration: 0.22))
+        #expect(AppMotion.animation(.selection, reduceMotion: false) == .easeOut(duration: 0.15))
+        #expect(AppMotion.animation(.disclosure, reduceMotion: false) == .easeInOut(duration: 0.2))
+        #expect(AppMotion.animation(.meter, reduceMotion: false) == .easeInOut(duration: 0.3))
+        // Reduce Motion: a short cross-fade, or nothing for a selection or a meter.
+        for kind in AppMotion.Kind.allCases {
+            let reduced = AppMotion.animation(kind, reduceMotion: true)
+            switch kind {
+            case .selection, .meter:
+                #expect(reduced == nil)
+            default:
+                #expect(reduced == .easeInOut(duration: 0.12))
+            }
+        }
         for style in [AppMotion.TransitionStyle.scaleAndFade, .slideAndFade, .fade] {
             #expect(AppMotion.transitionStyle(style, reduceMotion: false) == style)
             #expect(AppMotion.transitionStyle(style, reduceMotion: true) == .fade)

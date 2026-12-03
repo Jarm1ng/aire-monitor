@@ -428,7 +428,7 @@ struct StatusStripView: View {
 
                 if content.disclosure != nil {
                     Button {
-                        withAnimation(AppMotion.ease) {
+                        withAnimation(AppMotion.disclosure) {
                             showsDetails.toggle()
                         }
                     } label: {

@@ -75,7 +75,8 @@ public struct SegmentedMeter: View {
             }
         }
         .frame(height: height)
-        .animation(AppMotion.spring, value: total)
+        // Eases inside a state change, still on a refresh (`MeterMotion`).
+        .modifier(MeterMotion())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Distribution")
         .accessibilityValue(
@@ -138,7 +139,7 @@ public struct CapsuleMeter: View {
             }
         }
         .frame(height: height)
-        .animation(AppMotion.spring, value: fraction)
+        .modifier(MeterMotion())
         .accessibilityElement(children: .ignore)
         .accessibilityHidden(accessibilityLabel == nil)
         .accessibilityLabel(accessibilityLabel ?? "")
