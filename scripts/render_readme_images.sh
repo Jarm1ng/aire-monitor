@@ -74,7 +74,7 @@ jobs-dark 2000
 jobs-light 2000
 capacity-dark 2000
 storage-dark 2000
-job-usage-dark 1300
+job-usage-dark 824
 sessions-dark 760
 menubar-dark 680
 LIST

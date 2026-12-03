@@ -8,13 +8,16 @@ import SwiftUI
 struct AppSidebar: View {
     @ObservedObject var model: AppModel
 
+    @Environment(\.drawsSidebarSelection) private var drawsSelection
+
     var body: some View {
         let _ = RenderCounter.tick("AppSidebar")
-        List(selection: selection) {
+        List(selection: drawsSelection ? .constant(nil) : selection) {
             Label("Overview", systemImage: "square.grid.2x2")
                 .font(AppFont.bodyEmphasised)
                 .tag(SidebarSelection.overview)
                 .help("Overview (⌘0)")
+                .sidebarSelectionStandIn(drawsSelection, isSelected: model.selection == .overview)
 
             Section("Clusters") {
                 ForEach(Array(model.sessions.enumerated()), id: \.element.id) { index, session in
@@ -25,6 +28,7 @@ struct AppSidebar: View {
                         shortcutHint: index < 9 ? "⌘\(index + 1)" : nil
                     )
                     .tag(SidebarSelection.cluster(session.id))
+                    .sidebarSelectionStandIn(drawsSelection, isSelected: model.selection == .cluster(session.id))
                 }
             }
         }
@@ -78,11 +82,9 @@ private struct ClusterSidebarRow: View {
                     Spacer(minLength: Spacing.tight)
                     markView(mark)
                 }
-                Text(summary.text)
+                SidebarSummaryLine(parts: summary.parts)
                     .font(AppFont.caption)
                     .foregroundStyle(secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
         }
         .padding(.vertical, Spacing.hairline)
@@ -200,22 +202,78 @@ enum ClusterSidebarMark: Equatable {
 /// toolbar and the overview.
 struct ClusterSidebarSummary: Equatable {
     let text: String
+    /// The line's parts in order: where the row is too narrow for all of
+    /// them, the last ones are dropped whole (`SidebarSummaryLine`).
+    let parts: [String]
     /// The same for VoiceOver: no "?" or "+" to read out.
     let spoken: String
 
     /// A state with no figures (the host, "Collecting the first snapshot…").
     init(text: String) {
         self.text = text
+        parts = [text]
         spoken = text
     }
 
     init(jobs: [Job], fleet: GPUFleet) {
-        let queue = JobQueueCounts(jobs: jobs).summary
-        text = queue
-        var spoken = [queue.replacingOccurrences(of: " · ", with: ", ")]
+        parts = JobQueueCounts(jobs: jobs).summaryParts()
+        text = parts.joined(separator: " · ")
+        var spoken = [parts.joined(separator: ", ")]
         if let gpus = fleet.primaryIdleSpokenText {
             spoken.append(gpus)
         }
         self.spoken = spoken.joined(separator: "; ")
+    }
+}
+
+/// A cluster row's summary line. Where the row is too narrow for every
+/// part, the last ones are dropped whole ("5 running · 17 pending", the
+/// held count left to the row's tooltip, which names the whole queue),
+/// never cut inside a figure. A single part (a host, a state) truncates
+/// at its end.
+private struct SidebarSummaryLine: View {
+    let parts: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: parts.count, through: 1, by: -1)), id: \.self) { count in
+                Text(parts.prefix(count).joined(separator: " · "))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+}
+
+// MARK: - Offscreen renders
+
+private struct DrawsSidebarSelectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Offscreen renders only (the README's window shots). The list draws
+    /// its selection with a material that a layer render paints solid
+    /// black, so with this set the list selects nothing and the selected
+    /// row draws the selection fill itself: the look of the sidebar while
+    /// the page has the focus.
+    var drawsSidebarSelection: Bool {
+        get { self[DrawsSidebarSelectionKey.self] }
+        set { self[DrawsSidebarSelectionKey.self] = newValue }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func sidebarSelectionStandIn(_ isOn: Bool, isSelected: Bool) -> some View {
+        if isOn {
+            listRowBackground(
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(isSelected ? AppColor.selectionFill : SurfaceFill.clear)
+                    .padding(.horizontal, Spacing.group)
+            )
+        } else {
+            self
+        }
     }
 }

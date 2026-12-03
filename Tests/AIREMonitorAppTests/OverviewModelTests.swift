@@ -157,13 +157,17 @@ struct JobQueueCountsTests {
         let summary = ClusterSidebarSummary(jobs: jobs, fleet: fleet)
         // One line: the queue. VoiceOver also hears the idle GPUs.
         #expect(summary.text == "9 running · 1 pending · 11 held")
+        // Too narrow a row drops the last parts whole, never a figure.
+        #expect(summary.parts == ["9 running", "1 pending", "11 held"])
         #expect(summary.spoken == "9 running, 1 pending, 11 held; 0 of 8 H200 idle, and 1 more GPU model")
         #expect(!summary.text.contains("12 pending"))
 
         let cpuOnly = ClusterSidebarSummary(jobs: [job("1", state: "RUNNING")], fleet: GPUFleet(nodes: []))
         #expect(cpuOnly.text == "1 running · 0 pending")
         #expect(cpuOnly.spoken == "1 running, 0 pending")
+        #expect(cpuOnly.parts == ["1 running", "0 pending"])
         #expect(ClusterSidebarSummary(text: "Signs in next").text == "Signs in next")
+        #expect(ClusterSidebarSummary(text: "Signs in next").parts == ["Signs in next"])
     }
 }
 
