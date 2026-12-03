@@ -38,8 +38,11 @@ struct JobListItem: Identifiable, Equatable, Sendable {
     /// What a row draws from the item, so a row re-renders only when that
     /// changes: a running job's elapsed time moves every refresh, its
     /// "21 h 12 of 1 day" only each minute and its 40 pt meter by a pixel
-    /// every few minutes. The end time is kept to the minute (the
-    /// tooltip's "reaches the limit in …").
+    /// every few minutes. The end time (the tooltip's "reaches the limit
+    /// at 14:05") is left out: without Slurm's end time it is worked out
+    /// from the snapshot's time and can tip into the next minute between
+    /// two refreshes, and the rows re-render each minute with the list's
+    /// clock anyway.
     struct Shown: Equatable, Sendable {
         let cluster: ClusterID
         let clusterOrder: Int
@@ -57,7 +60,6 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         let meter: Int?
         let nearLimit: Bool
         let usage: JobUsageFigures?
-        let endMinute: Int?
         let submitted: Date?
         let workDir: String?
     }
@@ -79,7 +81,6 @@ struct JobListItem: Identifiable, Equatable, Sendable {
             meter: walltime?.fraction.map { Int(($0 * 200).rounded()) },
             nearLimit: walltime?.isNearLimit ?? false,
             usage: usage,
-            endMinute: endDate.map { Int($0.timeIntervalSince1970 / 60) },
             submitted: submitDate,
             workDir: row.job.workDir
         )

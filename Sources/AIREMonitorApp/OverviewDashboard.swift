@@ -210,6 +210,7 @@ private struct OverviewPage: View, Equatable {
                     OverviewAttentionRowView(row: row) {
                         perform(row.item.fix, on: row.profile.id)
                     }
+                    .equatable()
                 }
             }
             .groupSurface(padding: Spacing.item)
@@ -384,9 +385,15 @@ private struct OverviewNotice: View {
 
 /// One thing to act on: its status icon, the cluster, one sentence, and
 /// the one button that goes to the fix.
-private struct OverviewAttentionRowView: View {
+private struct OverviewAttentionRowView: View, Equatable {
     let row: OverviewAttentionRow
     let onFix: () -> Void
+
+    /// The fix is left out: it acts on the same cluster whichever closure
+    /// carries it.
+    nonisolated static func == (lhs: OverviewAttentionRowView, rhs: OverviewAttentionRowView) -> Bool {
+        lhs.row == rhs.row
+    }
 
     @Environment(\.colorScheme) private var colorScheme
 
