@@ -608,7 +608,7 @@ enum OverviewAttention {
 /// Headline numbers for one cluster's snapshot. Each figure stays within
 /// its cluster; nothing here is ever summed across clusters, and GPU
 /// figures stay per model (`fleet.pools`).
-struct OverviewClusterStats {
+struct OverviewClusterStats: Equatable {
     let counts: JobQueueCounts
     /// The session's per-snapshot GPU accounting: idle (startable), in use,
     /// stranded (idle on a node whose CPUs are full), unavailable and
