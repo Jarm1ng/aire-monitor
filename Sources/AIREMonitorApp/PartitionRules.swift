@@ -102,6 +102,13 @@ struct PartitionGroup: Identifiable {
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
+    /// sinfo %L: the time limit a job gets without --time.
+    var defaultTime: String? {
+        rows.lazy
+            .compactMap(\.defaultTime)
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
     /// The profile's one-line summary, or a description built from data for
     /// partitions the profile does not know ("H200 GPU partition").
     var summary: String {

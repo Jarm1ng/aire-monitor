@@ -59,7 +59,7 @@ struct CapacityDashboard: View, Equatable {
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
-                CapacityStartSection(rows: rows, selection: partitionSelection)
+                CapacityStartSection(rows: rows, totals: ClusterTotals(nodes: snapshot.nodes).text, selection: partitionSelection)
                 if !fleet.isEmpty {
                     CapacityGPUSection(fleet: fleet, session: session, window: trendWindow, drawsHistory: drawsIdleHistory)
                 }
@@ -160,6 +160,9 @@ private extension View {
 /// nodes. Selecting a row filters the node map to that partition.
 struct CapacityStartSection: View {
     let rows: [PartitionStartRow]
+    /// The cluster as a whole: CPU, memory and GPU shares allocated and
+    /// the power drawn (`ClusterTotals`).
+    var totals: String? = nil
     @Binding var selection: String?
 
     @State private var width: CGFloat = 0
@@ -173,6 +176,12 @@ struct CapacityStartSection: View {
                 title: "What can start now",
                 detail: selection.map { "node map shows \($0) only" }
             )
+            if let totals {
+                Text(totals)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
+                    .help("The whole cluster, from every node's figures: the share of its CPUs, memory and GPUs allocated, and the power its nodes report drawing")
+            }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: JobListColumn.spacing) {
                     ForEach(columns) { column in
@@ -293,8 +302,17 @@ private struct CapacityStartRowView: View, Equatable {
             StatusDotLabel(text: row.health.pillText, color: row.health.tone.color)
                 .help(row.health.help)
         case .walltime:
-            Text(row.maxWalltime)
-                .font(AppFont.supporting.monospacedDigit())
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
+                Text(row.maxWalltime)
+                    .font(AppFont.supporting.monospacedDigit())
+                // What a job gets without --time.
+                if let defaultWalltime = row.defaultWalltime {
+                    Text("default \(defaultWalltime)")
+                        .font(AppFont.caption.monospacedDigit())
+                        .foregroundStyle(AppColor.textSecondary)
+                        .help("A job submitted without --time gets \(defaultWalltime)")
+                }
+            }
         case .gpus:
             if row.gpuPools.isEmpty {
                 Text(missingValuePlaceholder)

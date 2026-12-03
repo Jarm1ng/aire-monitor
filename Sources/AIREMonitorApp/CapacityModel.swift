@@ -71,6 +71,9 @@ struct PartitionStartRow: Identifiable, Equatable {
     let health: PartitionHealth
     /// "2 days", "no limit", or the placeholder.
     let maxWalltime: String
+    /// What a job gets without --time ("1 h"), when sinfo says and it is
+    /// not the maximum itself.
+    var defaultWalltime: String? = nil
     /// The partition's GPUs per model, as every pool is counted (idle means
     /// startable: on an available node with CPUs free).
     let gpuPools: [GPUPool]
@@ -125,6 +128,7 @@ struct PartitionStartRow: Identifiable, Equatable {
                 isDefaultTrap: group.isDefaultWithoutUsableNodes,
                 health: group.health,
                 maxWalltime: group.timeLimit.map(formatSlurmTimeLimit) ?? missingValuePlaceholder,
+                defaultWalltime: Self.defaultWalltime(group.defaultTime, maximum: group.timeLimit),
                 gpuPools: GPUFleet(nodes: members).pools,
                 idleCores: idleCores,
                 usableNodes: usable,
@@ -138,6 +142,19 @@ struct PartitionStartRow: Identifiable, Equatable {
         "\(groupedNumber(usableNodes)) of \(groupedNumber(totalNodes))"
     }
 
+    /// The default time in words, or nil when unknown or equal to the
+    /// maximum (then it says nothing the maximum does not).
+    static func defaultWalltime(_ raw: String?, maximum: String?) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
+        let text = formatSlurmTimeLimit(raw)
+        guard text != missingValuePlaceholder, text != maximum.map(formatSlurmTimeLimit) else {
+            return nil
+        }
+        return text
+    }
+
     /// The row as one sentence for VoiceOver (its name is the label):
     /// "default partition, up, jobs run up to 2 days, 0 of 56 H200 GPUs
     /// idle, 368 idle cores, 5 of 7 nodes usable".
@@ -149,6 +166,9 @@ struct PartitionStartRow: Identifiable, Equatable {
         parts.append(health.pillText.prefix(1).lowercased() + health.pillText.dropFirst())
         if maxWalltime != missingValuePlaceholder {
             parts.append(maxWalltime == "no limit" ? "no time limit" : "jobs run up to \(maxWalltime)")
+        }
+        if let defaultWalltime {
+            parts.append("\(defaultWalltime) without --time")
         }
         for pool in gpuPools {
             parts.append(pool.idleIsUnknown ? pool.idleSpokenSummary : "\(pool.idle) of \(pool.total) \(pool.label) GPUs idle")
