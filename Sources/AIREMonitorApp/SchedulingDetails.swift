@@ -129,6 +129,39 @@ struct SchedulingSchedule: Equatable {
     }
 }
 
+// MARK: - The log
+
+enum SchedulingLog {
+    /// The one notice line a refresh that carried scheduling queries logs,
+    /// so a first run can be checked without the window: each query's
+    /// status and how many rows it brought, never what they say.
+    /// "scheduling details: reservations ok 2 rows; finished_jobs ok 5 rows;
+    /// fair_share ok 1 row; priorities ok 8 rows". nil when none was asked.
+    static func line(asked: [SchedulingQuery], snapshot: ClusterSnapshot?) -> String? {
+        guard !asked.isEmpty else {
+            return nil
+        }
+        let statuses = snapshot?.scheduling
+        let parts = asked.map { query -> String in
+            guard let status = statuses?[query.rawValue] else {
+                return "\(query.rawValue) no answer"
+            }
+            guard status.outcome == .ok else {
+                return "\(query.rawValue) \(status.status)"
+            }
+            let count: Int?
+            switch query {
+            case .reservations: count = snapshot?.reservations?.count
+            case .finishedJobs: count = snapshot?.finishedJobs?.count
+            case .fairShare: count = snapshot?.fairShare?.count
+            case .priorities: count = snapshot?.priorities?.count
+            }
+            return "\(query.rawValue) ok \(pluralized(count ?? 0, "row"))"
+        }
+        return "scheduling details: " + parts.joined(separator: "; ")
+    }
+}
+
 // MARK: - What each place shows
 
 /// What the scheduling details show: per query, its last answer while it

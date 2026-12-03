@@ -1731,6 +1731,15 @@ final class ClusterSession: ObservableObject, Identifiable {
         }
     }
 
+    /// One notice line per refresh that carried scheduling queries: each
+    /// query's status and row count, no names (`SchedulingLog`).
+    private func logScheduling(asked: [SchedulingQuery], snapshot: ClusterSnapshot?) {
+        guard let line = SchedulingLog.line(asked: asked, snapshot: snapshot) else {
+            return
+        }
+        Log.refresh.notice("\(self.id.rawValue, privacy: .public): \(line, privacy: .public)")
+    }
+
     /// Takes what this refresh's scheduling queries said. Quiet by design:
     /// a query that did not answer only makes its place say so (and is
     /// asked less often); the log keeps why.
@@ -1741,6 +1750,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         let current = now()
         schedulingSchedule.record(incoming.scheduling, asked: asked, at: current)
         set(\.scheduling, scheduling.merging(incoming, asked: asked, now: current))
+        logScheduling(asked: asked, snapshot: incoming)
         guard let statuses = incoming.scheduling else {
             return
         }
@@ -1871,11 +1881,13 @@ final class ClusterSession: ObservableObject, Identifiable {
             case .transport(let message):
                 // No usable answer: one failure for each query it carried.
                 schedulingSchedule.record(nil, asked: requestedScheduling, at: now())
+                logScheduling(asked: requestedScheduling, snapshot: nil)
                 handleTransportFailure(message: message, showsErrors: showsErrors)
                 outcome = "failed"
             }
         case .failure(let error):
             schedulingSchedule.record(nil, asked: requestedScheduling, at: now())
+            logScheduling(asked: requestedScheduling, snapshot: nil)
             if RefreshFailure.isConfigurationError(error) {
                 handleConfigurationFailure(error, showsErrors: showsErrors)
                 outcome = "configuration error"
