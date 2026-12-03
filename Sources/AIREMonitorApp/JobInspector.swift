@@ -51,9 +51,12 @@ struct InspectorShownKey: PreferenceKey {
 }
 
 /// The toolbar's inspector button. ⌥⌘I is View > Show Inspector, which
-/// does the same.
+/// does the same. It stays in its place on a page without an inspector
+/// (Storage, Files, Terminal), dimmed: a customisable toolbar keeps its
+/// items where the user put them.
 struct InspectorToggleButton: View {
     @ObservedObject var inspector: InspectorPresentation
+    var isAvailable = true
 
     var body: some View {
         Button {
@@ -61,9 +64,17 @@ struct InspectorToggleButton: View {
                 inspector.isPresented.toggle()
             }
         } label: {
-            Label(inspector.isPresented ? "Hide inspector" : "Show inspector", systemImage: "sidebar.trailing")
+            Label(inspector.isPresented && isAvailable ? "Hide inspector" : "Show inspector", systemImage: "sidebar.trailing")
         }
-        .help(inspector.isPresented ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)")
+        .disabled(!isAvailable)
+        .help(help)
+    }
+
+    private var help: String {
+        guard isAvailable else {
+            return "The inspector shows a job on Jobs and a node on Capacity"
+        }
+        return inspector.isPresented ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)"
     }
 }
 

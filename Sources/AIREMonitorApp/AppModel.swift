@@ -105,6 +105,8 @@ final class AppModel: ObservableObject, ClusterSessionHost {
     /// shows in it. Its own object, so toggling it re-renders only the
     /// pages that host it.
     let inspector = InspectorPresentation()
+    /// Go to… (⌘K): open or not, wherever it was asked for.
+    let goTo = GoToPresentation()
 
     /// The dashboard window's sign-in flow while that window exists: the
     /// menu bar's Connect takes the same path, never a second one.
