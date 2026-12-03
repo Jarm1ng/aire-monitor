@@ -68,3 +68,46 @@ struct SpokenWordingTests {
         #expect(value == "\(NodeCellState.idle.title) 2, \(NodeCellState.partlyUsed.title) 13, \(NodeCellState.full.title) 85, \(NodeCellState.unavailable.title) 11, your jobs on 1 node")
     }
 }
+
+@Suite("Node map keyboard")
+struct NodeMapNavigationTests {
+    // A: a1 a2 a3      three to a row
+    //    a4 a5
+    // B: b1 b2 b3
+    private let groups = [["a1", "a2", "a3", "a4", "a5"], ["b1", "b2", "b3"]]
+
+    private func move(_ from: String?, _ direction: NodeMapNavigation.Direction) -> String? {
+        NodeMapNavigation.move(from: from, direction, groups: groups, columns: 3)
+    }
+
+    @Test("Left and right read in order, across classes, and stop at the ends")
+    func sideways() {
+        #expect(move("a3", .right) == "a4")
+        #expect(move("a5", .right) == "b1")
+        #expect(move("b3", .right) == "b3")
+        #expect(move("b1", .left) == "a5")
+        #expect(move("a1", .left) == "a1")
+    }
+
+    @Test("Up and down keep the column, across classes too")
+    func vertical() {
+        #expect(move("a1", .down) == "a4")
+        #expect(move("a3", .down) == "a5", "a shorter last row: its last cell")
+        #expect(move("a4", .down) == "b1")
+        #expect(move("a5", .down) == "b2")
+        #expect(move("b2", .down) == "b2")
+        #expect(move("b3", .up) == "a5")
+        #expect(move("b1", .up) == "a4")
+        #expect(move("a4", .up) == "a1")
+        #expect(move("a1", .up) == "a1")
+    }
+
+    @Test("No cursor, or one no longer shown, starts at the first cell")
+    func start() {
+        #expect(move(nil, .down) == "a1")
+        #expect(move("gone", .right) == "a1")
+        #expect(NodeMapNavigation.move(from: nil, .down, groups: [], columns: 3) == nil)
+        #expect(NodeMapNavigation.columns(width: 100, cellSize: 20, spacing: 4) == 4)
+        #expect(NodeMapNavigation.columns(width: 0, cellSize: 20, spacing: 4) == 1)
+    }
+}

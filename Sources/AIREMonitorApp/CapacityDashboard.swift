@@ -184,26 +184,29 @@ private struct CapacityStartRowView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: JobListColumn.spacing) {
-            ForEach(columns) { column in
-                cell(column)
-                    .frame(width: column == .partition ? partitionWidth : column.width, alignment: .leading)
+        // A button, so the keyboard reaches each row (Full Keyboard Access).
+        Button(action: onSelect) {
+            HStack(alignment: .firstTextBaseline, spacing: JobListColumn.spacing) {
+                ForEach(columns) { column in
+                    cell(column)
+                        .frame(width: column == .partition ? partitionWidth : column.width, alignment: .leading)
+                }
             }
-        }
-        .jobListRowWidth()
-        .padding(.horizontal, JobListColumn.rowInset)
-        .padding(.vertical, Spacing.iconToLabel)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(AppColor.selectionFill)
-            } else if isHovered {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(AppColor.hoverFill)
+            .jobListRowWidth()
+            .padding(.horizontal, JobListColumn.rowInset)
+            .padding(.vertical, Spacing.iconToLabel)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(AppColor.selectionFill)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(AppColor.hoverFill)
+                }
             }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
+        .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help(isSelected ? "Show every node on the map again" : "Show only \(row.name)'s nodes on the map")
         .accessibilityElement(children: .ignore)
@@ -386,6 +389,12 @@ struct CapacityNodeMapSection: View {
     @Binding var sort: NodeListSort
     @Binding var selection: String?
 
+    /// The keyboard's cell: the arrow keys move it, Return shows it in the
+    /// inspector. Drawn only while the map has keyboard focus.
+    @State private var cursor: String?
+    @FocusState private var mapFocused: Bool
+    @State private var mapWidth: CGFloat = 0
+
     var body: some View {
         let shown = cells.filter(filter.matches)
         let unavailable = cells.filter { $0.state == .unavailable }.count
@@ -404,8 +413,9 @@ struct CapacityNodeMapSection: View {
             } else if showsList {
                 CapacityNodeList(cells: shown, sort: $sort, selection: $selection)
             } else {
+                let groups = NodeCell.groups(shown)
                 VStack(alignment: .leading, spacing: Spacing.groupLarge) {
-                    ForEach(NodeCell.groups(shown), id: \.role) { group in
+                    ForEach(groups, id: \.role) { group in
                         VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
                             HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
                                 Text(NodeClass.title(for: group.role))
@@ -418,14 +428,52 @@ struct CapacityNodeMapSection: View {
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("\(NodeClass.title(for: group.role)), \(pluralized(group.cells.count, "node"))")
                             .accessibilityAddTraits(.isHeader)
-                            NodeCellGrid(cells: group.cells, selection: $selection)
+                            NodeCellGrid(cells: group.cells, selection: $selection, cursor: mapFocused ? cursor : nil) { id in
+                                cursor = id
+                            }
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel(NodeClass.title(for: group.role))
                     }
                     NodeMapLegend(cells: shown)
                 }
+                .measuringWidth($mapWidth)
+                // The map is one stop for the keyboard: arrows move the
+                // cursor cell (its ring is the focus ring), Return shows it.
+                .focusable()
+                .focused($mapFocused)
+                .focusEffectDisabled()
+                .onMoveCommand { direction in
+                    cursor = NodeMapNavigation.move(
+                        from: cursor ?? selection,
+                        Self.direction(direction),
+                        groups: groups.map { $0.cells.map(\.id) },
+                        columns: NodeMapNavigation.columns(width: mapWidth, cellSize: NodeCellGrid.cellSize, spacing: Spacing.tight)
+                    )
+                }
+                .onKeyPress(.return) {
+                    guard let cursor else {
+                        return .ignored
+                    }
+                    selection = cursor
+                    return .handled
+                }
+                .onChange(of: mapFocused) {
+                    if mapFocused, cursor == nil {
+                        cursor = selection ?? groups.first?.cells.first?.id
+                    }
+                }
             }
+        }
+    }
+
+    nonisolated static func direction(_ command: MoveCommandDirection) -> NodeMapNavigation.Direction {
+        switch command {
+        case .left: return .left
+        case .right: return .right
+        case .up: return .up
+        case .down: return .down
+        @unknown default: return .right
         }
     }
 
@@ -508,6 +556,9 @@ struct CapacityNodeMapSection: View {
 private struct NodeCellGrid: View {
     let cells: [NodeCell]
     @Binding var selection: String?
+    /// The keyboard's cell, while the map has focus.
+    let cursor: String?
+    let onClick: (String) -> Void
 
     static let cellSize: CGFloat = 20
 
@@ -518,8 +569,9 @@ private struct NodeCellGrid: View {
             spacing: Spacing.tight
         ) {
             ForEach(cells) { cell in
-                NodeCellView(cell: cell, isSelected: selection == cell.id)
+                NodeCellView(cell: cell, isSelected: selection == cell.id, isCursor: cursor == cell.id)
                     .onTapGesture {
+                        onClick(cell.id)
                         selection = cell.id
                     }
                     .accessibilityAction {
@@ -536,6 +588,8 @@ private struct NodeCellGrid: View {
 struct NodeCellView: View {
     let cell: NodeCell
     var isSelected = false
+    /// The keyboard's cell: the focus ring, in the accent colour.
+    var isCursor = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.cell, style: .continuous)
@@ -561,7 +615,11 @@ struct NodeCellView: View {
                 }
             }
             .overlay {
-                if isSelected {
+                if isCursor {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .padding(-Spacing.tight)
+                } else if isSelected {
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                         .strokeBorder(AppColor.textPrimary, lineWidth: 2)
                         .padding(-Spacing.tight)
@@ -711,6 +769,10 @@ private struct CapacityNodeList: View {
     @Binding var sort: NodeListSort
     @Binding var selection: String?
 
+    /// The keyboard's row, as on the map: ↑ ↓ move it, Return shows it.
+    @State private var cursor: String?
+    @FocusState private var listFocused: Bool
+
     var body: some View {
         let sorted = sort.sorted(cells)
         VStack(alignment: .leading, spacing: 0) {
@@ -746,10 +808,32 @@ private struct CapacityNodeList: View {
                     .frame(height: 1)
             }
             ForEach(sorted) { cell in
-                CapacityNodeListRow(cell: cell, isSelected: selection == cell.id)
+                CapacityNodeListRow(cell: cell, isSelected: selection == cell.id, isCursor: listFocused && cursor == cell.id)
                     .onTapGesture {
+                        cursor = cell.id
                         selection = cell.id
                     }
+            }
+        }
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            let step: NodeMapNavigation.Direction? = direction == .up ? .up : (direction == .down ? .down : nil)
+            if let step {
+                cursor = NodeMapNavigation.move(from: cursor ?? selection, step, groups: [sorted.map(\.id)], columns: 1)
+            }
+        }
+        .onKeyPress(.return) {
+            guard let cursor else {
+                return .ignored
+            }
+            selection = cursor
+            return .handled
+        }
+        .onChange(of: listFocused) {
+            if listFocused, cursor == nil {
+                cursor = selection ?? sorted.first?.id
             }
         }
     }
@@ -769,6 +853,8 @@ private struct CapacityNodeList: View {
 private struct CapacityNodeListRow: View {
     let cell: NodeCell
     let isSelected: Bool
+    /// The keyboard's row while the list has focus: the focus ring.
+    var isCursor = false
 
     @State private var isHovered = false
 
@@ -811,6 +897,12 @@ private struct CapacityNodeListRow: View {
             } else if isHovered {
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(AppColor.hoverFill)
+            }
+        }
+        .overlay {
+            if isCursor {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
             }
         }
         .contentShape(Rectangle())

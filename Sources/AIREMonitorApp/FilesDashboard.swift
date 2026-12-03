@@ -286,6 +286,9 @@ struct FilesDashboard: View {
                 .textFieldStyle(.plain)
                 .font(AppFont.body)
                 .frame(width: 140)
+                .onExitCommand {
+                    files.filterText = ""
+                }
             if files.isAwaitingServerFilter {
                 ProgressView()
                     .controlSize(.mini)

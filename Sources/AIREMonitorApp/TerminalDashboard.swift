@@ -227,33 +227,46 @@ private struct SessionTab: View {
     let onClose: () -> Void
 
     @State private var isHovered = false
+    /// The close button shows while the keyboard is on it, so its focus
+    /// ring is seen.
+    @FocusState private var closeFocused: Bool
 
     var body: some View {
         let presentation = session.statusPresentation
         let label = TerminalTabLabel.make(kind: session.kind, title: session.title, clusterName: session.clusterName)
         HStack(spacing: Spacing.iconToLabel) {
-            Group {
-                if session.status == .connecting {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 9, height: 9)
-                } else {
-                    Circle()
-                        .fill(presentation.tone.color)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .accessibilityHidden(true)
-            if let systemImage = label.systemImage {
-                Image(systemName: systemImage)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
+            // The tab itself is a button, so the keyboard (Full Keyboard
+            // Access) reaches it; the close button sits beside it, not in it.
+            Button(action: onSelect) {
+                HStack(spacing: Spacing.iconToLabel) {
+                    Group {
+                        if session.status == .connecting {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .frame(width: 9, height: 9)
+                        } else {
+                            Circle()
+                                .fill(presentation.tone.color)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
                     .accessibilityHidden(true)
+                    if let systemImage = label.systemImage {
+                        Image(systemName: systemImage)
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(label.text)
+                        .font(AppFont.caption.weight(isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? AppColor.textPrimary : AppColor.textSecondary)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
             }
-            Text(label.text)
-                .font(AppFont.caption.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? AppColor.textPrimary : AppColor.textSecondary)
-                .lineLimit(1)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label.text) on \(session.clusterName), \(presentation.label)")
+            .accessibilityAddTraits(isActive ? [.isSelected] : [])
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(AppSymbol.control)
@@ -264,7 +277,8 @@ private struct SessionTab: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(AppColor.textSecondary)
-            .opacity(isActive || isHovered ? 1 : 0)
+            .focused($closeFocused)
+            .opacity(isActive || isHovered || closeFocused ? 1 : 0)
             .help(session.closingEndsWork ? "Close (asks first: the session is still running)" : "Close")
             .accessibilityLabel("Close \(label.text) on \(session.clusterName)")
         }
@@ -281,14 +295,11 @@ private struct SessionTab: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .help("\(label.help) — \(presentation.label). \(presentation.help)")
         .animation(AppMotion.selection, value: isActive)
         .animation(AppMotion.selection, value: isHovered)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(label.text) on \(session.clusterName), \(presentation.label)")
-        .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
     }
 }
 

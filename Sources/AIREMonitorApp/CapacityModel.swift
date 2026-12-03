@@ -504,3 +504,73 @@ struct UnavailableNode: Identifiable, Equatable {
             }
     }
 }
+
+// MARK: - Keyboard
+
+/// The node map with the arrow keys: left and right step through the cells
+/// in reading order, up and down keep the column, across the classes too.
+/// The list is the same rule with one cell a row.
+enum NodeMapNavigation {
+    enum Direction: Sendable {
+        case left, right, up, down
+    }
+
+    /// The cell `direction` leads to from `current`, among `groups` (each
+    /// class's cell ids in display order) drawn `columns` to a row. With
+    /// no cursor yet, or one no longer shown: the first cell.
+    static func move(from current: String?, _ direction: Direction, groups: [[String]], columns: Int) -> String? {
+        let columns = max(columns, 1)
+        let groups = groups.filter { !$0.isEmpty }
+        guard let first = groups.first?.first else {
+            return nil
+        }
+        guard let current,
+              let g = groups.firstIndex(where: { $0.contains(current) }),
+              let i = groups[g].firstIndex(of: current) else {
+            return first
+        }
+        let group = groups[g]
+        let column = i % columns
+        let lastRowStart = (group.count - 1) / columns * columns
+        switch direction {
+        case .left:
+            if i > 0 {
+                return group[i - 1]
+            }
+            return g > 0 ? groups[g - 1].last : current
+        case .right:
+            if i + 1 < group.count {
+                return group[i + 1]
+            }
+            return g + 1 < groups.count ? groups[g + 1].first : current
+        case .up:
+            if i >= columns {
+                return group[i - columns]
+            }
+            guard g > 0 else {
+                return current
+            }
+            let previous = groups[g - 1]
+            let previousLastRow = (previous.count - 1) / columns * columns
+            return previous[min(previousLastRow + column, previous.count - 1)]
+        case .down:
+            if i + columns < group.count {
+                return group[i + columns]
+            }
+            if i < lastRowStart {
+                // A shorter last row below: its last cell.
+                return group.last
+            }
+            guard g + 1 < groups.count else {
+                return current
+            }
+            let next = groups[g + 1]
+            return next[min(column, next.count - 1)]
+        }
+    }
+
+    /// How many cells a row of the map holds at `width`.
+    static func columns(width: CGFloat, cellSize: CGFloat, spacing: CGFloat) -> Int {
+        max(1, Int((width + spacing) / (cellSize + spacing)))
+    }
+}
