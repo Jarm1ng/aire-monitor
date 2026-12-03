@@ -170,6 +170,20 @@ public struct HatchMark: Shape {
     }
 }
 
+/// Half a disc: the "partly used" mark beside a cell's colour.
+public struct HalfDisc: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        path.move(to: center)
+        path.addArc(center: center, radius: min(rect.width, rect.height) / 2, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// Diagonal hatching for "unavailable" GPUs: a cue that does not depend on
 /// telling two greys apart.
 public struct DiagonalStripes: Shape {

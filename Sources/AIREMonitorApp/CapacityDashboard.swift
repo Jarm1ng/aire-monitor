@@ -590,6 +590,10 @@ struct NodeCellView: View {
     var isSelected = false
     /// The keyboard's cell: the focus ring, in the accent colour.
     var isCursor = false
+    /// Draws the occupancy mark whatever the system setting (renders).
+    var forcesOccupancyMark = false
+
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.cell, style: .continuous)
@@ -599,6 +603,8 @@ struct NodeCellView: View {
                 if cell.state == .unavailable {
                     HatchMark()
                         .stroke(Color.primary.opacity(Opacity.dimmed), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                } else if differentiateWithoutColor || forcesOccupancyMark, let mark = OccupancyMark(cell.state) {
+                    mark
                 }
             }
             .overlay {
@@ -644,6 +650,51 @@ struct NodeCellView: View {
         case .unavailable: return GPUSlotPalette.unavailable
         case .unknown: return GPUSlotPalette.unknown
         }
+    }
+}
+
+/// The second cue, beside colour, for how much of a node is in use
+/// (Differentiate Without Colour): an empty ring when idle, half a disc
+/// when partly used, a full disc when full. Unavailable has its slash and
+/// unknown its dashed outline already.
+struct OccupancyMark: View {
+    enum Kind: Equatable {
+        case empty, half, full
+    }
+
+    let kind: Kind
+
+    init?(_ state: NodeCellState) {
+        guard let kind = Self.kind(for: state) else {
+            return nil
+        }
+        self.kind = kind
+    }
+
+    nonisolated static func kind(for state: NodeCellState) -> Kind? {
+        switch state {
+        case .idle: return .empty
+        case .partlyUsed: return .half
+        case .full: return .full
+        case .unavailable, .unknown: return nil
+        }
+    }
+
+    var body: some View {
+        let color = Color.primary.opacity(Opacity.dimmed)
+        ZStack {
+            switch kind {
+            case .empty:
+                Circle().strokeBorder(color, lineWidth: 1.5)
+            case .half:
+                Circle().strokeBorder(color, lineWidth: 1.5)
+                HalfDisc().fill(color)
+            case .full:
+                Circle().fill(color)
+            }
+        }
+        .frame(width: 8, height: 8)
+        .accessibilityHidden(true)
     }
 }
 

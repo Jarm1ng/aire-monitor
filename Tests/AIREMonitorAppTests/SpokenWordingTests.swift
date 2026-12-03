@@ -111,3 +111,16 @@ struct NodeMapNavigationTests {
         #expect(NodeMapNavigation.columns(width: 0, cellSize: 20, spacing: 4) == 1)
     }
 }
+
+@Suite("Differentiate Without Colour")
+struct OccupancyMarkTests {
+    @Test("Idle, partly used and full cells carry a shape as well as a colour")
+    func marks() {
+        #expect(OccupancyMark.kind(for: .idle) == .empty)
+        #expect(OccupancyMark.kind(for: .partlyUsed) == .half)
+        #expect(OccupancyMark.kind(for: .full) == .full)
+        // Unavailable has its slash, unknown its dashed outline.
+        #expect(OccupancyMark.kind(for: .unavailable) == nil)
+        #expect(OccupancyMark.kind(for: .unknown) == nil)
+    }
+}

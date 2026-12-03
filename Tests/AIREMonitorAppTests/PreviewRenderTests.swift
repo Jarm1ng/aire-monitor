@@ -538,6 +538,37 @@ struct PreviewRenderTests {
         }
     }
 
+    @Test("Render the node map's cells with and without Differentiate Without Colour")
+    func renderNodeCellCues() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            let rows = VStack(alignment: .leading, spacing: 12) {
+                ForEach([false, true], id: \.self) { marked in
+                    HStack(spacing: 16) {
+                        Text(marked ? "Differentiate Without Colour" : "Colour only")
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
+                            .frame(width: 190, alignment: .leading)
+                        ForEach(NodeCellState.allCases, id: \.self) { state in
+                            VStack(spacing: 4) {
+                                NodeCellView(cell: NodeCell(sampleState: state), forcesOccupancyMark: marked)
+                                Text(state.title)
+                                    .font(AppFont.caption)
+                                    .foregroundStyle(AppColor.textSecondary)
+                            }
+                            .frame(width: 76)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(width: 720, alignment: .leading)
+            .background(DashboardBackdrop())
+            try render(rows, size: CGSize(width: 720, height: 130), appearance: appearance, name: "node-cells-cues-\(suffix)")
+        }
+    }
+
     @Test("Render the session bar in every state")
     func renderSessionBarStates() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
