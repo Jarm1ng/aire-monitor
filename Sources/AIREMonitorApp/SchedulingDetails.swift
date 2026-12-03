@@ -484,6 +484,25 @@ extension FinishedJob {
         SlurmTimestamp.parse(endTime)
     }
 
+    /// "Timed out at 14:05 (2 h ago) after 1 day 0 h of its 1 day limit,
+    /// signal 15": how and when it ended, and what it used.
+    func summary(now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var text = outcome.word
+        if let end = endDate {
+            text += " at \(SchedulingText.moment(end, sameDayAs: now, calendar: calendar, locale: locale)) (\(SlurmTimestamp.ageText(from: end, now: now)))"
+        }
+        if startTime == nil, (elapsed.flatMap(slurmElapsedSeconds) ?? 0) == 0 {
+            text += ", before it started"
+        } else {
+            let walltime = JobWalltime(elapsed: elapsed ?? "", limit: timeLimit ?? "")
+            text += " after \(walltime.text)"
+        }
+        if let exit = exitText {
+            text += ", \(exit)"
+        }
+        return text
+    }
+
     /// Finished records the list shows: not those of jobs still in the
     /// queue (a requeued job's earlier run), newest first.
     static func shown(_ records: [FinishedJob], queue: [Job]) -> [FinishedJob] {
@@ -515,13 +534,28 @@ struct PriorityBreakdown: Equatable {
             return nil
         }
         self.total = total
-        parts = [
+        var parts = [
             Part(id: "age", label: "Age", value: row.age ?? 0),
             Part(id: "fairShare", label: "Fair share", value: row.fairShare ?? 0),
             Part(id: "jobSize", label: "Job size", value: row.jobSize ?? 0),
             Part(id: "partition", label: "Partition", value: row.partition ?? 0),
             Part(id: "qos", label: "QOS", value: row.qos ?? 0)
         ].filter { $0.value > 0 }
+        // What the five do not explain (site factors, TRES weights): the
+        // bar's last part, so the parts add up to the priority.
+        let rest = total - parts.reduce(0) { $0 + $1.value }
+        if rest >= 1 {
+            parts.append(Part(id: "other", label: "Other", value: rest))
+        }
+        self.parts = parts
+    }
+
+    static func help(answeredAt: Date?) -> String {
+        var text = "Slurm's priority for the job and what it is made of (sprio): the queue starts higher numbers first, where resources allow"
+        if let answeredAt {
+            text += ". As of \(answeredAt.formatted(date: .omitted, time: .shortened)); asked every 5 minutes"
+        }
+        return text
     }
 
     /// "Mostly fair share (4,800 of 7,100), then age (1,200). It rises as

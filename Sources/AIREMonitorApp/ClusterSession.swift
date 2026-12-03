@@ -136,6 +136,8 @@ final class ClusterDashboardState: ObservableObject {
     @Published var nodeListSort: NodeListSort = .default
     @Published var selectedNodeName: String?
     @Published var unavailableExpanded = false
+    /// The Jobs list's "Finished · last 24 h" section is open.
+    @Published var finishedJobsShown = false
     /// The Files tab's New Folder sheet and Upload file importer, opened
     /// from the tab row's actions as well as from inside the page.
     @Published var filesNewFolderPresented = false

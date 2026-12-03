@@ -316,14 +316,18 @@ struct NodeCell: Identifiable, Equatable {
     let role: PartitionRole
     let state: NodeCellState
     let hasMyJob: Bool
+    /// The current or coming reservations that hold it, as their lines
+    /// ("Maintenance 14 Oct 08:00 to 18:00 · all nodes"); nil when none.
+    var reservation: String? = nil
 
     var id: String { node.node }
 
-    init(node: NodeSummary, profile: ClusterProfile, busyNodes: Set<String>) {
+    init(node: NodeSummary, profile: ClusterProfile, busyNodes: Set<String>, reservation: String? = nil) {
         self.node = node
         role = NodeClass.role(of: node, on: profile)
         state = NodeCellState(node: node, role: role)
         hasMyJob = busyNodes.contains(node.node)
+        self.reservation = reservation
     }
 
     /// The same cell, tooltip and spoken value: the figures `summary` and
@@ -331,6 +335,7 @@ struct NodeCell: Identifiable, Equatable {
     /// texts), and not the node's load, which moves every refresh.
     func drawsSame(as other: NodeCell) -> Bool {
         node.node == other.node.node && state == other.state && hasMyJob == other.hasMyJob && role == other.role
+            && reservation == other.reservation
             && node.state == other.node.state && node.gres == other.node.gres && node.gpuCount == other.node.gpuCount
             && node.knownGPUAllocated == other.node.knownGPUAllocated && node.cpuTotal == other.node.cpuTotal
             && node.cpuIdle == other.node.cpuIdle && node.cpuAllocated == other.node.cpuAllocated
@@ -345,6 +350,9 @@ struct NodeCell: Identifiable, Equatable {
         if hasMyJob {
             parts.append("your job runs here")
         }
+        if let reservation {
+            parts.append("reserved: \(reservation)")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -353,8 +361,14 @@ struct NodeCell: Identifiable, Equatable {
     /// CPUs idle, 754 GiB, Slurm's state Mixed; one of your jobs runs here".
     var spokenValue: String {
         let parts = figureParts + ["Slurm's state \(node.stateInfo.legendText)"]
-        let sentence = "\(state.title): " + parts.joined(separator: ", ")
-        return hasMyJob ? sentence + "; one of your jobs runs here" : sentence
+        var sentence = "\(state.title): " + parts.joined(separator: ", ")
+        if hasMyJob {
+            sentence += "; one of your jobs runs here"
+        }
+        if let reservation {
+            sentence += "; reserved: \(reservation)"
+        }
+        return sentence
     }
 
     private var figureParts: [String] {
