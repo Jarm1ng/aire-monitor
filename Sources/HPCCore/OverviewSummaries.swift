@@ -72,8 +72,7 @@ extension GPUPool {
     /// "77 in use · 1 stranded · 6 unavailable". Zero parts are left out,
     /// except "in use", so the line never comes out empty — unless GPUs of
     /// unknown allocation stand in for it: "6 unavailable · 78 unknown",
-    /// never a definite "0 in use" for GPUs nobody reported on (as
-    /// `inUseCaption`).
+    /// never a definite "0 in use" for GPUs nobody reported on.
     public var breakdownSummary: String {
         var parts: [String] = []
         if allocated > 0 || unknown == 0 {
@@ -126,16 +125,6 @@ extension GPUPool {
             return idleSummary
         }
         return "idle \(label) GPUs unknown: allocation unknown for \(unknown) of \(total)"
-    }
-
-    /// "12 in use", or with unknown allocation "12 in use · 40 unknown" /
-    /// "56 unknown": a bare "0 in use" would claim an empty pool for GPUs
-    /// nobody reported on (the mirror of `idleFigure`'s "?").
-    public var inUseCaption: String {
-        guard unknown > 0 else {
-            return "\(allocated) in use"
-        }
-        return allocated == 0 ? "\(unknown) unknown" : "\(allocated) in use · \(unknown) unknown"
     }
 
     /// Every node of the pool accepts no new work (down, drained,
@@ -207,24 +196,8 @@ extension GPUFleet {
         return hidden > 0 ? "\(joined) · +\(hidden) more" : joined
     }
 
-    /// The largest pool's idle phrase, then how many other models there
-    /// are: "0 of 56 H200 idle · +1 more model". "+1" straight after
-    /// "idle" would read as one more idle GPU. The phrase is the pool's
-    /// `idleFigureSummary` ("? of 84 L40S idle" while its allocation is
-    /// unknown). An idle L40 is not an idle H200, so pools are never
-    /// summed. Nil for a cluster without GPUs.
-    public var primaryIdleText: String? {
-        guard let primary = pools.first else {
-            return nil
-        }
-        let others = pools.count - 1
-        guard others > 0 else {
-            return primary.idleFigureSummary
-        }
-        return "\(primary.idleFigureSummary) · +\(others) more model\(others == 1 ? "" : "s")"
-    }
-
-    /// `primaryIdleText` for VoiceOver: no "?" or "+" to read out.
+    /// The largest pool's idle GPUs for VoiceOver ("0 of 8 H200 idle, and 1
+    /// more GPU model"): no "?" or "+" to read out.
     public var primaryIdleSpokenText: String? {
         guard let primary = pools.first else {
             return nil

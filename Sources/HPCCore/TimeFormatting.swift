@@ -224,11 +224,4 @@ public enum SlurmTimestamp {
         return ageText(from: date, now: reference)
     }
 
-    /// Absolute rendering for tooltips, falling back to the raw string.
-    public static func absoluteText(_ raw: String) -> String {
-        guard let date = parse(raw) else {
-            return raw
-        }
-        return date.formatted(date: .abbreviated, time: .standard)
-    }
 }

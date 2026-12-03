@@ -359,7 +359,6 @@ struct OverviewDigestTests {
             input(.aire, snapshot: snapshot(jobs: [])),
             input(.calder, phase: .loadingFirstSnapshot, snapshot: nil)
         ])
-        #expect(loading.missing.first?.tagText == "loading")
         #expect(loading.emptyQueueDetail.contains("Calder is still loading"))
         let unreachable = OverviewDigest(clusters: [
             input(.aire, snapshot: snapshot(jobs: [])),
@@ -579,58 +578,6 @@ struct OverviewDigestTests {
             OverviewClusterInput(profile: .calder, phase: .notConnected, snapshot: nil, refreshFailure: failure(.transport, count: 5))
         ])
         #expect(notSignedIn.attention.isEmpty)
-    }
-}
-
-// MARK: - Job entries
-
-// MARK: - State pills
-
-@Suite("State pill wording")
-struct StatePillPresentationTests {
-    @Test("Node codes become plain words with the raw code and flags in the tooltip", arguments: [
-        ("mix-", "Mixed", "calendar.badge.clock", "planned by backfill"),
-        ("drain*", "Drained", "exclamationmark.circle", "not responding"),
-        ("down$", "Down", "wrench.and.screwdriver", "maintenance reservation"),
-        ("idle", "Idle", nil, "no CPUs allocated"),
-        ("alloc", "Allocated", nil, "every CPU on the node is allocated")
-    ] as [(String, String, String?, String)])
-    func nodeStates(raw: String, label: String, glyph: String?, helpFragment: String) {
-        let presentation = StatePillPresentation(raw: raw, kind: .automatic)
-        #expect(presentation.label == label)
-        #expect(presentation.flagGlyph == glyph)
-        #expect(presentation.help.contains(raw))
-        #expect(presentation.help.contains(helpFragment))
-    }
-
-    @Test("Job states read as job states; SUSPENDED is not Pending")
-    func jobStates() {
-        #expect(StatePillPresentation(raw: "RUNNING", kind: .automatic).label == "Running")
-        #expect(StatePillPresentation(raw: "SUSPENDED", kind: .job).label == "Suspended")
-        #expect(StatePillPresentation(raw: "SUSPENDED", kind: .job).slurmState == .suspended)
-        #expect(StatePillPresentation(raw: "PD", kind: .job).label == "Pending")
-    }
-
-    @Test("A held job's pill reads Held in grey with the reason; other pending jobs keep Pending")
-    func heldJob() {
-        let held = StatePillPresentation(job: job("9863", state: "PENDING", reason: "(JobHeldUser)"))
-        #expect(held.label == "Held")
-        #expect(held.color == .gray)
-        #expect(held.help == "PENDING — Held by you — release it with scontrol release")
-        #expect(held.accessibilityValue.hasPrefix("Held, "))
-        let admin = StatePillPresentation(job: job("1", state: "PENDING", reason: "(JobHeldAdmin)"))
-        #expect(admin.label == "Held")
-        let queued = StatePillPresentation(job: job("2", state: "PENDING", reason: "(Priority)"))
-        #expect(queued == StatePillPresentation(raw: "PENDING", kind: .job))
-        #expect(queued.label == "Pending")
-        // A running job's reason column holds its node list, never a hold.
-        #expect(StatePillPresentation(job: job("3", state: "RUNNING", reason: "gpu-hold-01")).label == "Running")
-    }
-
-    @Test("Partition availability keeps reading Up / Down")
-    func partitionAvailability() {
-        #expect(StatePillPresentation(raw: "up", kind: .automatic).label == "Up")
-        #expect(StatePillPresentation(raw: "down", kind: .automatic).label == "Down")
     }
 }
 

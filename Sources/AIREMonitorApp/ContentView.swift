@@ -197,11 +197,6 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         return "⌥⌘\(index)"
     }
 
-    /// Tabs that only need the SSH session, not a snapshot: they work as
-    /// soon as the master is up, before (or without) any collector run.
-    var needsSnapshot: Bool {
-        self != .files && self != .terminal
-    }
 }
 
 /// A small count on a tab pill ("Jobs 14", "Nodes ⚠ 2"), replacing the row

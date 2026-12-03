@@ -174,14 +174,10 @@ struct CoreTimestampTests {
         #expect(SlurmTimestamp.ageText(from: now.addingTimeInterval(TimeInterval(-secondsAgo)), now: now) == expected)
     }
 
-    @Test("Relative and absolute text fall back to the raw string")
+    @Test("Relative text falls back to the raw string")
     func fallbacks() {
         let reference = Self.utc(2026, 10, 13, 11, 54, 45)
         #expect(SlurmTimestamp.relativeText("2026-10-13T11:49:45+00:00", reference: reference) == "5 min ago")
         #expect(SlurmTimestamp.relativeText("Unknown", reference: reference) == "Unknown")
-        #expect(SlurmTimestamp.absoluteText("Unknown") == "Unknown")
-        let absolute = SlurmTimestamp.absoluteText("2026-10-13T11:49:45+00:00")
-        #expect(!absolute.isEmpty)
-        #expect(absolute != "2026-10-13T11:49:45+00:00")
     }
 }

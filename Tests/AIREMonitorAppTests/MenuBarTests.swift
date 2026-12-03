@@ -123,7 +123,6 @@ struct MenuBarDigestTests {
         let digest = MenuBarDigest(clusters: [aire, calder])
 
         #expect(digest.runningCount == 1)
-        #expect(digest.primaryRunningJob?.cluster.id == .aire)
         let summary = StatusBarSummary(digest: digest)
         #expect(summary.title == "1 running")
         #expect(summary.widthClass == .running(digits: 2))
@@ -195,14 +194,6 @@ struct MenuBarDigestTests {
         #expect(digest.clusters.allSatisfy { $0.storage.map(\.kind) == [.scratch] })
     }
 
-    @Test("Refresh all is offered only when some cluster allows a refresh")
-    func refreshGate() {
-        let never = MenuBarClusterDigest(profile: .aire, status: status(.notConnected, action: .connect), snapshot: nil)
-        #expect(!MenuBarDigest(clusters: [never]).canRefreshAny)
-        let live = MenuBarClusterDigest(profile: .aire, status: status(.live, allowsRefresh: true), snapshot: nil)
-        #expect(MenuBarDigest(clusters: [never, live]).canRefreshAny)
-    }
-
     @Test("While Slurm is failing, the carried-forward job list never reads as live")
     func slurmOutage() {
         let issue = "Slurm error on Calder: Section 'jobs' failed with exit 1"
@@ -219,7 +210,6 @@ struct MenuBarDigestTests {
         let digest = MenuBarDigest(clusters: [calder])
         #expect(digest.live.isEmpty)
         #expect(digest.runningCount == 0)
-        #expect(digest.primaryRunningJob == nil)
         #expect(digest.health == .partial)
         #expect(digest.headerStatusLine == "Calder Slurm not answering")
         let summary = StatusBarSummary(digest: digest)
@@ -235,7 +225,6 @@ struct MenuBarDigestTests {
         let aire = cluster(.aire, .live, jobs: [runningJob("8248307_0", start: "2026-10-13T11:00:00")])
         let both = MenuBarDigest(clusters: [aire, calder])
         #expect(both.runningCount == 1)
-        #expect(both.primaryRunningJob?.cluster.id == .aire)
         #expect(both.health == .partial)
         #expect(both.headerStatusLine == "AIRE live · Calder Slurm not answering")
 
@@ -290,7 +279,6 @@ struct MenuBarJobTests {
         let digest = cluster(.calder, .live, jobs: held + running + [pendingJob("66927", reason: "(BeginTime)")])
         #expect(digest.pendingTaskCount == 1)
         #expect(digest.heldTaskCount == 11)
-        #expect(digest.showsPendingCount)
         #expect(digest.jobCountsText == "9 running · 1 pending · 11 held")
         // The same wording as the overview and the sidebar.
         #expect(digest.jobCountsText == JobQueueCounts(jobs: digest.jobs).summary)
@@ -300,11 +288,9 @@ struct MenuBarJobTests {
 
         // Nothing pending beside held jobs: no "0 pending".
         let onlyHeld = cluster(.calder, .live, jobs: Array(held.prefix(2)) + [runningJob("1")])
-        #expect(!onlyHeld.showsPendingCount)
         #expect(onlyHeld.jobCountsText == "1 running · 2 held")
         // An empty queue still says "0 pending".
         let idle = cluster(.calder, .live, jobs: [runningJob("1")])
-        #expect(idle.showsPendingCount)
         #expect(idle.jobCountsText == "1 running · 0 pending")
     }
 
@@ -410,7 +396,6 @@ struct MenuBarGPUPoolTests {
         #expect(pool.tone == .warning)
         // The overview tile and header chip colour the same pool orange.
         #expect(pool.tone.color == pool.pool.idleTint)
-        #expect(pool.spokenValueText == "0 of 56 idle; 34 in use · 7 stranded · 15 unavailable")
     }
 
     @Test("Idle-GPU title: the primary pool per live cluster, '+' when another model has idle GPUs")
@@ -469,7 +454,6 @@ struct UnknownGPUAllocationGlanceTests {
         #expect(!pool.summaryLine.contains("in use"))
         #expect(pool.tone == .unavailable)
         #expect(pool.summaryLine == "L40S: ? of 9 idle · 9 unknown")
-        #expect(pool.spokenValueText == "idle L40S GPUs unknown: allocation unknown for 9 of 9; 9 unknown")
         let help = pool.helpText(clusterName: "AIRE")
         #expect(help.hasPrefix("AIRE L40S GPUs: idle GPUs unknown"))
         #expect(!help.contains("0 idle"))
@@ -483,7 +467,6 @@ struct UnknownGPUAllocationGlanceTests {
         #expect(narrow.valueText == "2 of 6 idle")
         #expect(narrow.detailText == "1 in use · 3 unknown")
         #expect(narrow.summaryLine == "L40S: 2 of 6 idle · 1 in use · 3 unknown")
-        #expect(narrow.spokenValueText == "2 of 6 idle; 1 in use · 3 unknown")
         #expect(narrow.tone == .normal)
 
         // 9 of 12 unknown: still two GPUs known startable, so still green
@@ -493,13 +476,8 @@ struct UnknownGPUAllocationGlanceTests {
         #expect(wide.tone == wide.pool.idleTone)
     }
 
-    @Test("Sidebar row: '? of 9 L40S idle', never '0 of 9 L40S idle'")
+    @Test("Sidebar row: VoiceOver hears no '?' for idle GPUs nobody reported on")
     func sidebarRow() {
-        #expect(GPUFleet(nodes: unknownL40SNodes(3)).primaryIdleText == "? of 9 L40S idle")
-        // A pool known to be full still reads 0; other pools are counted.
-        #expect(GPUFleet(nodes: [strandedNode]).primaryIdleText == "0 of 3 L40S idle")
-        #expect(GPUFleet(nodes: calderNodes()).primaryIdleText == "1 of 16 H200 idle · +1 more model")
-        #expect(GPUFleet(nodes: []).primaryIdleText == nil)
         let summary = ClusterSidebarSummary(jobs: [], fleet: GPUFleet(nodes: unknownL40SNodes(3)))
         #expect(!summary.spoken.contains("?"))
     }
@@ -589,32 +567,6 @@ struct StatusItemTitleTests {
         #expect(TextFitting.middleTruncated("abc", toFit: 60, measure: measure) == "abc")
         #expect(TextFitting.middleTruncated("abcdef", toFit: 10, measure: measure) == "")
     }
-
-    @Test("Compact limits", arguments: [
-        ("4:00:00", "4h" as String?),
-        ("12:00:00", "12h"),
-        ("2-00:00:00", "2d"),
-        ("1-12:00:00", "1d 12h"),
-        ("30:00", "30m"),
-        ("1:30:00", "1h 30m"),
-        ("UNLIMITED", nil),
-        ("", nil)
-    ])
-    func compactLimit(raw: String, expected: String?) {
-        #expect(StatusElapsedText.compactLimit(raw) == expected)
-    }
-
-    @Test("Compact elapsed", arguments: [
-        ("0:45", "45s" as String?),
-        ("12:03", "12m"),
-        ("9:29:15", "9h 29m"),
-        ("1-02:03:04", "1d 02h"),
-        ("", nil),
-        ("INVALID", "INVALID")
-    ])
-    func compactElapsed(raw: String, expected: String?) {
-        #expect(StatusElapsedText.compact(raw) == expected)
-    }
 }
 
 // MARK: - Storage rows
@@ -684,12 +636,11 @@ struct MenuBarStorageRowTests {
 @Suite("Menu bar times")
 struct MenuBarTimeTests {
     /// Slurm prints start times without a zone, in the clusters' own zone
-    /// (Europe/London). The menu must read them there, whatever zone the
-    /// Mac is in, or a travelling user's newest job and ages are hours off.
+    /// (Europe/London). They must be read there, whatever zone the Mac is
+    /// in, or a travelling user's job ages are hours off.
     @Test("Zone-less Slurm start times are read in the clusters' zone")
     func slurmStartZone() throws {
-        let digest = cluster(.aire, .live, jobs: [runningJob("1", start: "2026-10-13T11:41:38")])
-        let start = try #require(digest.newestRunningJob?.start)
+        let start = try #require(SlurmTimestamp.parse("2026-10-13T11:41:38"))
         var components = DateComponents()
         components.timeZone = TimeZone(identifier: "Europe/London")
         components.year = 2026
@@ -710,16 +661,6 @@ struct MenuBarTimeTests {
         let collected = try #require(digest.collectedAt)
         #expect(collected == SlurmTimestamp.parse(collectedAt))
         #expect(abs(collected.timeIntervalSince1970 - 1_791_893_034.592) < 0.01)
-    }
-
-    @Test("The newest running job is the latest start, then the highest id")
-    func newestRunning() {
-        let digest = cluster(.aire, .live, jobs: [
-            runningJob("10", start: "2026-10-13T09:00:00"),
-            runningJob("9", start: "2026-10-13T11:00:00"),
-            runningJob("11", start: nil)
-        ])
-        #expect(digest.newestRunningJob?.job.jobId == "9")
     }
 }
 

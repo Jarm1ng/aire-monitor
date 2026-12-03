@@ -225,9 +225,9 @@ func gpuText(_ node: NodeSummary) -> String {
 
 // MARK: - Status capsule
 
-/// The label for states the dashboards derive themselves (a held job, a
-/// partition's health): the same dot and status-coloured text as
-/// `StatePill`.
+/// A state the dashboards derive themselves (a partition's Default mark):
+/// the dot and status-coloured word of `StatusDotLabel`, with its help as
+/// the spoken value.
 struct StatusCapsule: View {
     let text: String
     let color: Color

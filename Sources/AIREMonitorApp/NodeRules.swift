@@ -81,15 +81,6 @@ enum GPUNodeCategory: CaseIterable {
         }
     }
 
-    var colorName: String {
-        switch self {
-        case .allIdle: return GPUSlotPalette.idleName
-        case .partlyUsed: return GPUSlotPalette.partlyUsedName
-        case .full: return GPUSlotPalette.allocatedName
-        case .unavailable: return GPUSlotPalette.unavailableName
-        case .unknown: return GPUSlotPalette.unknownName
-        }
-    }
 }
 
 /// One GPU slot on a node card.

@@ -295,20 +295,6 @@ struct OverviewMissingCluster: Identifiable {
 
     var id: ClusterID { profile.id }
 
-    var tagText: String {
-        switch phase {
-        case .queued, .signingIn:
-            return "signing in"
-        case .loadingFirstSnapshot:
-            return "loading"
-        case .checking:
-            return "checking"
-        case .paused:
-            return "paused"
-        default:
-            return "not connected"
-        }
-    }
 }
 
 /// One enabled cluster that has a snapshot to report from.

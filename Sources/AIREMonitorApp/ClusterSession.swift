@@ -588,8 +588,8 @@ final class ClusterSession: ObservableObject, Identifiable {
 
     /// Status line shown while paused. Deliberately age-free: while paused
     /// no timer fires and no @Published property changes, so a relative age
-    /// here would freeze at whatever it said when last rendered. The
-    /// adjacent StalenessBadge ticks the snapshot age live on its own.
+    /// here would freeze at whatever it said when last rendered. The page
+    /// header's "updated … ago" ticks the snapshot age live on its own.
     var pausedStatusText: String {
         guard let collectedAt = snapshot?.collectedAt, !collectedAt.isEmpty else {
             return "Paused — no snapshot collected yet"

@@ -152,14 +152,6 @@ enum MenuEntry: Equatable, Identifiable {
         }
     }
 
-    /// Hosted SwiftUI rows are informational: disabled, never highlighted,
-    /// skipped by the arrow keys.
-    var isHosted: Bool {
-        switch self {
-        case .clusterHeader, .note, .gpuPool, .storage: return true
-        case .item, .separator: return false
-        }
-    }
 }
 
 // MARK: - Job lines

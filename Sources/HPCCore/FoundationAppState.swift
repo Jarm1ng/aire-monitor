@@ -50,10 +50,6 @@ public struct ClusterAppState: Codable, Equatable, Sendable {
         )
     }
 
-    public var updatedAtDate: Date? {
-        ISO8601DateFormatter().date(from: updatedAt)
-    }
-
     // Whether a lease is current is the widget's call alone
     // (`WidgetAppOwnership.resolve`): one rule, in one place.
 }

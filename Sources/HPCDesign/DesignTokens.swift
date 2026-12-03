@@ -159,8 +159,6 @@ public enum AppColor {
             ? NSColor.white.withAlphaComponent(TextContrast.darkSecondaryAlpha)
             : NSColor.black.withAlphaComponent(TextContrast.lightSecondaryAlpha)
     })
-    /// Tertiary text: separators between crumbs, hints.
-    public static let textTertiary = Color(nsColor: .tertiaryLabelColor)
 
     // Capacity
     /// The allocated share of any capacity meter, GPU and CPU alike.
@@ -361,8 +359,6 @@ public enum AppMotion {
     @MainActor public static var ease: Animation? { ease(reduceMotion: reducesMotion) }
     /// Scale for a view that grows in: a meter segment, an empty state.
     @MainActor public static var appear: AnyTransition { scaleFade(scale: 0.97, reduceMotion: reducesMotion) }
-    /// A grid of cards growing in from its top edge.
-    @MainActor public static var appearFromTop: AnyTransition { scaleFade(scale: 0.98, anchor: .top, reduceMotion: reducesMotion) }
     @MainActor public static func slide(_ edge: Edge) -> AnyTransition { slideFade(edge, reduceMotion: reducesMotion) }
 }
 
