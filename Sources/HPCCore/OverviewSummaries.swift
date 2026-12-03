@@ -236,6 +236,12 @@ extension JobQueueCounts {
     /// suspended. Held jobs are never part of "pending": they will not
     /// start until released, so they are always named on their own.
     public func summary(otherLabel: String) -> String {
+        summaryParts(otherLabel: otherLabel).joined(separator: " · ")
+    }
+
+    /// The summary's parts in order ("1 running", "13 pending", "2 held"),
+    /// for a line that drops its last parts whole where it is too narrow.
+    public func summaryParts(otherLabel: String = "other") -> [String] {
         var parts = ["\(running) running"]
         if pending > 0 || (held == 0 && other == 0) {
             parts.append("\(pending) pending")
@@ -246,6 +252,6 @@ extension JobQueueCounts {
         if other > 0 {
             parts.append("\(other) \(otherLabel)")
         }
-        return parts.joined(separator: " · ")
+        return parts
     }
 }

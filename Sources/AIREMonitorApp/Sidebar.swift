@@ -76,11 +76,9 @@ private struct ClusterSidebarRow: View {
                     Spacer(minLength: Spacing.tight)
                     markView(mark)
                 }
-                Text(summary.text)
+                SidebarSummaryLine(parts: summary.parts)
                     .font(AppFont.caption)
                     .foregroundStyle(secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
         }
         .padding(.vertical, Spacing.hairline)
@@ -198,22 +196,45 @@ enum ClusterSidebarMark: Equatable {
 /// toolbar and the overview.
 struct ClusterSidebarSummary: Equatable {
     let text: String
+    /// The line's parts in order: where the row is too narrow for all of
+    /// them, the last ones are dropped whole (`SidebarSummaryLine`).
+    let parts: [String]
     /// The same for VoiceOver: no "?" or "+" to read out.
     let spoken: String
 
     /// A state with no figures (the host, "Collecting the first snapshot…").
     init(text: String) {
         self.text = text
+        parts = [text]
         spoken = text
     }
 
     init(jobs: [Job], fleet: GPUFleet) {
-        let queue = JobQueueCounts(jobs: jobs).summary
-        text = queue
-        var spoken = [queue.replacingOccurrences(of: " · ", with: ", ")]
+        parts = JobQueueCounts(jobs: jobs).summaryParts()
+        text = parts.joined(separator: " · ")
+        var spoken = [parts.joined(separator: ", ")]
         if let gpus = fleet.primaryIdleSpokenText {
             spoken.append(gpus)
         }
         self.spoken = spoken.joined(separator: "; ")
+    }
+}
+
+/// A cluster row's summary line. Where the row is too narrow for every
+/// part, the last ones are dropped whole ("5 running · 17 pending", the
+/// held count left to the row's tooltip, which names the whole queue),
+/// never cut inside a figure. A single part (a host, a state) truncates
+/// at its end.
+private struct SidebarSummaryLine: View {
+    let parts: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: parts.count, through: 1, by: -1)), id: \.self) { count in
+                Text(parts.prefix(count).joined(separator: " · "))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
     }
 }
