@@ -772,6 +772,15 @@ public struct ClusterSnapshot: Codable, Equatable, Sendable {
     /// What running jobs use on their nodes (`--job-usage` runs only). nil
     /// when not sampled this time: the previous figures stay valid.
     public let jobUsage: [JobNodeUsage]?
+    /// Scheduling details (`--scheduling` runs only): how each query asked
+    /// for went, keyed by `SchedulingQuery` raw value; nil when none was.
+    public let scheduling: [String: SchedulingQueryStatus]?
+    /// What each query that answered returned; nil when it was not asked
+    /// for or did not answer this time (the session keeps what it had).
+    public let reservations: [Reservation]?
+    public let finishedJobs: [FinishedJob]?
+    public let fairShare: [FairShareRow]?
+    public let priorities: [JobPriority]?
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -789,6 +798,11 @@ public struct ClusterSnapshot: Codable, Equatable, Sendable {
         case errors
         case warnings
         case jobUsage = "job_usage"
+        case scheduling
+        case reservations
+        case finishedJobs = "finished_jobs"
+        case fairShare = "fair_share"
+        case priorities
     }
 
     public init(
@@ -806,10 +820,20 @@ public struct ClusterSnapshot: Codable, Equatable, Sendable {
         storage: [StorageSummary]? = nil,
         errors: [String] = [],
         warnings: [String] = [],
-        jobUsage: [JobNodeUsage]? = nil
+        jobUsage: [JobNodeUsage]? = nil,
+        scheduling: [String: SchedulingQueryStatus]? = nil,
+        reservations: [Reservation]? = nil,
+        finishedJobs: [FinishedJob]? = nil,
+        fairShare: [FairShareRow]? = nil,
+        priorities: [JobPriority]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.jobUsage = jobUsage
+        self.scheduling = scheduling
+        self.reservations = reservations
+        self.finishedJobs = finishedJobs
+        self.fairShare = fairShare
+        self.priorities = priorities
         self.collectedAt = collectedAt
         self.startedAt = startedAt
         self.durationMs = durationMs
@@ -845,6 +869,14 @@ public struct ClusterSnapshot: Codable, Equatable, Sendable {
         storage = container.lossyArray(StorageSummary.self, .storage, noun: "storage row", notes: &notes)
         errors = container.lenientOptional([String].self, .errors) ?? []
         jobUsage = container.lossyArray(JobNodeUsage.self, .jobUsage, noun: "job usage row", notes: &notes)
+        // Scheduling details are quiet: an element skipped here is not a
+        // warning (warnings reach the banner); its place just shows less.
+        var quiet: [String] = []
+        scheduling = container.lenientOptional([String: SchedulingQueryStatus].self, .scheduling)
+        reservations = container.lossyArray(Reservation.self, .reservations, noun: "reservation", notes: &quiet)
+        finishedJobs = container.lossyArray(FinishedJob.self, .finishedJobs, noun: "finished job", notes: &quiet)
+        fairShare = container.lossyArray(FairShareRow.self, .fairShare, noun: "fair-share row", notes: &quiet)
+        priorities = container.lossyArray(JobPriority.self, .priorities, noun: "priority row", notes: &quiet)
         if let version = schemaVersion, version > Self.supportedSchemaVersion {
             notes.append("Snapshot schema \(version) is newer than this app understands (\(Self.supportedSchemaVersion)); some details may be missing — update the app")
         }
