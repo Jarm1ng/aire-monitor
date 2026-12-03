@@ -101,10 +101,10 @@ struct NodeDetailTests {
             node: "gpu001", memoryMB: 1_546_664, sockets: 2, coresPerSocket: 32, threadsPerCore: 2,
             realMemoryMB: 1_546_664, gpuTotalByModel: ["nvidia_h200": 8]
         )
-        #expect(NodeDetailText.hardware(detailed) == "2 × 32 cores × 2 threads · 1.5 TiB · 8 × H200")
+        #expect(NodeDetailText.hardware(detailed)?.replacingOccurrences(of: "\u{00A0}", with: " ") == "2 × 32 cores × 2 threads · 1.5 TiB · 8 × H200")
         // One thread per core says nothing; memory falls back to sinfo's.
         let plain = NodeSummary(node: "cpu001", memoryMB: 772_480, sockets: 2, coresPerSocket: 64, threadsPerCore: 1)
-        #expect(NodeDetailText.hardware(plain) == "2 × 64 cores · 754 GiB")
+        #expect(NodeDetailText.hardware(plain)?.replacingOccurrences(of: "\u{00A0}", with: " ") == "2 × 64 cores · 754 GiB")
         #expect(NodeDetailText.hardware(NodeSummary(node: "x")) == nil)
     }
 
@@ -130,16 +130,16 @@ struct NodeDetailTests {
         #expect(NodeDetailText.temporaryDisk(NodeSummary(node: "a", tmpDiskMB: 0)) == nil)
     }
 
-    @Test("Cluster totals: each share over the nodes that report it; power where reported")
+    @Test("Cluster totals: CPU and memory over the nodes that report them, GPUs as the pools count them, power where reported")
     func totals() {
         let totals = ClusterTotals(nodes: [
             node("gpu001", watts: 2310),
             node("gpu002", cpus: (0, 128), memory: (0, 1_546_664), gpus: (0, 8), watts: 690),
-            // GPU allocation unknown: left out of the GPU share.
+            // GPU allocation unknown: counted in the total, as the pools do.
             node("gpu003", gpus: (nil, 8)),
             node("cpu001", memory: nil, gpus: nil)
         ])
-        #expect(totals.text == "Allocated: CPUs 38 % · memory 42 % · GPUs 31 % · drawing 3.0 kW")
+        #expect(totals.text == "Allocated: CPUs 38 % · memory 42 % · GPUs 21 % · drawing 3.0 kW")
         #expect(ClusterTotals(nodes: [node(watts: 640)]).text?.hasSuffix("drawing 640 W") == true)
         // A cluster that reports AllocMem=0 and no power everywhere (Calder):
         // no memory share and no power, never "0 %".
@@ -188,6 +188,8 @@ struct StorageAndQueueDetailTests {
     @Test("The filesystem's own fullness beside a quota, never for a df row")
     func filesystem() {
         #expect(StorageDetailText.filesystem(space()) == "Filesystem 71 % full · 1.4 TiB free")
+        let huge = StorageSummary(label: "Scratch", source: "lfs quota", filesystemAvailableGB: 4_372_650, filesystemUsedPercent: 21)
+        #expect(StorageDetailText.filesystem(huge) == "Filesystem 21 % full · 4.2 PiB free")
         #expect(StorageDetailText.filesystem(space(source: "df")) == nil)
         #expect(StorageDetailText.filesystem(space(filesystem: nil)) == nil)
     }

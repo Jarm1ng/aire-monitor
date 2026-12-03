@@ -91,7 +91,8 @@ enum NodeDetailText {
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .map { "\($0.value) × \(gpuModelDisplayName($0.key))" }
         parts.append(contentsOf: gpus)
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        // Each part stays on one line: the row wraps between parts only.
+        return parts.isEmpty ? nil : parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
     }
 
     /// "Drained by root · 11 Oct 2026 at 22:14": who set the node's reason,
@@ -169,11 +170,10 @@ struct ClusterTotals: Equatable {
         let memoryTotal = memory.reduce(0) { $0 + ($1.memoryMB ?? 0) }
         memoryShare = memoryTotal > 0 ? Double(memory.reduce(0) { $0 + ($1.memoryAllocatedMB ?? 0) }) / Double(memoryTotal) : nil
 
-        // Only nodes whose GPU allocation is known: an unknown one is
-        // neither in use nor idle.
-        let gpus = nodes.filter { ($0.gpuTotal ?? 0) > 0 && $0.knownGPUAllocated != nil }
-        let gpuTotal = gpus.reduce(0) { $0 + ($1.gpuTotal ?? 0) }
-        gpuShare = gpuTotal > 0 ? Double(gpus.reduce(0) { $0 + ($1.knownGPUAllocated ?? 0) }) / Double(gpuTotal) : nil
+        // As the GPU pools count them ("32 of 59 GPUs allocated" under it):
+        // known allocated GPUs of every GPU.
+        let fleet = GPUFleet(nodes: nodes)
+        gpuShare = fleet.total > 0 ? Double(fleet.allocated) / Double(fleet.total) : nil
 
         let reporting = nodes.compactMap(\.currentWatts).filter { $0 > 0 }
         watts = reporting.isEmpty ? nil : reporting.reduce(0, +)
@@ -249,8 +249,9 @@ enum StorageDetailText {
             return nil
         }
         var text = "Filesystem \(Int(percent.rounded())) % full"
-        if let available = item.filesystemAvailableGB {
-            text += " · \(formatMemoryGB(available)) free"
+        if let available = item.filesystemAvailableGB, available >= 0 {
+            // Filesystems reach petabytes: the byte formatter goes past TiB.
+            text += " · \(byteSizeText(Int64(available * 1_073_741_824))) free"
         }
         return text
     }
