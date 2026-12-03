@@ -21,6 +21,12 @@ struct JobsDashboard: View, Equatable {
     /// Usage column shows only then).
     var usage: [String: JobUsageSummary] = [:]
     var isSampling = false
+    /// The user's jobs that left the queue in the last 24 h
+    /// (`FinishedJob.shown`), and whether that query is not answering.
+    var finished: [FinishedJob] = []
+    var finishedUnavailable = false
+    /// Queued jobs that cannot finish before the next maintenance window.
+    var maintenance: [String: MaintenanceConflict] = [:]
     let actions: JobActions
     /// Show the selected job in the inspector.
     var onOpen: () -> Void = {}
@@ -34,15 +40,17 @@ struct JobsDashboard: View, Equatable {
     nonisolated static func == (lhs: JobsDashboard, rhs: JobsDashboard) -> Bool {
         lhs.profile.id == rhs.profile.id && lhs.jobs == rhs.jobs && lhs.usage == rhs.usage
             && lhs.isSampling == rhs.isSampling && lhs.trendWindow == rhs.trendWindow
-            && lhs.session === rhs.session
+            && lhs.finished == rhs.finished && lhs.finishedUnavailable == rhs.finishedUnavailable
+            && lhs.maintenance == rhs.maintenance && lhs.session === rhs.session
     }
 
     var body: some View {
         let _ = RenderCounter.tick("JobsDashboard")
         // Built once per render: states, GPU requests and dates are read
         // many times by the rows, the sort and the summary.
-        let items = JobListItem.items(for: jobs, profile: profile, usage: usage, collectedAt: collectedAt)
-        let sections = JobListSection.sections(items, sort: dashboard.jobSort, filter: dashboard.jobFilter)
+        let items = JobListItem.items(for: jobs, profile: profile, usage: usage, collectedAt: collectedAt, maintenance: maintenance)
+        let finishedItems = JobListItem.finishedItems(finished, profile: profile)
+        let sections = JobListSection.sections(items + finishedItems, sort: dashboard.jobSort, filter: dashboard.jobFilter)
         let layout = JobListLayout(width: listWidth, showsUsage: isSampling, showsCluster: false)
 
         ScrollViewReader { proxy in
@@ -57,7 +65,8 @@ struct JobsDashboard: View, Equatable {
                             line: "Jobs you submit on \(profile.displayName) appear here after the next refresh."
                         )) { _ in }
                         .frame(minHeight: 200)
-                    } else {
+                    }
+                    if !items.isEmpty || !finishedItems.isEmpty {
                         Section {
                             if sections.isEmpty {
                                 Text("No job matches \u{201C}\(dashboard.jobFilter)\u{201D}.")
@@ -70,6 +79,7 @@ struct JobsDashboard: View, Equatable {
                                 sections: sections,
                                 layout: layout,
                                 selection: selection,
+                                finishedExpanded: $dashboard.finishedJobsShown,
                                 cancelStatus: { dashboard.cancelStatus[$0.job.jobId] },
                                 onOpen: { _ in onOpen() },
                                 onKeyboardMove: { id in
@@ -85,6 +95,11 @@ struct JobsDashboard: View, Equatable {
                             JobListHeaderRow(layout: layout, sort: $dashboard.jobSort)
                                 .background(AppColor.windowBackground)
                         }
+                    }
+                    if finishedUnavailable {
+                        SchedulingUnavailableCaption(what: JobListSection.Kind.finished.title)
+                            .padding(.horizontal, JobListColumn.rowInset)
+                            .padding(.top, Spacing.group)
                     }
                 }
                 .background {

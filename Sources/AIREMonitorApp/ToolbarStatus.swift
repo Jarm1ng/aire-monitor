@@ -144,7 +144,8 @@ enum RefreshTiming {
         ("jobs", "Jobs", ["jobs_json", "jobs", "job_details"]),
         ("node_details", "Node details", ["node_details"]),
         ("storage", "Storage", ["storage"]),
-        ("usage", "Job usage", ["job_usage"])
+        ("usage", "Job usage", ["job_usage"]),
+        ("scheduling", "Scheduling", ["reservations", "finished_jobs", "fair_share", "priorities"])
     ]
     /// Keys the collector measures on the Mac, not on the login node.
     private static let localKeys: Set<String> = ["probe", "round_trip", "jobs_fallback_round_trip"]
@@ -244,6 +245,12 @@ struct ClusterStatusDetails: Equatable {
         /// and whether this cluster's is among them now.
         var isSharing: Bool
         var isShared: Bool
+        /// The account's fair-share factor ("0.81"; scheduling details),
+        /// or the quiet word that the query is not answering.
+        var fairShare: String? = nil
+        var fairShareUnavailable = false
+        /// Scheduling details are on (the cadence names them).
+        var schedulesDetails = false
         var collectedAt: Date?
         var durationMs: Int?
         var currentInterval: TimeInterval
@@ -280,6 +287,11 @@ struct ClusterStatusDetails: Equatable {
             shared = "Once signed in"
         }
         session.append(Row(id: "shared", label: "Shared", value: shared))
+        if let fairShare = input.fairShare {
+            session.append(Row(id: "fairShare", label: "Fair share", value: fairShare))
+        } else if input.fairShareUnavailable {
+            session.append(Row(id: "fairShare", label: "Fair share", value: SchedulingDetails.unavailableText.prefix(1).uppercased() + SchedulingDetails.unavailableText.dropFirst()))
+        }
         self.session = session
 
         var refresh: [Row] = []
@@ -319,7 +331,11 @@ struct ClusterStatusDetails: Equatable {
         let storage = input.isStorageOpen
             ? "storage with each refresh while Storage is open (otherwise every \(interval(input.storageInterval)))"
             : "storage every \(interval(input.storageInterval)), and with each refresh while Storage is open"
-        return [figures, storage, usage].joined(separator: " · ")
+        var parts = [figures, storage, usage]
+        if input.schedulesDetails {
+            parts.append("scheduling details every \(interval(SchedulingSchedule.interval))")
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// "10 s", "5 min", "minute".
@@ -351,6 +367,11 @@ extension ClusterStatusDetails.Input {
             route: bar.route,
             isSharing: model.sharingReport.isSharing,
             isShared: model.sharingReport.session(named: session.id.rawValue) != nil,
+            fairShare: model.schedulingDetails
+                ? session.scheduling.fairShare.rows.flatMap { FairShareText.figure($0, jobs: session.snapshot?.jobs ?? []) }
+                : nil,
+            fairShareUnavailable: model.schedulingDetails && session.scheduling.fairShare.isUnavailable,
+            schedulesDetails: model.schedulingDetails,
             collectedAt: snapshot.flatMap { SlurmTimestamp.parse($0.collectedAt) },
             durationMs: snapshot?.durationMs,
             currentInterval: session.currentRefreshInterval,

@@ -429,6 +429,14 @@ struct ClusterDashboardView: View {
                 trendWindow: trendWindow,
                 usage: session.jobUsage,
                 isSampling: model.sampleJobUsage,
+                finished: FinishedJob.shown(session.scheduling.finishedJobs.rows ?? [], queue: session.snapshot?.jobs ?? []),
+                finishedUnavailable: session.scheduling.finishedJobs.isUnavailable,
+                maintenance: MaintenanceConflict.conflicts(
+                    jobs: session.snapshot?.jobs ?? [],
+                    windows: ReservationSchedule.windows(session.scheduling.reservations.rows ?? [], now: Date()),
+                    nodes: session.snapshot?.nodes ?? [],
+                    now: Date()
+                ),
                 actions: jobActions,
                 onOpen: {
                     withAnimation(AppMotion.inspector) {
@@ -448,6 +456,8 @@ struct ClusterDashboardView: View {
                     session: session,
                     trendWindow: trendWindow,
                     dashboard: dashboard,
+                    reservations: session.scheduling.reservations.rows ?? [],
+                    reservationsUnavailable: session.scheduling.reservations.isUnavailable,
                     onOpenNode: {
                         withAnimation(AppMotion.inspector) {
                             inspector.isPresented = true

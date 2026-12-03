@@ -12,8 +12,9 @@ protocol ClusterBackend: Sendable {
     /// leaves out the storage section (df, quota, lfs); the snapshot then
     /// has `storage == nil` and the session keeps its previous rows.
     /// `jobUsage` adds the per-job sample on the compute nodes
-    /// (`--job-usage`).
-    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool) async throws -> ClusterSnapshot
+    /// (`--job-usage`). `scheduling` adds those read-only scheduling
+    /// queries (`--scheduling`); empty adds none.
+    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool, scheduling: [SchedulingQuery]) async throws -> ClusterSnapshot
 
     /// Interactive sign-in (password on the helpers' stdin, Duo). Reuses a
     /// healthy master unless `forceReplace` (the confirmed Reconnect), and

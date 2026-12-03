@@ -78,12 +78,12 @@ struct CollectorContractTests {
         )
 
         var problems: [String] = []
-        compare(raw, reencoded, kind: "snapshot", path: "snapshot", problems: &problems, skipping: [
-            "jobs", "partitions", "nodes", "storage",
-        ])
-        for key in ["jobs", "partitions", "nodes", "storage"] {
+        let lists = ["jobs", "partitions", "nodes", "storage", "reservations", "finished_jobs", "fair_share", "priorities"]
+        compare(raw, reencoded, kind: "snapshot", path: "snapshot", problems: &problems, skipping: Set(lists + ["scheduling"]))
+        for key in lists {
             let rawElements = raw[key] as? [[String: Any]] ?? []
             let decodedElements = reencoded[key] as? [[String: Any]] ?? []
+            #expect(!rawElements.isEmpty, "the fixture should exercise \(key)")
             guard rawElements.count == decodedElements.count else {
                 problems.append("\(key): \(rawElements.count) emitted, \(decodedElements.count) re-encoded")
                 continue
@@ -91,6 +91,16 @@ struct CollectorContractTests {
             for (index, (rawElement, decodedElement)) in zip(rawElements, decodedElements).enumerated() {
                 compare(rawElement, decodedElement, kind: key, path: "\(key)[\(index)]", problems: &problems)
             }
+        }
+        // How each scheduling query went: one object per query asked for.
+        let rawScheduling = raw["scheduling"] as? [String: [String: Any]] ?? [:]
+        let decodedScheduling = reencoded["scheduling"] as? [String: [String: Any]] ?? [:]
+        #expect(rawScheduling.keys.sorted() == SchedulingQuery.allCases.map(\.rawValue).sorted(), "the fixture asks every query")
+        if rawScheduling.keys.sorted() != decodedScheduling.keys.sorted() {
+            problems.append("scheduling: \(rawScheduling.keys.sorted()) emitted, \(decodedScheduling.keys.sorted()) re-encoded")
+        }
+        for (name, rawStatus) in rawScheduling {
+            compare(rawStatus, decodedScheduling[name] ?? [:], kind: "scheduling", path: "scheduling.\(name)", problems: &problems)
         }
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
     }

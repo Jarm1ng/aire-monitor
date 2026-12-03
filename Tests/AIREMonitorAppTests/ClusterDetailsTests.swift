@@ -187,7 +187,7 @@ struct StorageAndQueueDetailTests {
 
     @Test("The filesystem's own fullness beside a quota, never for a df row")
     func filesystem() {
-        #expect(StorageDetailText.filesystem(space()) == "Filesystem 71 % full · 1.4 TiB free")
+        #expect(StorageDetailText.filesystem(space()) == "Filesystem 71 % full · \(groupedNumber(1450)) GiB free")
         let huge = StorageSummary(label: "Scratch", source: "lfs quota", filesystemAvailableGB: 4_372_650, filesystemUsedPercent: 21)
         #expect(StorageDetailText.filesystem(huge) == "Filesystem 21 % full · 4.2 PiB free")
         #expect(StorageDetailText.filesystem(space(source: "df")) == nil)

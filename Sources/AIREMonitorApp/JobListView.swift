@@ -263,17 +263,24 @@ struct JobListRowView: View, Equatable {
         case nil:
             StatusDotLabel(
                 text: item.stateWord,
-                color: item.row.statusColor,
-                isHollow: item.row.statusIsHollow,
+                color: item.stateTone.color,
+                isHollow: item.stateTone.isHollow,
                 textColor: item.stateWordRepeatsHeader(in: section) ? AppColor.textSecondary : nil
             )
-            .help(item.row.statusHelp)
+            .help(item.stateHelp)
         }
     }
 
     @ViewBuilder
     private func timeCell(now: Date) -> some View {
-        if let walltime = item.walltime {
+        if let finished = item.finished {
+            // When it ended: a time that does not move with the clock.
+            Text(finished.endDate.map { "ended " + SchedulingText.moment($0, sameDayAs: now) } ?? missingValuePlaceholder)
+                .font(AppFont.caption.monospacedDigit())
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(1)
+                .help(finishedTimeHelp(finished))
+        } else if let walltime = item.walltime {
             HStack(spacing: Spacing.iconToLabel) {
                 CapsuleMeter(
                     fraction: walltime.fraction,
@@ -335,6 +342,12 @@ struct JobListRowView: View, Equatable {
     }
 
     private var placeHelp: String {
+        if let maintenance = item.maintenance {
+            return maintenance.sentence(limit: item.job.timeLimit) + " · partition \(item.job.partition)"
+        }
+        if item.finished != nil {
+            return item.row.nodeListText.map { "Partition \(item.job.partition), ran on \($0)" } ?? "Partition \(item.job.partition); it never started"
+        }
         if let reason = item.row.reason, !item.row.state.occupiesNodes {
             return "\(reason.explanation) (Slurm reason: \(reason.raw)) · partition \(item.job.partition)"
         }
@@ -353,6 +366,19 @@ struct JobListRowView: View, Equatable {
             text += ". Slurm stops the job at its limit."
         }
         return text
+    }
+
+    private func finishedTimeHelp(_ finished: FinishedJob) -> String {
+        var parts: [String] = []
+        if let end = finished.endDate {
+            parts.append("Ended \(end.formatted(date: .abbreviated, time: .shortened))")
+        }
+        let walltime = JobWalltime(elapsed: finished.elapsed ?? "", limit: finished.timeLimit ?? "")
+        parts.append("ran \(walltime.text)")
+        if let exit = finished.exitText {
+            parts.append(exit)
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func pendingTimeHelp(now: Date) -> String {
@@ -382,22 +408,55 @@ struct JobListRowView: View, Equatable {
 /// "Running 3": a section's title and how many jobs it holds.
 struct JobListSectionHeader: View {
     let section: JobListSection
+    /// A section that opens and closes (Finished): its header is the
+    /// disclosure button.
+    var isExpanded: Binding<Bool>? = nil
 
     var body: some View {
         let _ = RenderCounter.tick("JobListSectionHeader")
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
-            Text(section.title)
-                .font(AppFont.bodyEmphasised)
-            Text(section.countText)
-                .font(AppFont.caption.monospacedDigit())
-                .foregroundStyle(AppColor.textSecondary)
-            Spacer(minLength: 0)
+        if let isExpanded {
+            Button {
+                withAnimation(AppMotion.disclosure) {
+                    isExpanded.wrappedValue.toggle()
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
+                    Image(systemName: "chevron.right")
+                        .font(AppFont.caption.weight(.semibold))
+                        .foregroundStyle(AppColor.textSecondary)
+                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
+                    titleAndCount
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, JobListColumn.rowInset)
+            .padding(.top, Spacing.group)
+            .padding(.bottom, Spacing.tight)
+            .accessibilityLabel(section.title)
+            .accessibilityValue("\(section.countText), \(isExpanded.wrappedValue ? "shown" : "hidden")")
+            .accessibilityAddTraits(.isHeader)
+            .help(isExpanded.wrappedValue ? "Hide your jobs that ended in the last 24 hours" : "Show your jobs that ended in the last 24 hours, as Slurm's accounting recorded them")
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
+                titleAndCount
+            }
+            .padding(.horizontal, JobListColumn.rowInset)
+            .padding(.top, Spacing.group)
+            .padding(.bottom, Spacing.tight)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
-        .padding(.horizontal, JobListColumn.rowInset)
-        .padding(.top, Spacing.group)
-        .padding(.bottom, Spacing.tight)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var titleAndCount: some View {
+        Text(section.title)
+            .font(AppFont.bodyEmphasised)
+        Text(section.countText)
+            .font(AppFont.caption.monospacedDigit())
+            .foregroundStyle(AppColor.textSecondary)
+        Spacer(minLength: 0)
     }
 }
 
@@ -412,6 +471,9 @@ struct JobListRows<Menu: View>: View {
     @Binding var selection: JobReference?
     /// Draw a "Running 3" header above each section.
     var showsSectionHeaders = true
+    /// The Finished section's rows are listed only while this is true;
+    /// its header opens and closes it. nil: always listed.
+    var finishedExpanded: Binding<Bool>? = nil
     var cancelStatus: (JobListItem) -> JobCancelStatus? = { _ in nil }
     /// A click on a row, or Return: show the job in the inspector.
     var onOpen: (JobListItem) -> Void
@@ -424,16 +486,22 @@ struct JobListRows<Menu: View>: View {
 
     var body: some View {
         let _ = RenderCounter.tick("JobListRows")
-        let order = JobListNavigation.order(of: sections)
+        let order = JobListNavigation.order(of: listed)
         // No clock around the rows: a pending row's "waiting 2 h 05" ticks
         // on its own, so a minute passing re-renders that text, not the list.
         VStack(alignment: .leading, spacing: 0) {
             ForEach(sections) { section in
                 if showsSectionHeaders {
-                    JobListSectionHeader(section: section)
+                    if section.kind == .finished, let finishedExpanded {
+                        JobListSectionHeader(section: section, isExpanded: finishedExpanded)
+                    } else {
+                        JobListSectionHeader(section: section)
+                    }
                 }
-                ForEach(section.items) { item in
-                    row(item, section: showsSectionHeaders ? section.kind : nil)
+                if isListed(section) {
+                    ForEach(section.items) { item in
+                        row(item, section: showsSectionHeaders ? section.kind : nil)
+                    }
                 }
             }
         }
@@ -453,12 +521,21 @@ struct JobListRows<Menu: View>: View {
             }
         }
         .onKeyPress(.return) {
-            guard let selection, let item = sections.lazy.flatMap(\.items).first(where: { $0.id == selection }) else {
+            guard let selection, let item = listed.lazy.flatMap(\.items).first(where: { $0.id == selection }) else {
                 return .ignored
             }
             onOpen(item)
             return .handled
         }
+    }
+
+    private func isListed(_ section: JobListSection) -> Bool {
+        section.kind != .finished || (finishedExpanded?.wrappedValue ?? true)
+    }
+
+    /// The sections whose rows are listed: the keys move through these.
+    private var listed: [JobListSection] {
+        sections.filter(isListed)
     }
 
     private func row(_ item: JobListItem, section: JobListSection.Kind?) -> some View {

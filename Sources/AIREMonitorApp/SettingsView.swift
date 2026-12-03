@@ -581,6 +581,13 @@ struct GeneralSettings: View {
                     .settingsFootnote()
             }
 
+            Section {
+                Toggle("Scheduling details", isOn: $model.schedulingDetails)
+            } footer: {
+                Text("Every 5 minutes, and when you refresh, four read-only Slurm queries on each login node: coming reservations and maintenance, your jobs that ended in the last 24 hours, your fair share, and why your queued jobs wait.")
+                    .settingsFootnote()
+            }
+
             Section("Monitored clusters") {
                 ForEach(model.sessions) { session in
                     MonitoredClusterToggle(session: session, isLocked: model.isAnyLoginActive)

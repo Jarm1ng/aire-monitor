@@ -14,11 +14,16 @@ struct NodeInspector: View {
     var body: some View {
         let nodes = session.snapshot?.nodes ?? []
         if let nodeName, let node = nodes.first(where: { $0.node == nodeName }) {
+            let now = Date()
+            let windows = ReservationSchedule.windows(session.scheduling.reservations.rows ?? [], now: now)
             NodeInspectorContent(
                 profile: session.profile,
                 node: node,
                 coverage: NodeMetricCoverage(nodes: nodes),
                 jobs: Self.jobs(on: node.node, in: session.snapshot?.jobs ?? []),
+                reservations: (ReservationSchedule.windowsByNode(windows)[node.node] ?? []).map {
+                    ReservationSchedule.line($0, now: now, clusterNodes: Set(nodes.map(\.node)))
+                },
                 onOpenJob: onOpenJob
             )
             .id(node.node)
@@ -47,6 +52,8 @@ struct NodeInspectorContent: View {
     let node: NodeSummary
     let coverage: NodeMetricCoverage
     let jobs: [Job]
+    /// Current and coming reservations that hold the node, as lines.
+    var reservations: [String] = []
     let onOpenJob: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -256,6 +263,9 @@ struct NodeInspectorContent: View {
     private var details: some View {
         let now = Date()
         return InspectorSection("Details") {
+            ForEach(Array(reservations.enumerated()), id: \.offset) { _, line in
+                InspectorRow(label: "Reserved", value: line, help: "A current or coming Slurm reservation that holds this node", monospaced: false)
+            }
             if let hardware = NodeDetailText.hardware(node) {
                 InspectorRow(label: "Hardware", value: hardware, help: "Sockets × cores × threads, memory, and GPUs per model", monospaced: false)
             }

@@ -30,6 +30,11 @@ enum SlurmState: Equatable {
     case suspended
     case idle
     case finished
+    /// A job that left the queue (sacct's record, "Finished · last 24 h"),
+    /// in the warning tone: timed out, node failure, preempted, deadline.
+    case endedWarning
+    /// A job that left the queue, neutral: completed, cancelled, the rest.
+    case ended
     case unknown
 
     init(node raw: String) {
@@ -128,6 +133,10 @@ enum SlurmState: Equatable {
             return AppColor.inUse
         case .completing, .running, .idle, .finished:
             return .green
+        case .endedWarning:
+            return StatusTone.warning.color
+        case .ended:
+            return AppColor.textSecondary
         case .unknown:
             return .secondary
         }
@@ -164,6 +173,8 @@ enum SlurmState: Equatable {
             return "Idle"
         case .finished:
             return "Finished"
+        case .endedWarning, .ended:
+            return "Ended"
         case .unknown:
             return "Unknown"
         }

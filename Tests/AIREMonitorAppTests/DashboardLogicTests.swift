@@ -860,6 +860,11 @@ struct SizeFormattingTests {
         #expect(formatGB(65) == "65.0 GiB")
         #expect(formatGB(3715.34) == "\(groupedNumber(3715)) GiB")
         #expect(formatGB(10 * 1024) == "10.0 TiB")
+        // From 1,024 TiB, PiB, in both storage and node sizes.
+        #expect(formatGB(4_372_650) == "4.2 PiB")
+        #expect(formatGB(1_048_576) == "1.0 PiB")
+        #expect(formatGB(1_000 * 1024) == "1000.0 TiB")
+        #expect(formatMemoryGB(2 * 1_048_576) == "2.0 PiB")
         #expect(formatGB(nil) == missingValuePlaceholder)
         #expect(formatGB(.nan) == missingValuePlaceholder)
         #expect(!formatGB(1024).contains("TB") && !formatGB(500).contains("GB"))

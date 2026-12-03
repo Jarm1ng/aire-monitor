@@ -250,8 +250,9 @@ enum StorageDetailText {
         }
         var text = "Filesystem \(Int(percent.rounded())) % full"
         if let available = item.filesystemAvailableGB, available >= 0 {
-            // Filesystems reach petabytes: the byte formatter goes past TiB.
-            text += " · \(byteSizeText(Int64(available * 1_073_741_824))) free"
+            // The storage formatter, like every figure on the card: it
+            // goes on to PiB past 1,024 TiB.
+            text += " · \(formatGB(available)) free"
         }
         return text
     }

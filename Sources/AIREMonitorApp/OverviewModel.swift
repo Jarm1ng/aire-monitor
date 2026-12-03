@@ -26,6 +26,8 @@ struct OverviewClusterInput {
     let refreshFailure: RefreshFailure?
     /// The last usage sample per running job (`ClusterSession.jobUsage`).
     let usage: [String: JobUsageSummary]
+    /// Current and coming reservations (scheduling details).
+    let reservations: [Reservation]
 
     init(
         profile: ClusterProfile,
@@ -36,7 +38,8 @@ struct OverviewClusterInput {
         errorMessage: String? = nil,
         schedulerIssue: String? = nil,
         refreshFailure: RefreshFailure? = nil,
-        usage: [String: JobUsageSummary] = [:]
+        usage: [String: JobUsageSummary] = [:],
+        reservations: [Reservation] = []
     ) {
         self.profile = profile
         self.isEnabled = isEnabled
@@ -47,6 +50,7 @@ struct OverviewClusterInput {
         self.schedulerIssue = schedulerIssue
         self.refreshFailure = refreshFailure
         self.usage = usage
+        self.reservations = reservations
     }
 
     @MainActor
@@ -61,7 +65,8 @@ struct OverviewClusterInput {
             errorMessage: session.errorMessage,
             schedulerIssue: session.schedulerIssue,
             refreshFailure: session.lastRefreshFailure,
-            usage: session.jobUsage
+            usage: session.jobUsage,
+            reservations: session.scheduling.reservations.rows ?? []
         )
     }
 
@@ -97,7 +102,7 @@ struct OverviewDigest {
         self.init(clusters: sessions.map(OverviewClusterInput.init(session:)))
     }
 
-    init(clusters: [OverviewClusterInput]) {
+    init(clusters: [OverviewClusterInput], now: Date = Date()) {
         var live = 0
         var signingIn = 0
         var reporting: [OverviewClusterReport] = []
@@ -164,8 +169,17 @@ struct OverviewDigest {
                 refreshFailure: cluster.refreshFailure,
                 isLive: cluster.isLive
             )
-            if !items.isEmpty {
-                attention.append(OverviewAttentionLine(profile: cluster.profile, items: items))
+            var clusterItems = items
+            if let maintenance = OverviewAttention.maintenanceItem(
+                jobs: snapshot.jobs,
+                reservations: cluster.reservations,
+                nodes: snapshot.nodes,
+                now: now
+            ) {
+                clusterItems.append(maintenance)
+            }
+            if !clusterItems.isEmpty {
+                attention.append(OverviewAttentionLine(profile: cluster.profile, items: clusterItems))
             }
         }
         clusterCount = clusters.count
@@ -385,6 +399,36 @@ struct OverviewAttentionLine: Identifiable {
 }
 
 enum OverviewAttention {
+    /// Queued jobs that cannot finish before the next maintenance window
+    /// (scheduling details): "3 jobs cannot finish before maintenance on
+    /// 14 Oct". Never for a query that did not answer: no reservations
+    /// known, no row.
+    static func maintenanceItem(jobs: [Job], reservations: [Reservation], nodes: [NodeSummary], now: Date) -> OverviewAttentionItem? {
+        let conflicts = MaintenanceConflict.conflicts(
+            jobs: jobs,
+            windows: ReservationSchedule.windows(reservations, now: now),
+            nodes: nodes,
+            now: now
+        )
+        guard let first = conflicts.values.min(by: {
+            ($0.window.start ?? .distantFuture, $0.jobID) < ($1.window.start ?? .distantFuture, $1.jobID)
+        }) else {
+            return nil
+        }
+        let count = jobs.filter { conflicts[$0.jobId] != nil }.reduce(0) { $0 + $1.taskMultiplicity }
+        let text = MaintenanceConflict.attentionText(count: count, window: first.window)
+        return OverviewAttentionItem(
+            id: "maintenance",
+            text: text,
+            help: "Their time limits run into the maintenance window, so Slurm starts them only after it; a shorter --time could start before.",
+            tone: .warning,
+            systemImage: "wrench.and.screwdriver",
+            tab: .jobs,
+            sentence: text,
+            fix: .open(.jobs)
+        )
+    }
+
     /// What needs attention on one cluster, most severe first. Deliberately
     /// short: nearly full storage, jobs that will not start on their own,
     /// GPU models with no usable node, and a failing refresh. A handful of

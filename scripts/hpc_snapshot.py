@@ -393,6 +393,93 @@ class JobNodeUsage:
 
 
 @dataclass(frozen=True)
+class Reservation:
+    """One `scontrol -o show reservation` record (--scheduling)."""
+    name: str
+    # ACTIVE or INACTIVE (a recurring reservation shows its next occurrence).
+    state: str | None
+    # Cluster-local times as scontrol prints them ('2026-12-12T08:00:00').
+    start_time: str | None
+    end_time: str | None
+    duration: str | None
+    # The hostlist as printed ('calder-h200-[01-04]'), and its names.
+    node_list: str | None
+    nodes: list[str]
+    node_count: int | None
+    partition: str | None
+    # MAINT, IGNORE_JOBS, SPEC_NODES, ALL_NODES, DAILY, FLEX, ...
+    flags: list[str]
+    users: str | None
+    accounts: str | None
+    features: str | None
+
+
+@dataclass(frozen=True)
+class FinishedJob:
+    """One of the user's jobs that ended in the last 24 h (`sacct -X`,
+    --scheduling). Jobs still pending or running are left out."""
+    # '123', '123_4' (an array task), or '123_[5-9]' (tasks that never ran).
+    job_id: str
+    name: str
+    partition: str | None
+    # The state's first word without a trailing '+': COMPLETED, FAILED,
+    # CANCELLED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL, PREEMPTED, BOOT_FAIL,
+    # DEADLINE, REVOKED, or ENDED for a word this collector does not know.
+    state: str
+    # sacct's whole state when it says more ('CANCELLED by 12345').
+    state_text: str | None
+    # ExitCode 'code:signal'.
+    exit_code: int | None
+    signal: int | None
+    elapsed: str | None
+    time_limit: str | None
+    start_time: str | None
+    end_time: str
+    node_list: str | None
+
+
+@dataclass(frozen=True)
+class FairShare:
+    """One `sshare -U` association row of the user (--scheduling): several
+    when the user has several accounts or partitions."""
+    account: str
+    user: str | None
+    raw_shares: int | None
+    norm_shares: float | None
+    raw_usage: int | None
+    effective_usage: float | None
+    # Slurm's fair-share factor, 0 to 1: higher means more priority.
+    fair_share: float | None
+
+
+@dataclass(frozen=True)
+class JobPriority:
+    """One pending job's priority and its weighted parts (`sprio`,
+    --scheduling)."""
+    job_id: str
+    priority: float | None
+    age: float | None
+    fair_share: float | None
+    job_size: float | None
+    partition: float | None
+    qos: float | None
+    nice: float | None
+
+
+@dataclass(frozen=True)
+class SchedulingSection:
+    """How one scheduling query went this time. Never a warning or an error:
+    the app shows the place as "not available on this cluster right now"
+    and backs off on its own."""
+    # ok | failed | timeout | missing | no-timeout | budget | cut
+    status: str
+    # The first line of an unexpected answer, or why it did not run.
+    note: str | None = None
+    # Lines the command printed (the section keeps the last 1000).
+    lines: int | None = None
+
+
+@dataclass(frozen=True)
 class ClusterSnapshot:
     # When the round trip returned (UTC, ISO 8601): the moment the data
     # describes, as closely as one timestamp can.
@@ -427,6 +514,15 @@ class ClusterSnapshot:
     # not sampled this time (the caller keeps its previous figures); [] =
     # sampled, nothing running.
     job_usage: list[JobNodeUsage] | None = None
+    # Scheduling details (--scheduling only): how each query asked for went
+    # (None when none was), and what each one that answered returned. A
+    # list is None when its query was not asked for or did not answer (the
+    # caller keeps what it had); [] means it answered with nothing.
+    scheduling: dict[str, SchedulingSection] | None = None
+    reservations: list[Reservation] | None = None
+    finished_jobs: list[FinishedJob] | None = None
+    fair_share: list[FairShare] | None = None
+    priorities: list[JobPriority] | None = None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -509,6 +605,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--scheduling",
+        type=scheduling_queries,
+        default=(),
+        metavar="QUERIES",
+        help=(
+            "Also run these read-only scheduling queries on the login node, comma-separated: "
+            "reservations (scontrol -o show reservation), finished_jobs (sacct, your jobs that ended in "
+            "the last 24 h), fair_share (sshare -U), priorities (sprio -u $USER). Each runs after "
+            "storage under `timeout 5`, only while enough of the budget is left; a problem is reported "
+            'in "scheduling", never as a warning or error.'
+        ),
+    )
+    parser.add_argument(
         "--timeout",
         type=positive_int,
         default=DEFAULT_TIMEOUT,
@@ -529,6 +638,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run the unit tests in scripts/tests/test_snapshot.py and exit (local stubs only; never runs ssh).",
     )
     return parser.parse_args(argv)
+
+
+def scheduling_queries(value: str) -> tuple[str, ...]:
+    """--scheduling's comma-separated names, in the order they run."""
+    names = [part.strip() for part in value.split(",") if part.strip()]
+    unknown = [name for name in names if name not in SCHEDULING_QUERIES]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"unknown scheduling quer{'ies' if len(unknown) != 1 else 'y'}: {', '.join(unknown)} "
+            f"(known: {', '.join(SCHEDULING_QUERIES)})"
+        )
+    if not names:
+        raise argparse.ArgumentTypeError("name at least one query")
+    return tuple(name for name in SCHEDULING_QUERIES if name in names)
 
 
 def positive_int(value: str) -> int:
@@ -2798,6 +2921,113 @@ finish job_usage $hpc_usage_rc
    .replace("@NODE_TIMEOUT@", str(USAGE_NODE_TIMEOUT))
 
 
+# Scheduling details (--scheduling): read-only queries to the controller and
+# the accounting database, run on the login node after storage and job
+# usage, so a slow one can only cost itself. Each runs under `timeout -k 2 5`
+# and never without it (no `timeout` -> skipped); each starts only while
+# enough of the round trip's budget is left. The commands, in the order
+# they run:
+SCHEDULING_COMMANDS = {
+    "reservations": "scontrol -o show reservation",
+    # JobName last: it is free text and may contain '|'.
+    "finished_jobs": (
+        'sacct -u "$USER" -X -n -P -S now-1days '
+        "-o JobID,Partition,State,ExitCode,Elapsed,Timelimit,Start,End,NodeList,JobName"
+    ),
+    "fair_share": "sshare -U -n -P -o Account,User,RawShares,NormShares,RawUsage,EffectvUsage,FairShare",
+    "priorities": """sprio -u "$USER" -h -o '%i|%Y|%A|%F|%J|%P|%Q|%N'""",
+}
+SCHEDULING_QUERIES = tuple(SCHEDULING_COMMANDS)
+SCHEDULING_QUERY_TIMEOUT = 5
+SCHEDULING_KILL_GRACE = 2
+# Lines kept per query (the last ones: sacct lists the newest last).
+SCHEDULING_MAX_LINES = 1000
+# Seconds of the budget left over after the last query could end: the
+# output's way back, and the jobs fallback's own minimum.
+SCHEDULING_RESERVE = 5
+
+
+def scheduling_latest_start(budget: int) -> int:
+    """The latest second, counted from the script's start, at which a query
+    may still start: it then ends, killed if need be, with
+    SCHEDULING_RESERVE seconds of the budget to spare. Below 0: never."""
+    return budget - SCHEDULING_QUERY_TIMEOUT - SCHEDULING_KILL_GRACE - SCHEDULING_RESERVE
+
+
+# The script's own start, for the budget check: taken first, before the
+# prelude (which may source /etc/profile). Anything but digits -> -1, which
+# skips every query; arithmetic on it can then never fail.
+REMOTE_SCHEDULING_CLOCK = r"""
+hpc_started=$(date +%s 2>/dev/null) || hpc_started=''
+case $hpc_started in
+'' | *[!0-9]*) hpc_started=-1 ;;
+esac
+"""
+
+# hpc_query <section> <command...>: one bounded query as its own section.
+# Skips (with a marker the parser reads) when `timeout` cannot bound it,
+# when the command is not installed, or when the budget is too far gone.
+# stderr is kept with stdout: a message instead of data reaches the parser,
+# which reports its first line quietly.
+REMOTE_SCHEDULING_HELPER = r"""
+hpc_sched_bounded=0
+if timeout -k @GRACE@ @TIMEOUT@ true >/dev/null 2>&1; then
+    hpc_sched_bounded=1
+fi
+hpc_query() {
+    hpc_q=$1
+    shift
+    section "$hpc_q"
+    if [ "$hpc_sched_bounded" -ne 1 ]; then
+        printf '__HPC-SKIPPED:no-timeout__\n'
+        finish "$hpc_q" 0
+        return 0
+    fi
+    if ! command -v "$1" >/dev/null 2>&1; then
+        printf '__HPC-SKIPPED:missing__\n'
+        finish "$hpc_q" 0
+        return 0
+    fi
+    hpc_now=$(date +%s 2>/dev/null) || hpc_now=''
+    case $hpc_now in
+    '' | *[!0-9]*) hpc_now=-1 ;;
+    esac
+    if [ "$hpc_started" -lt 0 ] || [ "$hpc_now" -lt 0 ] || [ $((hpc_now - hpc_started)) -gt @LATEST@ ]; then
+        printf '__HPC-SKIPPED:budget__\n'
+        finish "$hpc_q" 0
+        return 0
+    fi
+    hpc_out=$(timeout -k @GRACE@ @TIMEOUT@ "$@" 2>&1)
+    hpc_rc=$?
+    hpc_lines=0
+    if [ -n "$hpc_out" ]; then
+        printf '%s\n' "$hpc_out" | tail -n @MAX_LINES@
+        hpc_lines=$(printf '%s\n' "$hpc_out" | wc -l | tr -d ' ')
+    fi
+    printf '__HPC-LINES:%s__\n' "$hpc_lines"
+    hpc_out=''
+    finish "$hpc_q" "$hpc_rc"
+}
+"""
+
+
+def build_scheduling_script(queries: tuple[str, ...], budget: int) -> str:
+    """The scheduling sections for `queries` (in SCHEDULING_QUERIES order)."""
+    latest = scheduling_latest_start(budget)
+    lines = [
+        REMOTE_SCHEDULING_HELPER.strip("\n")
+        # Ints computed here, never caller text: safe to splice unquoted.
+        .replace("@GRACE@", str(SCHEDULING_KILL_GRACE))
+        .replace("@TIMEOUT@", str(SCHEDULING_QUERY_TIMEOUT))
+        .replace("@LATEST@", str(latest))
+        .replace("@MAX_LINES@", str(SCHEDULING_MAX_LINES))
+    ]
+    for name in SCHEDULING_QUERIES:
+        if name in queries:
+            lines.append(f"hpc_query {name} {SCHEDULING_COMMANDS[name]}")
+    return "\n".join(lines) + "\n"
+
+
 def _indent(text: str, prefix: str = "    ") -> str:
     return "\n".join(prefix + line if line.strip() else line for line in text.strip("\n").splitlines())
 
@@ -2825,15 +3055,20 @@ def build_remote_script(
     budget: int = DEFAULT_TIMEOUT,
     include_storage: bool = True,
     include_job_usage: bool = False,
+    scheduling: tuple[str, ...] = (),
+    scheduling_budget: int | None = None,
 ) -> str:
     """The single round trip's script.
 
     Core sections first, so a slow enrichment section can only ever cost
     itself: remote, partitions, nodes, jobs_json (+ the pipe 'jobs' fallback
     when the JSON is unusable), then node_details (+ 'job_details' with the
-    fallback), then storage unless the caller skips it this time.
+    fallback), then storage unless the caller skips it this time, job usage
+    when asked for, and last the scheduling queries asked for, each bounded
+    and started only while `scheduling_budget` (default: `budget`) allows.
     """
     parts = [
+        REMOTE_SCHEDULING_CLOCK if scheduling else "",
         REMOTE_PRELUDE,
         REMOTE_CORE_SECTIONS,
         'if [ "$hpc_jobs_fallback" -eq 1 ]; then',
@@ -2849,9 +3084,12 @@ def build_remote_script(
         parts.append(build_storage_script(volumes, budget))
         parts.append("finish storage 0")
     if include_job_usage:
-        # Last: per node it is bounded on its own, and it is the one
-        # section that leaves the login node.
+        # Per node it is bounded on its own, and it is the one section that
+        # leaves the login node.
         parts.append(REMOTE_JOB_USAGE_SECTION)
+    if scheduling:
+        # Last: each query checks the budget the rest has left it.
+        parts.append(build_scheduling_script(scheduling, budget if scheduling_budget is None else scheduling_budget))
     return _compact_shell("snapshot", parts)
 
 
@@ -3046,6 +3284,287 @@ def jobs_need_fallback_round_trip(output: str, user: str | None) -> bool:
     return parse_jobs_json_checked(sections.get("jobs_json", ""), user=user)[0] is None
 
 
+# ---------------------------------------------------------------------------
+# Scheduling details (--scheduling)
+# ---------------------------------------------------------------------------
+
+SCHEDULING_SKIP_RE = re.compile(r"^__HPC-SKIPPED:([a-z-]+)__$")
+SCHEDULING_LINES_RE = re.compile(r"^__HPC-LINES:(\d+)__$")
+SLURM_CLOCK_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+SCHEDULING_NOTE_LIMIT = 200
+
+# sacct states of jobs that have ended, as Slurm names them; a word not
+# here and not active is reported as ENDED.
+FINISHED_JOB_STATES = frozenset({
+    "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL",
+    "DEADLINE", "REVOKED",
+})
+# States of jobs still in the queue (the job list shows them).
+ACTIVE_JOB_STATES = frozenset({
+    "PENDING", "RUNNING", "REQUEUED", "REQUEUE_HOLD", "REQUEUE_FED", "RESIZING", "SUSPENDED", "CONFIGURING",
+    "COMPLETING", "STAGE_OUT", "SIGNALING", "SPECIAL_EXIT", "STOPPED", "RESV_DEL_HOLD", "POWER_UP_NODE",
+    "UPDATE_DB",
+})
+SACCT_FIELD_COUNT = 10
+SSHARE_FIELD_COUNT = 7
+SPRIO_FIELD_COUNT = 8
+
+
+def parse_finite(value: str) -> float | None:
+    """A number, or None: never NaN or infinity, which JSON cannot carry."""
+    number = parse_float(value)
+    if number is None or number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def parse_whole(value: str) -> int | None:
+    """An integer that may be printed as a float ('123.000000')."""
+    number = parse_finite(value)
+    return int(number) if number is not None else None
+
+
+def slurm_clock_time(value: str | None) -> str | None:
+    """'2026-12-12T08:00:00', or None for Unknown, None and the like."""
+    text = (value or "").strip()
+    return text if SLURM_CLOCK_TIME_RE.match(text) else None
+
+
+def parse_reservations(text: str) -> tuple[list[Reservation], list[str]]:
+    """`scontrol -o show reservation`: one record per line. Output without
+    a ReservationName= record ("No reservations in the system") is an empty
+    list, never an error; those lines come back as the second value."""
+    rows: list[Reservation] = []
+    other: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        values = parse_key_values(line) if "ReservationName=" in line else {}
+        name = clean_optional(values.get("ReservationName"))
+        if not name:
+            other.append(line)
+            continue
+        node_list = clean_optional(values.get("Nodes"))
+        rows.append(Reservation(
+            name=name,
+            state=clean_optional(values.get("State")),
+            start_time=slurm_clock_time(values.get("StartTime")),
+            end_time=slurm_clock_time(values.get("EndTime")),
+            duration=clean_optional(values.get("Duration")),
+            node_list=node_list,
+            nodes=expand_hostlist(node_list) if node_list else [],
+            node_count=parse_int(values.get("NodeCnt", "")),
+            partition=clean_optional(values.get("PartitionName")),
+            flags=[flag.strip() for flag in (values.get("Flags") or "").split(",")
+                   if clean_optional(flag) is not None],
+            users=clean_optional(values.get("Users")),
+            accounts=clean_optional(values.get("Accounts")),
+            features=clean_optional(values.get("Features")),
+        ))
+    return rows, other
+
+
+def parse_exit_code(value: str) -> tuple[int | None, int | None]:
+    """sacct's ExitCode 'code:signal' -> (code, signal)."""
+    code, _, signal = value.strip().partition(":")
+    return parse_int(code), parse_int(signal) if signal else None
+
+
+def parse_finished_jobs(text: str) -> tuple[list[FinishedJob], list[str]]:
+    """`sacct -X -n -P -o JobID,Partition,State,ExitCode,Elapsed,Timelimit,
+    Start,End,NodeList,JobName`. Only jobs that ended: a row whose state is
+    still active, or whose End is not a time (Unknown), is in the queue
+    and left out. The state is its first word without a trailing '+'
+    ('CANCELLED by 12345', 'CANCELLED+'); a word this collector does not
+    know becomes ENDED. Unreadable lines come back as the second value."""
+    rows: list[FinishedJob] = []
+    unreadable: list[str] = []
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        # JobName, free text, is the last column: a bounded split keeps a
+        # '|' in it, and exactly ten fields are required.
+        fields = split_fields_last_free(raw, SACCT_FIELD_COUNT)
+        if fields is None:
+            unreadable.append(raw.strip())
+            continue
+        job_id, partition, state, exit_code, elapsed, limit, start, end, node_list = fields[:-1]
+        if not job_id[:1].isdigit():
+            unreadable.append(raw.strip())
+            continue
+        end_time = slurm_clock_time(end)
+        word = (state.split() or [""])[0].rstrip("+").upper()
+        if end_time is None or word in ACTIVE_JOB_STATES:
+            continue
+        code, signal = parse_exit_code(exit_code)
+        nodes = clean_optional(node_list)
+        kind = word if word in FINISHED_JOB_STATES else "ENDED"
+        rows.append(FinishedJob(
+            job_id=job_id,
+            name=fields[-1],
+            partition=clean_optional(partition),
+            state=kind,
+            state_text=state if state and state != kind else None,
+            exit_code=code,
+            signal=signal,
+            elapsed=clean_optional(elapsed),
+            time_limit=clean_optional(limit),
+            start_time=slurm_clock_time(start),
+            end_time=end_time,
+            node_list=None if nodes in {None, "None assigned"} else nodes,
+        ))
+    return rows, unreadable
+
+
+def parse_fair_share(text: str) -> tuple[list[FairShare], list[str]]:
+    """`sshare -U -n -P -o Account,User,RawShares,NormShares,RawUsage,
+    EffectvUsage,FairShare`: every row kept (one per account, or account
+    and partition). Account names may carry the tree's indentation."""
+    rows: list[FairShare] = []
+    unreadable: list[str] = []
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        # No free text in these columns: exactly seven fields, or the line
+        # is not one of these rows.
+        fields = split_fields(raw, SSHARE_FIELD_COUNT)
+        if fields is None or not fields[0]:
+            unreadable.append(raw.strip())
+            continue
+        account, user, raw_shares, norm_shares, raw_usage, effective_usage, fair_share = fields
+        rows.append(FairShare(
+            account=account,
+            user=user or None,
+            raw_shares=parse_whole(raw_shares),
+            norm_shares=parse_finite(norm_shares),
+            raw_usage=parse_whole(raw_usage),
+            effective_usage=parse_finite(effective_usage),
+            fair_share=parse_finite(fair_share),
+        ))
+    return rows, unreadable
+
+
+def parse_priorities(text: str) -> tuple[list[JobPriority], list[str]]:
+    """`sprio -h -o '%i|%Y|%A|%F|%J|%P|%Q|%N'`: a pending job's priority and
+    its weighted age, fair-share, job-size, partition and QOS parts, and
+    its nice value."""
+    rows: list[JobPriority] = []
+    unreadable: list[str] = []
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        # Numbers only, no free text: exactly eight fields.
+        fields = split_fields(raw, SPRIO_FIELD_COUNT)
+        if fields is None or not fields[0][:1].isdigit():
+            unreadable.append(raw.strip())
+            continue
+        job_id, priority, age, fair_share, job_size, partition, qos, nice = fields
+        rows.append(JobPriority(
+            job_id=job_id,
+            priority=parse_finite(priority),
+            age=parse_finite(age),
+            fair_share=parse_finite(fair_share),
+            job_size=parse_finite(job_size),
+            partition=parse_finite(partition),
+            qos=parse_finite(qos),
+            nice=parse_finite(nice),
+        ))
+    return rows, unreadable
+
+
+SCHEDULING_PARSERS = {
+    "reservations": parse_reservations,
+    "finished_jobs": parse_finished_jobs,
+    "fair_share": parse_fair_share,
+    "priorities": parse_priorities,
+}
+
+
+def _scheduling_note(lines: list[str]) -> str | None:
+    for line in lines:
+        line = line.strip()
+        if line:
+            return line[:SCHEDULING_NOTE_LIMIT]
+    return None
+
+
+def resolve_scheduling(
+    queries: tuple[str, ...],
+    sections: dict[str, str],
+    statuses: dict[str, int],
+) -> tuple[dict[str, SchedulingSection] | None, dict[str, list | None]]:
+    """How each query asked for went, and the rows of those that answered.
+
+    ok: exit 0 and the answer was read (an empty answer is an empty list;
+    for reservations any output without a record is). failed: a non-zero
+    exit, or nothing readable in what came back. timeout: `timeout` fired
+    (124, or 137 after the kill). missing: the command is not installed.
+    no-timeout: `timeout` could not bound it, so it never ran. budget: too
+    little of the round trip was left to start it. cut: the round trip
+    ended before it finished.
+    """
+    if not queries:
+        return None, {}
+    outcomes: dict[str, SchedulingSection] = {}
+    rows: dict[str, list | None] = {}
+    for name in queries:
+        rows[name] = None
+        if name not in sections and name not in statuses:
+            outcomes[name] = SchedulingSection(status="cut", note="the round trip ended before it")
+            continue
+        data: list[str] = []
+        skipped: str | None = None
+        printed: int | None = None
+        for line in sections.get(name, "").splitlines():
+            stripped = line.strip()
+            skip = SCHEDULING_SKIP_RE.match(stripped)
+            if skip:
+                skipped = skip.group(1)
+                continue
+            count = SCHEDULING_LINES_RE.match(stripped)
+            if count:
+                printed = int(count.group(1))
+                continue
+            data.append(line)
+        if skipped:
+            notes = {
+                "missing": "the command is not installed here",
+                "no-timeout": "`timeout` is not available to bound it",
+                "budget": "too little of the refresh's time was left",
+            }
+            status = skipped if skipped in notes else "failed"
+            outcomes[name] = SchedulingSection(status=status, note=notes.get(skipped, skipped))
+            continue
+        code = statuses.get(name)
+        if code is None:
+            outcomes[name] = SchedulingSection(status="cut", note="the round trip ended during it", lines=printed)
+            continue
+        if code in (124, 137):
+            outcomes[name] = SchedulingSection(status="timeout", note=f"no answer in {SCHEDULING_QUERY_TIMEOUT} s",
+                                               lines=printed)
+            continue
+        if code == 127:
+            outcomes[name] = SchedulingSection(status="missing", note=_scheduling_note(data), lines=printed)
+            continue
+        if code != 0:
+            note = _scheduling_note(data) or f"exit {code}"
+            outcomes[name] = SchedulingSection(status="failed", note=note, lines=printed)
+            continue
+        parsed, other = SCHEDULING_PARSERS[name]("\n".join(data))
+        if not parsed and other and name != "reservations":
+            # Something came back, and none of it is what was asked for
+            # (a message on stdout, a field list the site's Slurm rejected).
+            outcomes[name] = SchedulingSection(status="failed", note=_scheduling_note(other), lines=printed)
+            continue
+        note = None
+        if other and name != "reservations":
+            note = f"{len(other)} unreadable line{'s' if len(other) != 1 else ''}: {_scheduling_note(other)}"
+        outcomes[name] = SchedulingSection(status="ok", note=note, lines=printed)
+        rows[name] = parsed
+    return outcomes, rows
+
+
 def describe_cut(sections: dict[str, str], statuses: dict[str, int]) -> str:
     """Where a timed-out round trip stopped: the section that had started
     but not finished, or the last one that finished."""
@@ -3068,6 +3587,7 @@ def assemble_snapshot(
     *,
     skip_storage: bool = False,
     job_usage: bool = False,
+    scheduling: tuple[str, ...] = (),
     now: datetime | None = None,
     started_at: str | None = None,
     duration_ms: int | None = None,
@@ -3096,9 +3616,12 @@ def assemble_snapshot(
         # A timeout after every core section finished cleanly (typically a
         # hung filesystem stalling df/quota/lfs in the storage section, or a
         # slow scontrol show node) still yields a good snapshot; the stall is
-        # reported as a warning naming the section that was cut.
+        # reported as a warning naming the section that was cut. One that
+        # cost only scheduling queries (which run last) is theirs to report,
+        # quietly, in `scheduling`.
         if timed_out and core_complete:
-            warnings.append(f"{error} (core sections were complete; {describe_cut(sections, statuses)})")
+            if not (scheduling and only_scheduling_cut(sections, statuses, skip_storage, job_usage)):
+                warnings.append(f"{error} (core sections were complete; {describe_cut(sections, statuses)})")
         else:
             errors.append(error)
     elif not sections:
@@ -3172,6 +3695,8 @@ def assemble_snapshot(
     if job_usage and statuses.get("job_usage") == 0:
         usage = parse_job_usage(sections.get("job_usage", ""))
 
+    scheduling_outcomes, scheduling_rows = resolve_scheduling(scheduling, sections, statuses)
+
     timings = dict(local_timings or {})
     timings.update(section_timings(output))
 
@@ -3190,7 +3715,31 @@ def assemble_snapshot(
         duration_ms=duration_ms,
         timings=timings,
         job_usage=usage,
+        scheduling=scheduling_outcomes,
+        reservations=scheduling_rows.get("reservations"),  # type: ignore[arg-type]
+        finished_jobs=scheduling_rows.get("finished_jobs"),  # type: ignore[arg-type]
+        fair_share=scheduling_rows.get("fair_share"),  # type: ignore[arg-type]
+        priorities=scheduling_rows.get("priorities"),  # type: ignore[arg-type]
     )
+
+
+def only_scheduling_cut(
+    sections: dict[str, str],
+    statuses: dict[str, int],
+    skip_storage: bool,
+    job_usage: bool,
+) -> bool:
+    """Whether a round trip that ran out of time had finished everything
+    but scheduling queries: core, node details, the fallback's job details
+    if it ran, storage and job usage if asked for."""
+    expected = list(CORE_SECTIONS) + ["jobs_json", "node_details"]
+    if "jobs" in sections or "jobs" in statuses:
+        expected += ["jobs", "job_details"]
+    if not skip_storage:
+        expected.append("storage")
+    if job_usage:
+        expected.append("job_usage")
+    return all(name in statuses for name in expected)
 
 
 def _elapsed_ms(start: float, end: float) -> int:
@@ -3203,6 +3752,7 @@ def collect_snapshot(
     volumes: list[StorageVolume],
     skip_storage: bool = False,
     job_usage: bool = False,
+    scheduling: tuple[str, ...] = (),
 ) -> ClusterSnapshot:
     started_at = utc_now_iso()
     started = time.monotonic()
@@ -3224,7 +3774,11 @@ def collect_snapshot(
     remaining = max(1.0, deadline - time.monotonic())
     output, error, timed_out = run_ssh(
         config,
-        build_remote_script(volumes, config.timeout, include_storage=not skip_storage, include_job_usage=job_usage),
+        build_remote_script(
+            volumes, config.timeout, include_storage=not skip_storage, include_job_usage=job_usage,
+            # The remote clock starts once ssh has connected: a second less.
+            scheduling=scheduling, scheduling_budget=int(remaining) - 1,
+        ),
         run_timeout=remaining,
     )
     returned = time.monotonic()
@@ -3251,6 +3805,7 @@ def collect_snapshot(
         config, cluster, volumes, utc_now_iso(), output, error, timed_out,
         skip_storage=skip_storage,
         job_usage=job_usage,
+        scheduling=scheduling,
         started_at=started_at,
         duration_ms=_elapsed_ms(started, returned),
         local_timings=timings,
@@ -3315,7 +3870,8 @@ def main() -> int:
     else:
         try:
             snapshot = collect_snapshot(
-                config, cluster, volumes, skip_storage=args.skip_storage, job_usage=args.job_usage
+                config, cluster, volumes, skip_storage=args.skip_storage, job_usage=args.job_usage,
+                scheduling=args.scheduling,
             )
         except Exception as exc:  # noqa: BLE001 - last line of defence
             # A collector bug must still produce JSON: with no stdout the app

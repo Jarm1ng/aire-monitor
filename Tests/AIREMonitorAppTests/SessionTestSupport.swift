@@ -85,6 +85,7 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     private var _collectCalls: [ConnectionSettings] = []
     private var _skipStorageFlags: [Bool] = []
     private var _jobUsageFlags: [Bool] = []
+    private var _schedulingRequests: [[SchedulingQuery]] = []
     private var _completedCollections = 0
 
     private var loginResults: [Result<LoginResult, Error>] = []
@@ -124,6 +125,7 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
     /// `skipStorage` of every collector run, in order.
     var skipStorageFlags: [Bool] { locked { _skipStorageFlags } }
     var jobUsageFlags: [Bool] { locked { _jobUsageFlags } }
+    var schedulingRequests: [[SchedulingQuery]] { locked { _schedulingRequests } }
     var completedCollections: Int { locked { _completedCollections } }
     var loginCalls: [(settings: ConnectionSettings, password: String, forceReplace: Bool, renewJumpHost: Bool)] { locked { _loginCalls } }
     /// `keepLiveMasters` of each login call, in the same order.
@@ -239,11 +241,12 @@ final class FakeBackend: ClusterBackend, @unchecked Sendable {
         gates.forEach { $0.finish(.success(())) }
     }
 
-    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool) async throws -> ClusterSnapshot {
+    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool, scheduling: [SchedulingQuery]) async throws -> ClusterSnapshot {
         let gate = locked { () -> TestGate? in
             _collectCalls.append(settings)
             _skipStorageFlags.append(skipStorage)
             _jobUsageFlags.append(jobUsage)
+            _schedulingRequests.append(scheduling)
             guard holdCollections else {
                 return nil
             }
@@ -431,6 +434,7 @@ final class FakeHost: ClusterSessionHost {
     var signInConfiguration: SignInConfiguration
     var notifyWhenGPUFrees = false
     var sampleJobUsage = false
+    var schedulingDetails = false
     let notifier = RecordingNotifier()
     var persistenceProblems: [String?] = []
 

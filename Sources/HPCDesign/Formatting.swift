@@ -29,7 +29,7 @@ public func percentText(_ value: Double?) -> String {
 
 /// A storage size the collector reports in GiB (quota, lfs and df figures
 /// all use powers of 1024), labelled in binary units: "44.5 GiB", "999
-/// GiB", "1,024 GiB", "12.5 TiB". Below 10 TiB a size stays in whole GiB
+/// GiB", "1,024 GiB", "12.5 TiB", and from 1,024 TiB "4.2 PiB". Below 10 TiB a size stays in whole GiB
 /// rather than rounding to "1.0 TB": a 1,024 GiB limit printed as "1.0 TB"
 /// beside "999 GB used" and "24.9 GB free" read as 99.9 % full with 1 GB
 /// left, against the 98 % shown, and the figures no longer added up.
@@ -72,6 +72,11 @@ public func byteSizeText(_ bytes: Int64) -> String {
 private func binarySizeText(_ value: Double?, tebibytesFrom threshold: Double) -> String {
     guard let value, value.isFinite else {
         return missingValuePlaceholder
+    }
+    // From 1,024 TiB (as "%.1f" would round it) on, PiB: a scratch
+    // filesystem's free space reads "4.2 PiB", never "4270.2 TiB".
+    if abs(value) / 1024 >= 1023.95 {
+        return String(format: "%.1f PiB", value / (1024 * 1024))
     }
     if abs(value) >= threshold {
         return String(format: "%.1f TiB", value / 1024)

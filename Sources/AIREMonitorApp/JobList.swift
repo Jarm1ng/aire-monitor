@@ -28,6 +28,11 @@ struct JobListItem: Identifiable, Equatable, Sendable {
     let submitDate: Date?
     /// Running: elapsed and limit as of the snapshot.
     let walltime: JobWalltime?
+    /// A job that left the queue, as sacct recorded it ("Finished · last
+    /// 24 h"); nil for every job in the queue.
+    let finished: FinishedJob?
+    /// A queued job that cannot finish before the next maintenance window.
+    let maintenance: MaintenanceConflict?
 
     var job: Job { row.job }
     var clusterID: ClusterID { profile.id }
@@ -72,6 +77,12 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         let usage: JobUsageFigures?
         let submitted: Date?
         let workDir: String?
+        /// A finished row's word, end and exit; a queued row's maintenance
+        /// wait.
+        let finishedWord: String?
+        let finishedEnd: Date?
+        let exitText: String?
+        let maintenance: String?
     }
 
     var shown: Shown {
@@ -81,7 +92,7 @@ struct JobListItem: Identifiable, Equatable, Sendable {
             job: row.job.displayJobID,
             name: row.job.name,
             state: row.job.state,
-            tone: row.slurmState,
+            tone: stateTone,
             reason: row.job.jobState.occupiesNodes ? nil : row.job.reasonOrNodeList,
             partition: row.job.partition,
             nodes: row.nodeListText,
@@ -95,7 +106,11 @@ struct JobListItem: Identifiable, Equatable, Sendable {
             startTime: row.job.startTime,
             usage: usage,
             submitted: submitDate,
-            workDir: row.job.workDir
+            workDir: row.job.workDir,
+            finishedWord: finished?.outcome.word,
+            finishedEnd: finished?.endDate,
+            exitText: finished?.exitText,
+            maintenance: maintenance?.short()
         )
     }
 
@@ -104,12 +119,24 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         profile: ClusterProfile,
         clusterOrder: Int = 0,
         usage: JobUsageSummary? = nil,
-        collectedAt: Date? = nil
+        collectedAt: Date? = nil,
+        finished: FinishedJob? = nil,
+        maintenance: MaintenanceConflict? = nil
     ) {
         self.row = row
         self.profile = profile
         self.clusterOrder = clusterOrder
+        self.finished = finished
+        self.maintenance = finished == nil ? maintenance : nil
         let job = row.job
+        if let finished {
+            self.usage = nil
+            submitDate = nil
+            walltime = nil
+            // A finished row's time is when it ended.
+            endDate = finished.endDate
+            return
+        }
         let onNodes = row.state.occupiesNodes
         self.usage = onNodes ? usage.map(JobUsageFigures.init) : nil
         submitDate = job.submitTime.flatMap(SlurmTimestamp.parse)
@@ -137,7 +164,8 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         profile: ClusterProfile,
         clusterOrder: Int = 0,
         usage: [String: JobUsageSummary] = [:],
-        collectedAt: Date? = nil
+        collectedAt: Date? = nil,
+        maintenance: [String: MaintenanceConflict] = [:]
     ) -> [JobListItem] {
         JobRow.rows(for: jobs, profile: profile).map { row in
             JobListItem(
@@ -145,19 +173,49 @@ struct JobListItem: Identifiable, Equatable, Sendable {
                 profile: profile,
                 clusterOrder: clusterOrder,
                 usage: usage[row.job.jobId],
-                collectedAt: collectedAt
+                collectedAt: collectedAt,
+                maintenance: maintenance[row.job.jobId]
+            )
+        }
+    }
+
+    /// Rows for the user's jobs that left the queue (`FinishedJob.shown`).
+    static func finishedItems(_ records: [FinishedJob], profile: ClusterProfile, clusterOrder: Int = 0) -> [JobListItem] {
+        records.map { record in
+            JobListItem(
+                row: JobRow(job: record.asJob, profile: profile),
+                profile: profile,
+                clusterOrder: clusterOrder,
+                finished: record
             )
         }
     }
 
     var section: JobListSection.Kind {
-        JobListSection.Kind(row)
+        finished == nil ? JobListSection.Kind(row) : .finished
     }
 
     /// "Running", "Pending", "Held", "Won't start", "Completing": Slurm's
     /// state, except a held job and one that can never start
-    /// (`SlurmState(job:)`).
-    var stateWord: String { row.statusText }
+    /// (`SlurmState(job:)`); a finished row's outcome ("Timed out").
+    var stateWord: String { finished?.outcome.word ?? row.statusText }
+
+    /// The dot's tone: a finished row's outcome (`FinishedJobOutcome`).
+    var stateTone: SlurmState { finished?.outcome.tone ?? row.slurmState }
+
+    var stateHelp: String {
+        guard let finished else {
+            return row.statusHelp
+        }
+        var text = finished.outcome.help
+        if let exit = finished.exitText {
+            text += " (\(exit))"
+        }
+        if let raw = finished.stateText {
+            text += " · Slurm: \(raw)"
+        }
+        return text
+    }
 
     /// Whether the state word only repeats its section's header: "Running"
     /// under Running, "Pending" under Pending, and on a list without
@@ -182,15 +240,19 @@ struct JobListItem: Identifiable, Equatable, Sendable {
             return plainRunning
         case .pending:
             return plainPending
-        case .other:
+        case .other, .finished:
             return false
         case nil:
             return plainRunning || plainPending
         }
     }
 
-    /// Where it runs ("gpu · gpu003"), or why it waits.
+    /// Where it runs ("gpu · gpu003"), or why it waits; a queued job
+    /// that cannot finish before maintenance says so first.
     var placeText: String {
+        if let maintenance {
+            return maintenance.short()
+        }
         if row.state.occupiesNodes || row.reason == nil {
             return [row.job.partition, row.nodeListText]
                 .compactMap { $0 }
@@ -216,7 +278,18 @@ struct JobListItem: Identifiable, Equatable, Sendable {
             head += " on \(nodes)"
         }
         var parts = [head]
-        if !row.state.occupiesNodes, let reason = row.reason {
+        if let finished {
+            if let end = finished.endDate {
+                parts.append("ended " + SchedulingText.moment(end, sameDayAs: now))
+            }
+            if let exit = finished.exitText {
+                parts.append(exit)
+            }
+            return parts.joined(separator: ", ")
+        }
+        if let maintenance {
+            parts.append(maintenance.short().prefix(1).lowercased() + maintenance.short().dropFirst())
+        } else if !row.state.occupiesNodes, let reason = row.reason {
             let explanation = reason.explanation
             parts.append(explanation.prefix(1).lowercased() + explanation.dropFirst())
         }
@@ -342,6 +415,9 @@ struct JobListSection: Identifiable, Equatable {
         case running
         case pending
         case other
+        /// The user's jobs that left the queue in the last 24 h (sacct),
+        /// collapsed until opened.
+        case finished
 
         init(_ row: JobRow) {
             if row.state.occupiesNodes {
@@ -358,6 +434,7 @@ struct JobListSection: Identifiable, Equatable {
             case .running: return "Running"
             case .pending: return "Pending"
             case .other: return "Other"
+            case .finished: return "Finished · last 24 h"
             }
         }
     }
@@ -576,6 +653,7 @@ struct JobListSort: Equatable, Sendable {
             case .running: return item.endDate == nil
             case .pending: return item.submitDate == nil
             case .other: return false
+            case .finished: return item.endDate == nil
             }
         case .usage:
             return item.usage?.sortValue == nil
@@ -607,6 +685,9 @@ struct JobListSort: Equatable, Sendable {
                 return compare(lhs.submitDate ?? .distantFuture, rhs.submitDate ?? .distantFuture)
             case .other:
                 return .orderedSame
+            case .finished:
+                // The most recent end first.
+                return compare(rhs.endDate ?? .distantPast, lhs.endDate ?? .distantPast)
             }
         case .usage:
             return compare(lhs.usage?.sortValue ?? 0, rhs.usage?.sortValue ?? 0)

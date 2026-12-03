@@ -19,6 +19,10 @@ struct CapacityDashboard: View, Equatable {
     let drawsIdleHistory: Bool
     let drawsUnavailableHistory: Bool
     @ObservedObject var dashboard: ClusterDashboardState
+    /// Current and coming reservations (scheduling details), and whether
+    /// that query is not answering.
+    let reservations: [Reservation]
+    let reservationsUnavailable: Bool
     /// Show the selected node in the inspector.
     var onOpenNode: () -> Void = {}
 
@@ -29,8 +33,12 @@ struct CapacityDashboard: View, Equatable {
         session: ClusterSession,
         trendWindow: TrendWindow,
         dashboard: ClusterDashboardState,
+        reservations: [Reservation] = [],
+        reservationsUnavailable: Bool = false,
         onOpenNode: @escaping () -> Void = {}
     ) {
+        self.reservations = reservations
+        self.reservationsUnavailable = reservationsUnavailable
         self.profile = profile
         self.snapshot = snapshot
         self.fleet = fleet
@@ -49,17 +57,39 @@ struct CapacityDashboard: View, Equatable {
         lhs.profile.id == rhs.profile.id && lhs.snapshot.hasSameFigures(as: rhs.snapshot) && lhs.fleet == rhs.fleet
             && lhs.trendWindow == rhs.trendWindow && lhs.drawsIdleHistory == rhs.drawsIdleHistory
             && lhs.drawsUnavailableHistory == rhs.drawsUnavailableHistory && lhs.session === rhs.session
+            && lhs.reservations == rhs.reservations && lhs.reservationsUnavailable == rhs.reservationsUnavailable
     }
 
     var body: some View {
         let _ = RenderCounter.tick("CapacityDashboard")
         let busy = busyNodeSet(for: snapshot.jobs)
-        let cells = snapshot.nodes.map { NodeCell(node: $0, profile: profile, busyNodes: busy) }
+        let now = Date()
+        let windows = ReservationSchedule.windows(reservations, now: now)
+        let clusterNodes = Set(snapshot.nodes.map(\.node))
+        // A window over every node marks none: its line already says
+        // "all nodes", and a mark on every cell would tell nothing.
+        let held = ReservationSchedule.windowsByNode(windows.filter { !ReservationSchedule.coversAllNodes($0, clusterNodes: clusterNodes) })
+        let cells = snapshot.nodes.map { node in
+            NodeCell(
+                node: node,
+                profile: profile,
+                busyNodes: busy,
+                reservation: held[node.node].map { windows in
+                    windows.map { ReservationSchedule.line($0, now: now, clusterNodes: clusterNodes) }.joined(separator: "; ")
+                }
+            )
+        }
         let rows = PartitionStartRow.rows(profile: profile, partitions: snapshot.partitions, nodes: snapshot.nodes)
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
-                CapacityStartSection(rows: rows, totals: ClusterTotals(nodes: snapshot.nodes).text, selection: partitionSelection)
+                CapacityStartSection(
+                    rows: rows,
+                    totals: ClusterTotals(nodes: snapshot.nodes).text,
+                    reservationLines: windows.map { ReservationSchedule.line($0, now: now, clusterNodes: clusterNodes) },
+                    reservationsUnavailable: reservationsUnavailable,
+                    selection: partitionSelection
+                )
                 if !fleet.isEmpty {
                     CapacityGPUSection(fleet: fleet, session: session, window: trendWindow, drawsHistory: drawsIdleHistory)
                 }
@@ -159,10 +189,17 @@ private extension View {
 /// walltime, idle GPUs per model with a meter, idle CPU cores, usable
 /// nodes. Selecting a row filters the node map to that partition.
 struct CapacityStartSection: View {
+    /// Reservation lines shown before "and N more".
+    static let reservationLimit = 3
+
     let rows: [PartitionStartRow]
     /// The cluster as a whole: CPU, memory and GPU shares allocated and
     /// the power drawn (`ClusterTotals`).
     var totals: String? = nil
+    /// One line per current or coming reservation; or, while that query
+    /// is not answering, the quiet line in their place.
+    var reservationLines: [String] = []
+    var reservationsUnavailable = false
     @Binding var selection: String?
 
     @State private var width: CGFloat = 0
@@ -181,6 +218,22 @@ struct CapacityStartSection: View {
                     .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(AppColor.textSecondary)
                     .help("The whole cluster, from every node's figures: the share of its CPUs, memory and GPUs allocated, and the power its nodes report drawing")
+            }
+            ForEach(Array(reservationLines.prefix(Self.reservationLimit).enumerated()), id: \.offset) { _, line in
+                Label(line, systemImage: "calendar")
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help("A Slurm reservation (scontrol show reservation): jobs outside it cannot use these nodes while it runs, and none starts that would run into a maintenance window")
+            }
+            if reservationLines.count > Self.reservationLimit {
+                Text("and \(reservationLines.count - Self.reservationLimit) more")
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .help(reservationLines.dropFirst(Self.reservationLimit).joined(separator: "\n"))
+            }
+            if reservationsUnavailable {
+                SchedulingUnavailableCaption(what: "Reservations")
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: JobListColumn.spacing) {
@@ -688,6 +741,14 @@ struct NodeCellView: View, Equatable {
                 }
             }
             .overlay {
+                // Held by a current or coming reservation.
+                if cell.reservation != nil {
+                    ReservationCornerMark()
+                        .fill(AppColor.textPrimary)
+                        .clipShape(shape)
+                }
+            }
+            .overlay {
                 // The unknown cell's dashed outline is its mark: 3:1 or
                 // better on the surface.
                 shape.strokeBorder(
@@ -788,6 +849,7 @@ struct NodeMapLegend: View {
         let counts = Dictionary(grouping: cells, by: \.state).mapValues(\.count)
         let shown = NodeCellState.allCases.filter { $0 != .unknown || (counts[$0] ?? 0) > 0 }
         let mine = cells.filter(\.hasMyJob).count
+        let reserved = cells.filter { $0.reservation != nil }.count
         OverviewFlowLegend {
             ForEach(shown, id: \.self) { state in
                 HStack(spacing: Spacing.tight) {
@@ -810,13 +872,24 @@ struct NodeMapLegend: View {
                 }
                 .help("Nodes where one of your jobs runs")
             }
+            if reserved > 0 {
+                HStack(spacing: Spacing.tight) {
+                    ReservationCornerMark()
+                        .fill(AppColor.textSecondary)
+                        .frame(width: 10, height: 10)
+                        .overlay(RoundedRectangle(cornerRadius: Radius.cell, style: .continuous).strokeBorder(AppColor.textSecondary, lineWidth: 1))
+                    Text("Reserved \(groupedNumber(reserved))")
+                        .fixedSize()
+                }
+                .help("Nodes a current or coming reservation holds (a window over every node marks none: its line says so)")
+            }
         }
         .font(AppFont.caption)
         .foregroundStyle(AppColor.textSecondary)
         // Read once: the sample cells say nothing, the counts are the value.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Node map legend")
-        .accessibilityValue(Self.spokenValue(counts: counts, shown: shown, mine: mine))
+        .accessibilityValue(Self.spokenValue(counts: counts, shown: shown, mine: mine) + (reserved > 0 ? ", \(pluralized(reserved, "node")) reserved" : ""))
     }
 
     nonisolated static func spokenValue(counts: [NodeCellState: Int], shown: [NodeCellState], mine: Int) -> String {

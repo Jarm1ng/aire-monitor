@@ -91,13 +91,25 @@ struct JobInspector: View {
 
     var body: some View {
         let jobs = session.snapshot?.jobs ?? []
+        let details = session.scheduling
+        let finished = details.finishedJobs.rows ?? []
         Group {
-            if let jobID, let resolved = resolve(jobID, in: jobs) {
+            if let jobID, let resolved = resolve(jobID, in: jobs, finished: finished) {
+                let now = Date()
                 JobInspectorContent(
                     profile: session.profile,
                     job: resolved.job,
                     isGone: resolved.isGone,
                     lastSeen: resolved.isGone ? dashboard.selectedJobSighting?.at : nil,
+                    finalRecord: resolved.isGone ? finished.first { $0.jobId == resolved.job.jobId } : nil,
+                    priority: resolved.isGone ? nil : details.priority(of: resolved.job),
+                    priorityAnsweredAt: details.priorities.answeredAt,
+                    maintenance: resolved.isGone ? nil : MaintenanceConflict.conflicts(
+                        jobs: [resolved.job],
+                        windows: ReservationSchedule.windows(details.reservations.rows ?? [], now: now),
+                        nodes: session.snapshot?.nodes ?? [],
+                        now: now
+                    )[resolved.job.jobId],
                     runningSiblings: JobsDashboard.runningSiblings(of: resolved.job, in: jobs),
                     usage: session.jobUsage[resolved.job.jobId],
                     usageSeries: session.jobUsageHistory.series(for: resolved.job.jobId),
@@ -116,13 +128,17 @@ struct JobInspector: View {
         }
     }
 
-    /// The live job, or the copy last seen before it left the queue.
-    private func resolve(_ id: String, in jobs: [Job]) -> (job: Job, isGone: Bool)? {
+    /// The live job, the copy last seen before it left the queue, or the
+    /// record of one that ended (the Finished section).
+    private func resolve(_ id: String, in jobs: [Job], finished: [FinishedJob]) -> (job: Job, isGone: Bool)? {
         if let live = jobs.first(where: { $0.jobId == id }) {
             return (live, false)
         }
         if let sighting = dashboard.selectedJobSighting, sighting.job.jobId == id {
             return (sighting.job, true)
+        }
+        if let record = finished.first(where: { $0.jobId == id }) {
+            return (record.asJob, true)
         }
         return nil
     }
@@ -147,6 +163,13 @@ struct JobInspectorContent: View {
     let job: Job
     var isGone = false
     var lastSeen: Date?
+    /// The job's record from Slurm's accounting once it left the queue.
+    var finalRecord: FinishedJob?
+    /// A queued job's priority and its parts (sprio), when known.
+    var priority: JobPriority?
+    var priorityAnsweredAt: Date?
+    /// A queued job that cannot finish before the next maintenance window.
+    var maintenance: MaintenanceConflict?
     var runningSiblings: [Job] = []
     var usage: JobUsageSummary?
     var usageSeries: [JobUsagePoint] = []
@@ -163,7 +186,9 @@ struct JobInspectorContent: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                 header(row)
-                if isGone {
+                if let finalRecord {
+                    FinalRecordNote(record: finalRecord)
+                } else if isGone {
                     goneNote
                 }
                 actionsSection
@@ -175,10 +200,24 @@ struct JobInspectorContent: View {
                 }
                 // Rows with no value are left out, and a section left with
                 // none goes too; the timeline keeps its rows.
+                let breakdown = row.state.isPending ? priority.flatMap(PriorityBreakdown.init) : nil
+                // sprio's figure replaces squeue's when the parts are known.
                 let schedulingFields = JobSchedulingText.fields(for: job, isPending: row.state.isPending)
-                if !schedulingFields.isEmpty {
+                    .filter { breakdown == nil || $0.label != "Priority" }
+                if !schedulingFields.isEmpty || breakdown != nil || maintenance != nil {
                     Divider()
                     InspectorSection("Scheduling") {
+                        if let maintenance {
+                            Label(maintenance.sentence(limit: job.timeLimit), systemImage: "wrench.and.screwdriver")
+                                .font(AppFont.caption)
+                                .legibleForeground(StatusTone.warning.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let breakdown {
+                            InspectorRow(label: "Priority") {
+                                PriorityBreakdownView(breakdown: breakdown, answeredAt: priorityAnsweredAt)
+                            }
+                        }
                         ForEach(schedulingFields) { field in
                             InspectorRow(label: field.label, value: field.value, help: field.help, monospaced: field.monospaced)
                         }
@@ -234,12 +273,17 @@ struct JobInspectorContent: View {
                     .font(AppFont.supporting)
                     .lineLimit(1)
             }
-            StatusDotLabel(
-                text: isGone ? "Gone" : row.statusText,
-                color: isGone ? AppColor.unavailable : row.statusColor,
-                isHollow: !isGone && row.statusIsHollow
-            )
-            .help(isGone ? "No longer in the queue; last state \(job.state)" : row.statusHelp)
+            if let finalRecord {
+                StatusDotLabel(text: finalRecord.outcome.word, color: finalRecord.outcome.tone.color)
+                    .help(finalRecord.outcome.help)
+            } else {
+                StatusDotLabel(
+                    text: isGone ? "Gone" : row.statusText,
+                    color: isGone ? AppColor.unavailable : row.statusColor,
+                    isHollow: !isGone && row.statusIsHollow
+                )
+                .help(isGone ? "No longer in the queue; last state \(job.state)" : row.statusHelp)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -337,7 +381,9 @@ struct JobInspectorContent: View {
             Label(cancelStatus == .cancelling ? "Cancelling…" : wording.actionTitle + "…", systemImage: "xmark.octagon")
         }
         .tint(.red)
-        .disabled(!actions.canCancel(job))
+        // A job that left the queue (its last sighting, or a finished
+        // record) has nothing to cancel, whatever the actions say.
+        .disabled(isGone || !actions.canCancel(job))
         .help(isGone ? "This job is no longer in the queue" : wording.help)
         .accessibilityHint(wording.accessibilityHint)
     }
