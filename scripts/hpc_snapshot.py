@@ -207,6 +207,28 @@ class Job:
     # Pending remainder only: how many tasks array_pending_tasks stands for
     # (None when it could not be counted).
     pending_task_count: int | None = None
+    # How Slurm schedules the job, from the same record (squeue --json; the
+    # pipe fallback's scontrol show job). None wherever Slurm did not say.
+    account: str | None = None
+    qos: str | None = None
+    priority: int | None = None
+    dependency: str | None = None
+    eligible_time: str | None = None
+    # The job's constraint (--constraint), e.g. 'h200&nvlink'.
+    features: str | None = None
+    reservation: str | None = None
+    requeue: bool | None = None
+    restart_count: int | None = None
+    # A pending job: the nodes the scheduler plans to start it on.
+    scheduled_nodes: str | None = None
+    # Memory asked for per node or per CPU (one of them), in MB.
+    memory_per_node_mb: int | None = None
+    memory_per_cpu_mb: int | None = None
+    cpus_per_task: int | None = None
+    # squeue --json only: the state's flags after its base state
+    # ('REQUEUED', 'RESV_DEL_HOLD'), and Slurm's own description of it.
+    state_flags: list[str] | None = None
+    state_description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1075,6 +1097,19 @@ def parse_jobs(output: str, details_output: str = "", rejects: list[str] | None 
                 array_pending_tasks=identity.array_pending_tasks,
                 array_throttle=identity.array_throttle,
                 pending_task_count=identity.pending_task_count,
+                account=clean_optional(details.get("Account")),
+                qos=clean_optional(details.get("QOS")),
+                priority=parse_int(details.get("Priority", "")),
+                dependency=clean_optional(details.get("Dependency")),
+                eligible_time=clean_optional(details.get("EligibleTime")),
+                features=clean_optional(details.get("Features")),
+                reservation=clean_optional(details.get("Reservation")),
+                requeue=parse_flag(details.get("Requeue")),
+                restart_count=parse_int(details.get("Restarts", "")),
+                scheduled_nodes=clean_optional(details.get("SchedNodeList")),
+                memory_per_node_mb=parse_memory_mb(details.get("MinMemoryNode")),
+                memory_per_cpu_mb=parse_memory_mb(details.get("MinMemoryCPU")),
+                cpus_per_task=parse_int(details.get("CPUs/Task", "")),
             )
         )
     return jobs
@@ -1203,6 +1238,43 @@ def _epoch_to_local_iso(epoch: int | None) -> str | None:
 def _json_str(value: object) -> str | None:
     if isinstance(value, str):
         return clean_optional(value)
+    return None
+
+
+def _json_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _json_state_flags(value: object) -> list[str] | None:
+    """job_state's entries after the base state: ['PENDING', 'REQUEUED'] ->
+    ['REQUEUED']; None when there are none."""
+    if not isinstance(value, list):
+        return None
+    flags = [flag for flag in value[1:] if isinstance(flag, str) and flag.strip()]
+    return flags or None
+
+
+MEMORY_RE = re.compile(r"^(\d+(?:\.\d+)?)([KMGTP]?)$", re.IGNORECASE)
+MEMORY_FACTORS_MB = {"": 1, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2, "P": 1024**3}
+
+
+def parse_memory_mb(value: str | None) -> int | None:
+    """scontrol's memory ('180G', '4000M', '2T'; MB without a suffix) in MB;
+    None for anything else or zero."""
+    match = MEMORY_RE.match((value or "").strip())
+    if not match:
+        return None
+    megabytes = int(round(float(match.group(1)) * MEMORY_FACTORS_MB[match.group(2).upper()]))
+    return megabytes if megabytes > 0 else None
+
+
+def parse_flag(value: str | None) -> bool | None:
+    """scontrol's 1 / 0 flags (Requeue=1)."""
+    text = (value or "").strip()
+    if text == "1":
+        return True
+    if text == "0":
+        return False
     return None
 
 
@@ -1337,6 +1409,21 @@ def parse_jobs_json_checked(
                     array_pending_tasks=identity.array_pending_tasks,
                     array_throttle=identity.array_throttle,
                     pending_task_count=identity.pending_task_count,
+                    account=_json_str(item.get("account")),
+                    qos=_json_str(item.get("qos")),
+                    priority=_json_number(item.get("priority")),
+                    dependency=_json_str(item.get("dependency")),
+                    eligible_time=_epoch_to_local_iso(_json_number(item.get("eligible_time"))),
+                    features=_json_str(item.get("features")),
+                    reservation=_json_str(item.get("resv_name")),
+                    requeue=_json_bool(item.get("requeue")),
+                    restart_count=_json_number(item.get("restart_cnt")),
+                    scheduled_nodes=_json_str(item.get("scheduled_nodes")),
+                    memory_per_node_mb=_json_number(item.get("memory_per_node")) or None,
+                    memory_per_cpu_mb=_json_number(item.get("memory_per_cpu")) or None,
+                    cpus_per_task=_json_number(item.get("cpus_per_task")),
+                    state_flags=_json_state_flags(item.get("job_state")),
+                    state_description=_json_str(item.get("state_description")),
                 )
             )
     except (TypeError, ValueError, AttributeError):

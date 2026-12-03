@@ -125,6 +125,20 @@ def _job_record(**overrides):
         "tres_per_node": "gres/gpu:nvidia_h200:1",
         "tres_req_str": "cpu=12,mem=180G,node=1,billing=12,gres/gpu=1",
         "user_name": USER,
+        # Scheduling fields (read since the toolbar round's PR 7).
+        "qos": "normal",
+        "priority": _num(5000),
+        "dependency": "",
+        "eligible_time": _num(NOW_EPOCH - 86400),
+        "features": "",
+        "resv_name": "",
+        "requeue": False,
+        "restart_cnt": 0,
+        "scheduled_nodes": "",
+        "memory_per_node": _num(184320),
+        "memory_per_cpu": _num(0, is_set=False),
+        "cpus_per_task": _num(12),
+        "state_description": "",
     }
     record.update(overrides)
     return record
@@ -154,6 +168,8 @@ CANNED_JOBS = [
         standard_output=f"/users/{USER}/runs/logs/train-h200_40188.out",
         standard_error=f"/users/{USER}/runs/logs/train-h200_40188.err",
         tres_alloc_str="cpu=12,mem=180G,node=1,billing=12,gres/gpu=1,gres/gpu:nvidia_h200=1",
+        priority=_num(8200), requeue=True, restart_cnt=1, resv_name="gpu-course",
+        eligible_time=_num(NOW_EPOCH - 4 * 3600),
     ),
     # Two running tasks of array 35796 (their own job ids are 35797/35798).
     _job_record(
@@ -179,6 +195,7 @@ CANNED_JOBS = [
         job_id=35796, name="sweep", array_job_id=_num(35796),
         array_task_id=_num(0, is_set=False), array_max_tasks=_num(4),
         array_task_string="3-58%4", state_reason="JobArrayTaskLimit",
+        priority=_num(7100), features="h200", scheduled_nodes="calder-h200-04",
         command=f"/users/{USER}/runs/sweep.sh",
         standard_output=f"/users/{USER}/runs/logs/sweep_35796_4294967294.out",
     ),
@@ -186,6 +203,8 @@ CANNED_JOBS = [
     _job_record(
         job_id=9918, name="c3-c09-dump", state_reason="JobHeldUser", time_limit=_num(720),
         tres_req_str="cpu=8,mem=64G,node=1,billing=8,gres/gpu=1",
+        priority=_num(0), dependency="afterok:9917(unfulfilled)",
+        memory_per_node=_num(0, is_set=False), memory_per_cpu=_num(8192), cpus_per_task=_num(8),
     ),
     # Someone else's job: older Slurm ignores -u with --json, so the
     # collector filters on user_name itself.
@@ -227,19 +246,28 @@ CANNED_JOB_DETAILS = "\n".join([
     "AllocTRES=cpu=12,mem=180G,node=1,billing=12,gres/gpu=1,gres/gpu:nvidia_h200=1 "
     f"Command=/users/{USER}/runs/train.sh --lr=0.1 WorkDir=/users/{USER}/runs "
     f"StdErr=/users/{USER}/runs/logs/train-h200_40188.err StdOut=/users/{USER}/runs/logs/train-h200_40188.out "
-    "TresPerNode=gres/gpu:nvidia_h200:1",
+    "TresPerNode=gres/gpu:nvidia_h200:1 Account=arc-users QOS=normal Priority=8200 Requeue=1 Restarts=1 "
+    "Reservation=gpu-course Dependency=(null) Features=(null) SchedNodeList=(null) MinMemoryNode=180G CPUs/Task=12",
     f"JobId=35797 ArrayJobId=35796 ArrayTaskId=1 ArrayTaskThrottle=4 JobName=sweep UserId={USER}(1234) "
     "JobState=RUNNING NodeList=calder-h200-03 NumCPUs=12 ReqTRES=cpu=12,mem=180G,node=1,billing=12,gres/gpu=1 "
-    f"Command=/users/{USER}/runs/sweep.sh WorkDir=/users/{USER}/runs TresPerNode=gres/gpu:nvidia_h200:1",
+    f"Command=/users/{USER}/runs/sweep.sh WorkDir=/users/{USER}/runs TresPerNode=gres/gpu:nvidia_h200:1 "
+    "Account=arc-users QOS=normal Priority=5000 Requeue=0 Restarts=0 Reservation=(null) Dependency=(null) "
+    "Features=(null) MinMemoryNode=180G CPUs/Task=12",
     f"JobId=35798 ArrayJobId=35796 ArrayTaskId=2 ArrayTaskThrottle=4 JobName=sweep UserId={USER}(1234) "
     "JobState=RUNNING NodeList=calder-h200-03 NumCPUs=12 ReqTRES=cpu=12,mem=180G,node=1,billing=12,gres/gpu=1 "
-    f"Command=/users/{USER}/runs/sweep.sh WorkDir=/users/{USER}/runs TresPerNode=gres/gpu:nvidia_h200:1",
+    f"Command=/users/{USER}/runs/sweep.sh WorkDir=/users/{USER}/runs TresPerNode=gres/gpu:nvidia_h200:1 "
+    "Account=arc-users QOS=normal Priority=5000 Requeue=0 Restarts=0 Reservation=(null) Dependency=(null) "
+    "Features=(null) MinMemoryNode=180G CPUs/Task=12",
     f"JobId=35796 ArrayJobId=35796 ArrayTaskId=3-58%4 ArrayTaskThrottle=4 JobName=sweep UserId={USER}(1234) "
     "JobState=PENDING Reason=JobArrayTaskLimit NumCPUs=12 ReqTRES=cpu=12,mem=180G,node=1,billing=12,gres/gpu=1 "
     f"Command=/users/{USER}/runs/sweep.sh WorkDir=/users/{USER}/runs "
-    f"StdOut=/users/{USER}/runs/logs/sweep_35796_4294967294.out TresPerNode=gres/gpu:nvidia_h200:1",
+    f"StdOut=/users/{USER}/runs/logs/sweep_35796_4294967294.out TresPerNode=gres/gpu:nvidia_h200:1 "
+    "Account=arc-users QOS=normal Priority=7100 Requeue=0 Restarts=0 Reservation=(null) Dependency=(null) "
+    "Features=h200 SchedNodeList=calder-h200-04 MinMemoryNode=180G CPUs/Task=12",
     f"JobId=9918 JobName=c3-c09-dump UserId={USER}(1234) JobState=PENDING Reason=JobHeldUser NumCPUs=8 "
-    f"ReqTRES=cpu=8,mem=64G,node=1,billing=8,gres/gpu=1 WorkDir=/users/{USER}/runs TresPerNode=gres/gpu:nvidia_h200:1",
+    f"ReqTRES=cpu=8,mem=64G,node=1,billing=8,gres/gpu=1 WorkDir=/users/{USER}/runs TresPerNode=gres/gpu:nvidia_h200:1 "
+    "Account=arc-users QOS=normal Priority=0 Requeue=0 Restarts=0 Reservation=(null) "
+    "Dependency=afterok:9917(unfulfilled) Features=(null) MinMemoryCPU=8G CPUs/Task=8",
 ])
 
 CANNED_PARTITIONS = "\n".join([
@@ -530,6 +558,20 @@ class KeyValueTests(unittest.TestCase):
         self.assertEqual(details["calder-h200-02"]["AllocTRES"], "")
 
 
+class SchedulingValueTests(unittest.TestCase):
+    def test_memory(self):
+        self.assertEqual(hs.parse_memory_mb("180G"), 184320)
+        self.assertEqual(hs.parse_memory_mb("4000M"), 4000)
+        self.assertEqual(hs.parse_memory_mb("2T"), 2 * 1024 * 1024)
+        self.assertEqual(hs.parse_memory_mb("512"), 512)
+        self.assertEqual(hs.parse_memory_mb("1.5g"), 1536)
+        for value in ("", "0", "0G", "(null)", "N/A", "lots", None):
+            self.assertIsNone(hs.parse_memory_mb(value), value)
+
+    def test_flag(self):
+        self.assertEqual((hs.parse_flag("1"), hs.parse_flag("0"), hs.parse_flag(""), hs.parse_flag("yes")), (True, False, None, None))
+
+
 class SizeAndCountTests(unittest.TestCase):
     def test_sizes(self):
         self.assertEqual(hs.parse_size_to_gb("12.5G*"), 12.5)
@@ -688,6 +730,44 @@ class JobsJSONTests(unittest.TestCase):
     def test_ids_and_user_filter(self):
         self.assertEqual(sorted(self.jobs()), ["35796", "35796_1", "35796_2", "40188", "9918"])
 
+    def test_scheduling_fields(self):
+        jobs = self.jobs()
+        running = jobs["40188"]
+        self.assertEqual((running.account, running.qos, running.priority, running.reservation), ("arc-users", "normal", 8200, "gpu-course"))
+        self.assertEqual((running.requeue, running.restart_count, running.cpus_per_task), (True, 1, 12))
+        self.assertEqual((running.memory_per_node_mb, running.memory_per_cpu_mb), (184320, None))
+        remainder = jobs["35796"]
+        self.assertEqual((remainder.features, remainder.scheduled_nodes, remainder.priority), ("h200", "calder-h200-04", 7100))
+        held = jobs["9918"]
+        # A held job's priority is 0, which is a figure, not "unknown".
+        self.assertEqual((held.priority, held.dependency), (0, "afterok:9917(unfulfilled)"))
+        self.assertEqual((held.memory_per_node_mb, held.memory_per_cpu_mb, held.cpus_per_task), (None, 8192, 8))
+        # Empty strings are "not set".
+        self.assertIsNone(running.dependency)
+        self.assertIsNone(running.features)
+        self.assertIsNone(running.state_flags)
+
+    def test_state_flags_and_description(self):
+        record = _job_record(job_id=777, job_state=["PENDING", "REQUEUED", "RESV_DEL_HOLD"],
+                             state_description="Requeued after a node failure")
+        jobs = hs.parse_jobs_json(json.dumps({"jobs": [record]}), now=FIXTURE_NOW, user=USER)
+        self.assertEqual(jobs[0].state, "PENDING")
+        self.assertEqual(jobs[0].state_flags, ["REQUEUED", "RESV_DEL_HOLD"])
+        self.assertEqual(jobs[0].state_description, "Requeued after a node failure")
+
+    def test_older_records_without_scheduling_fields(self):
+        record = _job_record(job_id=778)
+        for key in ("qos", "priority", "dependency", "eligible_time", "features", "resv_name", "requeue",
+                    "restart_cnt", "scheduled_nodes", "memory_per_node", "memory_per_cpu", "cpus_per_task",
+                    "state_description"):
+            record.pop(key)
+        record.pop("account")
+        job = hs.parse_jobs_json(json.dumps({"jobs": [record]}), now=FIXTURE_NOW, user=USER)[0]
+        for name in ("account", "qos", "priority", "dependency", "eligible_time", "features", "reservation",
+                     "requeue", "restart_count", "scheduled_nodes", "memory_per_node_mb", "memory_per_cpu_mb",
+                     "cpus_per_task", "state_flags", "state_description"):
+            self.assertIsNone(getattr(job, name), name)
+
     def test_without_user_filter_everything_is_kept(self):
         jobs = hs.parse_jobs_json(CANNED_JOBS_JSON, now=FIXTURE_NOW)
         self.assertIn("41000", {job.job_id for job in jobs})
@@ -793,7 +873,10 @@ class JobsPipeTests(unittest.TestCase):
             with self.subTest(job_id=job_id):
                 left, right = pipe[job_id], json_jobs[job_id]
                 for name in ("state", "time_limit", "reason_or_node_list", "array_job_id",
-                             "array_pending_tasks", "array_throttle", "pending_task_count", "req_tres"):
+                             "array_pending_tasks", "array_throttle", "pending_task_count", "req_tres",
+                             "account", "qos", "priority", "dependency", "features", "reservation", "requeue",
+                             "restart_count", "scheduled_nodes", "memory_per_node_mb", "memory_per_cpu_mb",
+                             "cpus_per_task"):
                     self.assertEqual(getattr(left, name), getattr(right, name), name)
 
     def test_rejected_lines(self):
@@ -1198,8 +1281,15 @@ class AssembleTests(unittest.TestCase):
                                     "errors", "warnings", "storage_skipped", "started_at", "duration_ms", "timings",
                                     "job_usage"])
         job_keys = list(payload["jobs"][0])
-        self.assertEqual(job_keys[-4:], ["array_job_id", "array_pending_tasks", "array_throttle",
-                                         "pending_task_count"])
+        start = job_keys.index("array_job_id")
+        self.assertEqual(job_keys[start:start + 4], ["array_job_id", "array_pending_tasks", "array_throttle",
+                                                     "pending_task_count"])
+        # The scheduling fields come last: optional for every consumer.
+        self.assertEqual(job_keys[start + 4:], [
+            "account", "qos", "priority", "dependency", "eligible_time", "features", "reservation", "requeue",
+            "restart_count", "scheduled_nodes", "memory_per_node_mb", "memory_per_cpu_mb", "cpus_per_task",
+            "state_flags", "state_description",
+        ])
 
     def test_fallback_jobs_warn(self):
         snapshot = assemble(round_trip_output(jobs_json_status=1, pipe_jobs=CANNED_JOBS_PIPE))
