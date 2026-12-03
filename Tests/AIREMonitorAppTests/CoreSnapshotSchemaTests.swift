@@ -126,6 +126,54 @@ struct CoreSnapshotSchemaTests {
         #expect(decoded.warnings.isEmpty)
     }
 
+    @Test("A snapshot from before the scheduling and hardware details decodes; odd details are nil")
+    func detailsAreOptional() throws {
+        // As collectors before these fields wrote it: every detail nil.
+        let old = try snapshot("""
+        {"schema_version": 1, "collected_at": "x",
+         "jobs": [{"job_id": "1", "state": "PENDING"}],
+         "partitions": [{"partition": "gpu", "time_limit": "2-00:00:00"}],
+         "nodes": [{"node": "gpu001", "partitions": ["gpu"], "state": "drain", "reason": "maintenance"}],
+         "storage": [{"label": "Home", "source": "quota", "used_gb": 10}]}
+        """)
+        let job = try #require(old.jobs.first)
+        #expect(job.account == nil && job.qos == nil && job.priority == nil && job.dependency == nil)
+        #expect(job.eligibleTime == nil && job.features == nil && job.reservation == nil && job.requeue == nil)
+        #expect(job.restartCount == nil && job.scheduledNodes == nil && job.cpusPerTask == nil)
+        #expect(job.memoryPerNodeMB == nil && job.memoryPerCPUMB == nil)
+        #expect(job.stateFlags == nil && job.stateDescription == nil)
+        let partition = try #require(old.partitions.first)
+        #expect(partition.timeLimit == "2-00:00:00")
+        #expect(partition.defaultTime == nil && partition.jobSize == nil)
+        let node = try #require(old.nodes.first)
+        #expect(node.stateLong == nil && node.reasonUser == nil && node.reasonTime == nil)
+        #expect(node.bootTime == nil && node.lastBusyTime == nil && node.activeFeatures == nil)
+        #expect(node.sockets == nil && node.coresPerSocket == nil && node.threadsPerCore == nil)
+        #expect(node.realMemoryMB == nil && node.tmpDiskMB == nil)
+        #expect(node.gpuTotalByModel == nil && node.gpuAllocatedByModel == nil)
+        let home = try #require(old.storage?.first)
+        #expect(home.grace == nil && home.filesystemSizeGB == nil)
+        #expect(home.filesystemAvailableGB == nil && home.filesystemUsedPercent == nil)
+        #expect(old.warnings.isEmpty)
+
+        // A detail of the wrong type is nil, and the rest of its row stays.
+        let odd = try snapshot("""
+        {"collected_at": "x",
+         "jobs": [{"job_id": "2", "priority": "high", "requeue": "yes", "state_flags": "REQUEUED", "qos": "normal"}],
+         "nodes": [{"node": "gpu002", "sockets": "two", "gpu_total_by_model": [8], "state_long": "MIXED"}],
+         "storage": [{"label": "Scratch", "source": "lfs quota", "grace": 6, "filesystem_used_percent": "full"}]}
+        """)
+        let oddJob = try #require(odd.jobs.first)
+        #expect(oddJob.priority == nil && oddJob.requeue == nil && oddJob.stateFlags == nil)
+        #expect(oddJob.qos == "normal")
+        let oddNode = try #require(odd.nodes.first)
+        #expect(oddNode.sockets == nil && oddNode.gpuTotalByModel == nil)
+        #expect(oddNode.stateLong == "MIXED")
+        let scratch = try #require(odd.storage?.first)
+        #expect(scratch.grace == nil && scratch.filesystemUsedPercent == nil)
+        #expect(scratch.label == "Scratch")
+    }
+
     @Test("The fixture snapshots survive an encode/decode round trip", arguments: [ClusterID.aire, .calder])
     func roundTrip(id: ClusterID) throws {
         // The app re-encodes snapshots into latest_snapshot.json, which the
