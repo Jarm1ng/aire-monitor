@@ -115,19 +115,16 @@ enum SessionAge {
     /// taking every SSH session over it along.
     static let renewSuggestedAfter: TimeInterval = 11 * 3600
 
+    /// How long a session has been up, in the app's one duration wording
+    /// ("45 min", "10 h 12 min", "2 days 2 h"), to the minute.
     static func text(_ interval: TimeInterval) -> String {
         let minutes = Int(max(interval, 0) / 60)
         if minutes < 1 {
             return "under a minute"
         }
-        let hours = minutes / 60
-        if hours == 0 {
-            return "\(minutes) min"
-        }
-        if hours >= 48 {
-            return "\(hours / 24) d \(hours % 24) h"
-        }
-        return minutes % 60 == 0 ? "\(hours) h" : "\(hours) h \(minutes % 60) min"
+        let days = minutes / 1440
+        // Beside days, the minutes say nothing.
+        return slurmDurationText(seconds: days > 0 ? (minutes / 60) * 3600 : minutes * 60)
     }
 
     /// "4:12" style clock for compact places (menu bar rows).

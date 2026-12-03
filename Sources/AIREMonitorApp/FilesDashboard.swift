@@ -987,38 +987,30 @@ struct FilesDashboard: View {
 /// Formatting is main-actor-only so the shared formatters need no locking.
 @MainActor
 enum FileDisplay {
-    private static let byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
-
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter
-    }()
-
     static func sizeText(_ entry: RemoteFileEntry) -> String {
         guard entry.kind != .directory, let size = entry.size, size >= 0 else {
             return missingValuePlaceholder
         }
-        return byteFormatter.string(fromByteCount: size)
+        return byteSizeText(size)
     }
 
-    static func modifiedText(_ date: Date?) -> String {
+    /// The app's relative wording ("10 min ago", "2 h ago", "3 d ago")
+    /// for the last month, then the date ("12 Mar 2025"). A file written
+    /// moments ago on a login node whose clock runs a little ahead is "just
+    /// now"; a larger future offset is real information and stays visible
+    /// ("in 2 h").
+    nonisolated static func modifiedText(_ date: Date?, now: Date = Date()) -> String {
         guard let date else {
             return missingValuePlaceholder
         }
-        let now = Date()
-        // A file written moments ago on a login node whose clock runs a
-        // little ahead would read "in 0 sec"; small skews are "just now".
-        // A large future offset is real information and stays visible.
         let age = now.timeIntervalSince(date)
-        if age < 5 && age > -300 {
-            return "just now"
+        if age < 0 {
+            return age > -300 ? "just now" : SlurmTimestamp.distanceText(to: date, now: now)
         }
-        return relativeFormatter.localizedString(for: date, relativeTo: now)
+        if age < 30 * 86_400 {
+            return SlurmTimestamp.ageText(from: date, now: now, minutesOnly: true)
+        }
+        return date.formatted(.dateTime.day().month(.abbreviated).year())
     }
 
     static func modifiedTooltip(_ date: Date?) -> String {
@@ -1028,21 +1020,20 @@ enum FileDisplay {
         return date.formatted(date: .abbreviated, time: .standard)
     }
 
-    /// "just now" for the first minute, then "2 min. ago".
-    static func relativeText(_ date: Date, now: Date) -> String {
-        if now.timeIntervalSince(date) < 60 {
-            return "just now"
-        }
-        return relativeFormatter.localizedString(for: date, relativeTo: now)
+    /// "just now" for the first minute, then "2 min ago": the app's one
+    /// wording, redrawn every 30 s.
+    nonisolated static func relativeText(_ date: Date, now: Date) -> String {
+        SlurmTimestamp.ageText(from: date, now: now, minutesOnly: true)
     }
 
+    /// Bytes in the storage figures' binary units (`byteSizeText`).
     static func byteText(_ bytes: Int64) -> String {
-        byteFormatter.string(fromByteCount: bytes)
+        byteSizeText(bytes)
     }
 
-    /// "12.3 MB/s".
+    /// "12.3 MiB/s".
     static func rateText(_ bytesPerSecond: Double) -> String {
-        byteFormatter.string(fromByteCount: Int64(bytesPerSecond.rounded())) + "/s"
+        byteSizeText(Int64(bytesPerSecond.rounded())) + "/s"
     }
 }
 

@@ -44,6 +44,31 @@ public func formatMemoryGB(_ value: Double?) -> String {
     binarySizeText(value, tebibytesFrom: 1024)
 }
 
+/// A size in bytes (a file, a folder total, a transfer) in the binary
+/// units of every storage figure, so a file and the quota it counts
+/// against read alike: "512 B", "1.0 KiB", "18.7 MiB", "312 MiB",
+/// "3.2 GiB". One decimal below 100 of a unit, none from 100.
+public func byteSizeText(_ bytes: Int64) -> String {
+    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]
+    guard bytes >= 1024 else {
+        return "\(groupedNumber(Int(max(bytes, 0)))) B"
+    }
+    var value = Double(bytes)
+    var index = 0
+    while index < units.count - 1, value >= 1024 {
+        value /= 1024
+        index += 1
+    }
+    guard value >= 99.95 else {
+        return String(format: "%.1f %@", value, units[index])
+    }
+    let whole = Int(value.rounded())
+    if whole >= 1024, index < units.count - 1 {
+        return String(format: "%.1f %@", value / 1024, units[index + 1])
+    }
+    return "\(groupedNumber(whole)) \(units[index])"
+}
+
 private func binarySizeText(_ value: Double?, tebibytesFrom threshold: Double) -> String {
     guard let value, value.isFinite else {
         return missingValuePlaceholder

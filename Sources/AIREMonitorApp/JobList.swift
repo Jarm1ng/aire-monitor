@@ -698,22 +698,9 @@ enum JobListFormat {
     }
 
     /// A compact duration for rows and figures: "45 s", "37 min",
-    /// "23 h 21" (hours and minutes), "1 day 4 h", "3 days".
+    /// "23 h 21" (hours and minutes), "1 day 4 h", "3 days" — the app's
+    /// one duration wording in its compact form.
     static func duration(seconds total: Int) -> String {
-        let total = max(total, 0)
-        if total < 60 {
-            return "\(total) s"
-        }
-        let days = total / 86_400
-        let hours = total % 86_400 / 3600
-        let minutes = total % 3600 / 60
-        if days > 0 {
-            let dayText = days == 1 ? "1 day" : "\(days) days"
-            return hours > 0 ? "\(dayText) \(hours) h" : dayText
-        }
-        if hours > 0 {
-            return minutes > 0 ? String(format: "%d h %02d", hours, minutes) : "\(hours) h"
-        }
-        return "\(minutes) min"
+        slurmDurationText(seconds: total, compact: true)
     }
 }

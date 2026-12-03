@@ -462,7 +462,8 @@ struct SessionContinuityTests {
         #expect(SessionAge.text(45 * 60) == "45 min")
         #expect(SessionAge.text(3 * 3600) == "3 h")
         #expect(SessionAge.text(10 * 3600 + 12 * 60) == "10 h 12 min")
-        #expect(SessionAge.text(50 * 3600) == "2 d 2 h")
+        #expect(SessionAge.text(50 * 3600) == "2 days 2 h")
+        #expect(SessionAge.text(50 * 3600 + 7 * 60) == "2 days 2 h")
         #expect(SessionAge.clock(4 * 3600 + 7 * 60) == "4:07")
     }
 
