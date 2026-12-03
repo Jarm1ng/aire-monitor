@@ -146,20 +146,23 @@ struct JobListRowView: View, Equatable {
     /// The list has keyboard focus: the selection takes the accent.
     let isFocused: Bool
     let cancelStatus: JobCancelStatus?
-    /// The minute the row's ages are measured against.
-    let now: Date
     /// The section the row is listed under, nil on a list without headers:
     /// a state word that only repeats the header is not toned.
     let section: JobListSection.Kind?
 
     @Environment(\.colorScheme) private var colorScheme
 
+    /// When the row renders: its tooltips and spoken sentence are worked
+    /// out then (the row re-renders when its job changes); the one text
+    /// that ticks has its own clock.
+    private var now: Date { Date() }
+
     /// What the row draws (`JobListItem.Shown`), not the whole job: a
     /// refresh moves every running job's elapsed time, while its row
     /// changes only each minute.
     nonisolated static func == (lhs: JobListRowView, rhs: JobListRowView) -> Bool {
         lhs.item.shown == rhs.item.shown && lhs.layout == rhs.layout && lhs.isSelected == rhs.isSelected
-            && lhs.isFocused == rhs.isFocused && lhs.cancelStatus == rhs.cancelStatus && lhs.now == rhs.now
+            && lhs.isFocused == rhs.isFocused && lhs.cancelStatus == rhs.cancelStatus
             && lhs.section == rhs.section
     }
 
@@ -273,12 +276,16 @@ struct JobListRowView: View, Equatable {
                     .lineLimit(1)
             }
             .help(timeHelp(walltime))
-        } else if let waited = item.waitedText(now: now) {
-            Text(waited)
-                .font(AppFont.caption.monospacedDigit())
-                .foregroundStyle(AppColor.textSecondary)
-                .lineLimit(1)
-                .help(pendingTimeHelp)
+        } else if item.waitedText(now: now) != nil {
+            // The one text in a row that ticks: its own minute clock, so the
+            // row around it re-renders only when its job changes.
+            TimelineView(.everyMinute) { context in
+                Text(item.waitedText(now: context.date) ?? "")
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
+                    .lineLimit(1)
+            }
+            .help(pendingTimeHelp)
         } else {
             Text(item.row.state.isPending ? missingValuePlaceholder : elapsedText(item.job.elapsed))
                 .font(AppFont.caption.monospacedDigit())
@@ -411,18 +418,15 @@ struct JobListRows<Menu: View>: View {
     var body: some View {
         let _ = RenderCounter.tick("JobListRows")
         let order = JobListNavigation.order(of: sections)
-        // One clock for every row's "waiting 2 h 05", on the minute: a
-        // periodic schedule from `.now` would restart with each render and
-        // hand every row a new date, so none could be skipped.
-        TimelineView(.everyMinute) { context in
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(sections) { section in
-                    if showsSectionHeaders {
-                        JobListSectionHeader(section: section)
-                    }
-                    ForEach(section.items) { item in
-                        row(item, now: context.date, section: showsSectionHeaders ? section.kind : nil)
-                    }
+        // No clock around the rows: a pending row's "waiting 2 h 05" ticks
+        // on its own, so a minute passing re-renders that text, not the list.
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(sections) { section in
+                if showsSectionHeaders {
+                    JobListSectionHeader(section: section)
+                }
+                ForEach(section.items) { item in
+                    row(item, section: showsSectionHeaders ? section.kind : nil)
                 }
             }
         }
@@ -450,14 +454,13 @@ struct JobListRows<Menu: View>: View {
         }
     }
 
-    private func row(_ item: JobListItem, now: Date, section: JobListSection.Kind?) -> some View {
+    private func row(_ item: JobListItem, section: JobListSection.Kind?) -> some View {
         JobListRowView(
             item: item,
             layout: layout,
             isSelected: selection == item.id,
             isFocused: isFocused,
             cancelStatus: cancelStatus(item),
-            now: now,
             section: section
         )
         .equatable()
