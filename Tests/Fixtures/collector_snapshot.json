@@ -245,7 +245,9 @@
       "memory_mb_per_node": 772480,
       "features": "(null)",
       "time_limit": "2-00:00:00",
-      "is_default": true
+      "is_default": true,
+      "default_time": "1:00:00",
+      "job_size": "1-infinite"
     },
     {
       "partition": "gpu_hopper",
@@ -257,7 +259,9 @@
       "memory_mb_per_node": 1546664,
       "features": "(null)",
       "time_limit": "2-00:00:00",
-      "is_default": false
+      "is_default": false,
+      "default_time": "4:00:00",
+      "job_size": "1-2"
     },
     {
       "partition": "calder-gpu-lovelace",
@@ -269,7 +273,9 @@
       "memory_mb_per_node": 512000,
       "features": "(null)",
       "time_limit": "1-00:00:00",
-      "is_default": false
+      "is_default": false,
+      "default_time": null,
+      "job_size": "1-1"
     }
   ],
   "nodes": [

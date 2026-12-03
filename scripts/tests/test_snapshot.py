@@ -271,9 +271,9 @@ CANNED_JOB_DETAILS = "\n".join([
 ])
 
 CANNED_PARTITIONS = "\n".join([
-    "cpu_turin*|up|98|mix|(null)|128|772480|(null)|2-00:00:00",
-    "gpu_hopper|up|7|mix|gpu:nvidia_h200:8(S:0-1)|128|1546664|(null)|2-00:00:00",
-    "calder-gpu-lovelace|up|2|mix|gpu:l40s:4(S:0,2),mps:400|64|512000|(null)|1-00:00:00",
+    "cpu_turin*|up|98|mix|(null)|128|772480|(null)|2-00:00:00|1:00:00|1-infinite",
+    "gpu_hopper|up|7|mix|gpu:nvidia_h200:8(S:0-1)|128|1546664|(null)|2-00:00:00|4:00:00|1-2",
+    "calder-gpu-lovelace|up|2|mix|gpu:l40s:4(S:0,2),mps:400|64|512000|(null)|1-00:00:00|n/a|1-1",
 ])
 NHC_REASON = "NHC: check_cmd_output: 'nvidia-smi -L | wc -l' returned 7"
 CANNED_NODES = "\n".join([
@@ -627,6 +627,17 @@ class PartitionAndNodeTests(unittest.TestCase):
         self.assertEqual((hs.parse_gres_gpu_total(gpu.gres), gpu.memory_mb_per_node), (8, 1546664))
         self.assertIsNone(legacy.time_limit)
         self.assertEqual(legacy.features, "none")
+        # Without %L and %s (the 9- and 8-column layouts): None.
+        self.assertEqual([(p.default_time, p.job_size) for p in partitions], [(None, None)] * 4)
+
+    def test_default_time_and_job_size(self):
+        partitions = hs.parse_partitions(
+            "cpu_turin*|up|98|mix|(null)|128|772480|(null)|2-00:00:00|1:00:00|1-infinite\n"
+            "gpu_hopper|up|7|mix|gpu:nvidia_h200:8(S:0-1)|128|1546664|(null)|2-00:00:00|n/a|1-2\n"
+        )
+        self.assertEqual([(p.time_limit, p.default_time, p.job_size) for p in partitions],
+                         [("2-00:00:00", "1:00:00", "1-infinite"), ("2-00:00:00", None, "1-2")])
+        self.assertEqual(partitions[0].partition, "cpu_turin")
 
     def test_default_partition_marks_every_row(self):
         # Calder since 2026-11-11: the drained AIRE-generation partition is
@@ -1457,7 +1468,7 @@ class RemoteScriptTextTests(unittest.TestCase):
         self.assertIn("hpc_volume 1 'lustre' '/scratch-calder/users/'\"$USER\" '/scratch-calder/'\"$USER\"", script)
         self.assertIn("=====HPC-SECTION:", script)
         self.assertNotIn("AIRE-SECTION", script)
-        self.assertIn("%f|%l'", script)
+        self.assertIn("%f|%l|%L|%s'", script)
         self.assertIn("%f|%E'", script)
         self.assertIn("hpc_storage_timeout=10\n", script)
         self.assertIn("hpc_storage_stuck_after=15\n", script)

@@ -247,6 +247,11 @@ class PartitionSummary:
     # Slurm's default partition (sinfo's '*' suffix on %P): where a job
     # submitted without --partition goes.
     is_default: bool = False
+    # sinfo %L, the default time limit ("1:00:00"; None for 'n/a'), and %s,
+    # the job size in nodes ("1-infinite"). None when the remote output
+    # predates them.
+    default_time: str | None = None
+    job_size: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1457,21 +1462,24 @@ def parse_jobs_json(output: str, now: datetime | None = None, user: str | None =
 
 
 def parse_partitions(output: str, rejects: list[str] | None = None) -> list[PartitionSummary]:
-    """Parse `sinfo -o '%P|%a|%D|%t|%G|%c|%m|%f|%l'` lines.
+    """Parse `sinfo -o '%P|%a|%D|%t|%G|%c|%m|%f|%l|%L|%s'` lines.
 
-    %l (time limit) is the LAST column so the older 8-column layout is a
-    strict prefix: both are accepted, the older one yields time_limit=None.
+    %l (time limit), %L (default time) and %s (job size) come last, so the
+    older 9- and 8-column layouts are strict prefixes: all three are
+    accepted, the older ones yield None for what they lack.
     sinfo marks the default partition with a trailing '*' on every one of its
     rows; the name is kept without it and the mark becomes is_default.
     """
     partitions: list[PartitionSummary] = []
     for line in nonempty_lines(output):
-        fields = split_fields(line, 9) or split_fields(line, 8)
+        fields = split_fields(line, 11) or split_fields(line, 9) or split_fields(line, 8)
         if not fields:
             if rejects is not None:
                 rejects.append(line)
             continue
-        time_limit = fields[8] if len(fields) == 9 and fields[8] else None
+        time_limit = fields[8] if len(fields) >= 9 and fields[8] else None
+        default_time = clean_optional(fields[9]) if len(fields) == 11 else None
+        job_size = clean_optional(fields[10]) if len(fields) == 11 else None
         partitions.append(
             PartitionSummary(
                 partition=fields[0].rstrip("*"),
@@ -1484,6 +1492,8 @@ def parse_partitions(output: str, rejects: list[str] | None = None) -> list[Part
                 memory_mb_per_node=parse_int(fields[6]),
                 features=fields[7],
                 time_limit=time_limit,
+                default_time=default_time,
+                job_size=job_size,
             )
         )
     return partitions
@@ -2614,8 +2624,9 @@ printf '%s|%s|%s|%s\n' "$(hostname -f 2>/dev/null || hostname)" "$(whoami)" "$PW
 finish remote $?
 
 section partitions
-# %l (partition time limit) is last so older parsers see an 8-field prefix.
-sinfo -h -o '%P|%a|%D|%t|%G|%c|%m|%f|%l'
+# %l (time limit), %L (default time) and %s (job size) are last, so older
+# parsers see an 8- or 9-field prefix.
+sinfo -h -o '%P|%a|%D|%t|%G|%c|%m|%f|%l|%L|%s'
 finish partitions $?
 
 section nodes
