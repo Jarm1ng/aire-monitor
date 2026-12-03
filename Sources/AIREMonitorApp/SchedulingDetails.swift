@@ -372,6 +372,12 @@ struct MaintenanceConflict: Equatable {
         }
         var result: [String: MaintenanceConflict] = [:]
         for job in jobs where job.jobState.isPending {
+            // A held job waits for its release and one that can never start
+            // waits for nothing: maintenance is not what keeps either, and
+            // their rows keep saying what does.
+            if let reason = SlurmPendingReason(job.reasonOrNodeList), reason.isHeld || reason.neverStarts {
+                continue
+            }
             let partitions = Set(job.partition.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) })
             let partitionNodes = Set(nodes.filter { !partitions.isDisjoint(with: $0.partitions) }.map(\.node))
             guard !partitionNodes.isEmpty else {

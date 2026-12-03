@@ -284,6 +284,12 @@ struct SchedulingReservationTests {
         #expect(MaintenanceConflict.conflicts(jobs: [Job(jobId: "3", partition: "cpu,gpu", state: "PENDING", timeLimit: "5-00:00:00")],
                                               windows: [elsewhere], nodes: nodes, now: now)["3"] != nil,
                 "a job that may run in several partitions")
+        // Held, or never able to start: maintenance is not what keeps them.
+        let waiting = Job(jobId: "5", partition: "gpu", state: "PENDING", timeLimit: "5-00:00:00", reasonOrNodeList: "(Priority)")
+        let held = Job(jobId: "6", partition: "gpu", state: "PENDING", timeLimit: "5-00:00:00", reasonOrNodeList: "(JobHeldUser)")
+        let never = Job(jobId: "7", partition: "gpu", state: "PENDING", timeLimit: "5-00:00:00", reasonOrNodeList: "(DependencyNeverSatisfied)")
+        let kept = MaintenanceConflict.conflicts(jobs: [waiting, held, never], windows: ReservationSchedule.windows([maintenance], now: now), nodes: nodes, now: now)
+        #expect(kept.keys.sorted() == ["5"])
     }
 
     @Test("The words: the list's, the inspector's, the overview's")
