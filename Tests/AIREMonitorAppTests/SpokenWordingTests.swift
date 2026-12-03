@@ -139,6 +139,48 @@ struct CellAndChartKeyTests {
         #expect(!cell.drawsSame(as: NodeCell(node: node, profile: .calder, busyNodes: ["n1"])))
     }
 
+    private func item(_ job: Job) throws -> JobListItem {
+        try #require(JobListItem.items(for: [job], profile: .calder).first)
+    }
+
+    @Test("A running row's key moves with its walltime text, not every second")
+    func runningRowKey() throws {
+        let running = { (elapsed: String) in
+            Job(jobId: "1", state: "RUNNING", elapsed: elapsed, timeLimit: "1-00:00:00", reasonOrNodeList: "gpu001", nodeList: "gpu001")
+        }
+        let row = try item(running("2:05:10"))
+        #expect(row.shown == (try item(running("2:05:40"))).shown)
+        #expect(row.shown != (try item(running("2:06:10"))).shown)
+        #expect(!row.showsWait)
+    }
+
+    @Test("A queued row's key holds what its tooltip says: its limit and Slurm's estimated start")
+    func queuedRowKey() throws {
+        let queued = { (limit: String, start: String?) in
+            Job(
+                jobId: "2", state: "PENDING", timeLimit: limit, reasonOrNodeList: "(Priority)",
+                submitTime: "2026-12-03T10:00:00", startTime: start
+            )
+        }
+        let row = try item(queued("2-00:00:00", "2026-12-03T15:00:00"))
+        #expect(row.showsWait)
+        #expect(row.shown == (try item(queued("2-00:00:00", "2026-12-03T15:00:00"))).shown)
+        #expect(row.shown != (try item(queued("2-00:00:00", "2026-12-03T16:30:00"))).shown)
+        #expect(row.shown != (try item(queued("1-00:00:00", "2026-12-03T15:00:00"))).shown)
+        // Without a submission time there is no wait to tick.
+        #expect(!(try item(Job(jobId: "3", state: "PENDING", reasonOrNodeList: "(Priority)"))).showsWait)
+    }
+
+    @Test("An array remainder's key holds its queued range as drawn")
+    func arrayRemainderKey() throws {
+        let remainder = { (tasks: String) in
+            Job(jobId: "77", state: "PENDING", reasonOrNodeList: "(Priority)", arrayJobID: 77, arrayPendingTasks: tasks, pendingTaskCount: 6)
+        }
+        let row = try item(remainder("5-10"))
+        #expect(row.shown.job == "77_[5-10]")
+        #expect(row.shown != (try item(remainder("5-9,11"))).shown)
+    }
+
     @Test("hasPoints answers as the series would")
     func hasPoints() {
         let end = Date(timeIntervalSince1970: 1_790_000_000)

@@ -152,11 +152,6 @@ struct JobListRowView: View, Equatable {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// When the row renders: its tooltips and spoken sentence are worked
-    /// out then (the row re-renders when its job changes); the one text
-    /// that ticks has its own clock.
-    private var now: Date { Date() }
-
     /// What the row draws (`JobListItem.Shown`), not the whole job: a
     /// refresh moves every running job's elapsed time, while its row
     /// changes only each minute.
@@ -168,9 +163,25 @@ struct JobListRowView: View, Equatable {
 
     var body: some View {
         let _ = RenderCounter.tick("JobListRowView")
+        // A queued row says how long its job has waited, in its time
+        // column, its tooltip and its spoken sentence: such a row follows
+        // the minute on its own clock. Every other row draws only its job's
+        // figures, so it re-renders when they change.
+        if item.showsWait {
+            TimelineView(.everyMinute) { context in
+                content(now: context.date)
+            }
+        } else {
+            content(now: Date())
+        }
+    }
+
+    /// The row as of `now`: the waited text, the tooltips' "in 2 h" and the
+    /// spoken sentence read it.
+    private func content(now: Date) -> some View {
         HStack(spacing: JobListColumn.spacing) {
             ForEach(layout.columns) { column in
-                cell(column)
+                cell(column, now: now)
                     .jobListColumn(column, in: layout)
             }
         }
@@ -186,12 +197,12 @@ struct JobListRowView: View, Equatable {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.job.name), job \(item.job.displayJobID)")
-        .accessibilityValue(accessibilityValue)
+        .accessibilityValue(accessibilityValue(now: now))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     @ViewBuilder
-    private func cell(_ column: JobListColumn) -> some View {
+    private func cell(_ column: JobListColumn, now: Date) -> some View {
         switch column {
         case .state:
             stateCell
@@ -229,7 +240,7 @@ struct JobListRowView: View, Equatable {
                 .truncationMode(item.row.state.occupiesNodes ? .middle : .tail)
                 .help(placeHelp)
         case .time:
-            timeCell
+            timeCell(now: now)
         case .usage:
             usageCell
         }
@@ -261,7 +272,7 @@ struct JobListRowView: View, Equatable {
     }
 
     @ViewBuilder
-    private var timeCell: some View {
+    private func timeCell(now: Date) -> some View {
         if let walltime = item.walltime {
             HStack(spacing: Spacing.iconToLabel) {
                 CapsuleMeter(
@@ -275,17 +286,13 @@ struct JobListRowView: View, Equatable {
                     .foregroundStyle(walltime.isNearLimit ? StatusTone.warning.color.legibleText(in: colorScheme) : AppColor.textSecondary)
                     .lineLimit(1)
             }
-            .help(timeHelp(walltime))
-        } else if item.waitedText(now: now) != nil {
-            // The one text in a row that ticks: its own minute clock, so the
-            // row around it re-renders only when its job changes.
-            TimelineView(.everyMinute) { context in
-                Text(item.waitedText(now: context.date) ?? "")
-                    .font(AppFont.caption.monospacedDigit())
-                    .foregroundStyle(AppColor.textSecondary)
-                    .lineLimit(1)
-            }
-            .help(pendingTimeHelp)
+            .help(timeHelp(walltime, now: now))
+        } else if let waited = item.waitedText(now: now) {
+            Text(waited)
+                .font(AppFont.caption.monospacedDigit())
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(1)
+                .help(pendingTimeHelp(now: now))
         } else {
             Text(item.row.state.isPending ? missingValuePlaceholder : elapsedText(item.job.elapsed))
                 .font(AppFont.caption.monospacedDigit())
@@ -337,7 +344,7 @@ struct JobListRowView: View, Equatable {
         return "Partition \(item.job.partition)"
     }
 
-    private func timeHelp(_ walltime: JobWalltime) -> String {
+    private func timeHelp(_ walltime: JobWalltime, now: Date) -> String {
         var text = "Elapsed \(elapsedText(item.job.elapsed)) of its limit \(walltime.limitText)"
         if let end = item.endDate {
             text += "; reaches the limit \(SlurmTimestamp.distanceText(to: end, now: now)) (\(end.formatted(date: .abbreviated, time: .shortened)))"
@@ -348,7 +355,7 @@ struct JobListRowView: View, Equatable {
         return text
     }
 
-    private var pendingTimeHelp: String {
+    private func pendingTimeHelp(now: Date) -> String {
         var parts: [String] = []
         if let submitted = item.submitDate {
             parts.append("Submitted \(submitted.formatted(date: .abbreviated, time: .shortened))")
@@ -360,7 +367,7 @@ struct JobListRowView: View, Equatable {
         return parts.joined(separator: " · ")
     }
 
-    private var accessibilityValue: String {
+    private func accessibilityValue(now: Date) -> String {
         var parts = [item.spokenSentence(clusterName: layout.columns.contains(.cluster) ? item.profile.displayName : nil, now: now)]
         if let usage = item.usage {
             parts.append("GPU \(JobUsageFigures.text(usage.gpuPercent)), CPU \(JobUsageFigures.text(usage.cpuPercent)), memory \(JobUsageFigures.text(usage.memoryPercent))")
