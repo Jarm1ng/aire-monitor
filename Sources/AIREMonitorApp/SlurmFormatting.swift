@@ -190,59 +190,6 @@ extension NodeStateInfo {
     }
 }
 
-// MARK: - Value formatting
-
-func number(_ value: Int?) -> String {
-    value.map(String.init) ?? missingValuePlaceholder
-}
-
-/// Grouped thousands ("13,888") for counts in running text.
-func groupedNumber(_ value: Int) -> String {
-    value.formatted(.number.grouping(.automatic))
-}
-
-/// "1 node", "3 nodes", "1,600 cores". `plural` defaults to noun + "s".
-func pluralized(_ count: Int, _ noun: String, plural: String? = nil) -> String {
-    "\(groupedNumber(count)) \(count == 1 ? noun : (plural ?? noun + "s"))"
-}
-
-func percentText(_ value: Double?) -> String {
-    guard let value else {
-        return missingValuePlaceholder
-    }
-    return "\(Int(value.rounded()))%"
-}
-
-/// A storage size the collector reports in GiB (quota, lfs and df figures
-/// all use powers of 1024), labelled in binary units: "44.5 GiB", "999
-/// GiB", "1,024 GiB", "12.5 TiB". Below 10 TiB a size stays in whole GiB
-/// rather than rounding to "1.0 TB": a 1,024 GiB limit printed as "1.0 TB"
-/// beside "999 GB used" and "24.9 GB free" read as 99.9 % full with 1 GB
-/// left, against the 98 % shown, and the figures no longer added up.
-func formatGB(_ value: Double?) -> String {
-    binarySizeText(value, tebibytesFrom: 10 * 1024)
-}
-
-/// Node memory (Slurm's MiB divided by 1024), in the same binary units but
-/// coarser — "754 GiB", "1.5 TiB" — since it is never set against a used
-/// figure, and nodes a few MiB apart should not print "1,510–1,511 GiB".
-func formatMemoryGB(_ value: Double?) -> String {
-    binarySizeText(value, tebibytesFrom: 1024)
-}
-
-private func binarySizeText(_ value: Double?, tebibytesFrom threshold: Double) -> String {
-    guard let value, value.isFinite else {
-        return missingValuePlaceholder
-    }
-    if abs(value) >= threshold {
-        return String(format: "%.1f TiB", value / 1024)
-    }
-    if abs(value) >= 100 {
-        return "\(groupedNumber(Int(value.rounded()))) GiB"
-    }
-    return String(format: "%.1f GiB", value)
-}
-
 /// squeue's elapsed column as text: "1:11:17" -> "1 h 11 min". Unparsable
 /// values are returned unchanged.
 func elapsedText(_ raw: String) -> String {

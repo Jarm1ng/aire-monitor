@@ -87,6 +87,44 @@ enum TemporaryFolders {
     }
 }
 
+/// The UserDefaults suites the harnesses make, named
+/// "hpc-monitor-tests-<UUID>". `removePersistentDomain` empties a suite but
+/// leaves its plist in ~/Library/Preferences, and runs of the tests had left
+/// about two thousand of those empty files; so a harness removes its own
+/// suite's file too, once emptied and again when the process exits (the
+/// preferences daemon can write the emptied file after us). Only a file
+/// whose name is exactly "hpc-monitor-tests-<UUID>.plist" is ever removed.
+enum TestDefaultsSuite {
+    static func makeName() -> String {
+        "hpc-monitor-tests-\(UUID().uuidString)"
+    }
+
+    static func isTestSuite(_ name: String) -> Bool {
+        name.range(of: "^hpc-monitor-tests-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$", options: .regularExpression) != nil
+    }
+
+    /// The suite's plist; nil for any other name.
+    static func file(for name: String) -> URL? {
+        guard isTestSuite(name) else {
+            return nil
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Preferences", isDirectory: true)
+            .appendingPathComponent("\(name).plist")
+    }
+
+    /// Empties the suite, then removes its file.
+    static func remove(_ name: String) {
+        UserDefaults().removePersistentDomain(forName: name)
+        CFPreferencesAppSynchronize(name as CFString)
+        guard let url = file(for: name) else {
+            return
+        }
+        try? FileManager.default.removeItem(at: url)
+        TemporaryFolders.track(url)
+    }
+}
+
 /// A private, empty project root under the system temp directory. Every test
 /// that touches the filesystem gets its own, so swift-testing's parallel
 /// execution never shares state and nothing is written to the real

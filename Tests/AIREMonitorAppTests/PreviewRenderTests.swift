@@ -1,4 +1,5 @@
 import HPCCore
+import HPCDesign
 import AppKit
 import SwiftUI
 import Testing
@@ -491,6 +492,43 @@ struct PreviewRenderTests {
         }
     }
 
+    @Test("Render the desktop widget's cluster blocks, live and cached")
+    func renderWidgetBlocks() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let model = makeModel()
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            for isStale in [false, true] {
+                // The widget's panel (glass, header, footer) lives in its own
+                // executable; this stand-in draws the shared blocks as the
+                // widget lays them out (548 pt wide, its 10 pt surfaces).
+                let blocks = model.sessions.map { session in
+                    ClusterBlockModel.make(
+                        name: session.displayName,
+                        monogram: session.profile.monogram,
+                        stateText: isStale ? "Cached · 12 min ago" : "Live",
+                        stateTone: isStale ? .warning : .normal,
+                        isStale: isStale,
+                        snapshot: session.snapshot
+                    )
+                }
+                let accents = model.sessions.map { $0.profile.accent.color }
+                let panel = VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                        ClusterBlockView(model: block, accent: accents[index])
+                            .padding(10)
+                            .background(AppColor.groupFill, in: RoundedRectangle(cornerRadius: Radius.group, style: .continuous))
+                    }
+                }
+                .padding(14)
+                .frame(width: 548, alignment: .topLeading)
+                .background(DashboardBackdrop())
+                let height = blocks.reduce(28) { $0 + ClusterBlockView.height(for: $1) + 20 } + CGFloat(blocks.count - 1) * 8
+                try render(panel, size: CGSize(width: 548, height: height), appearance: appearance, name: "widget-blocks-\(isStale ? "cached" : "live")-\(suffix)")
+            }
+        }
+    }
+
     @Test("Render the session bar in every state")
     func renderSessionBarStates() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -595,6 +633,21 @@ struct PreviewRenderTests {
                     storagePage.selection = .cluster(id)
                     try shot(storagePage, "\(id.rawValue)-storage")
                 }
+
+                // Terminal with tabs: two shells, a job's output and a quick
+                // command, over a manager that never starts ssh (the
+                // terminals stay "connecting" and draw nothing: stand-ins).
+                let terminalModel = makeModel(terminals: { _ in makeTestTerminalManager() })
+                terminalModel.selection = .cluster(.aire)
+                let terminalAIRE = try #require(terminalModel.session(for: .aire))
+                terminalAIRE.dashboard.selectedTab = .terminal
+                terminalAIRE.terminals.openShell(settings: terminalAIRE.settings)
+                terminalAIRE.terminals.openShell(settings: terminalAIRE.settings)
+                if let job = terminalAIRE.snapshot?.jobs.first(where: { $0.jobState.occupiesNodes && !($0.stdoutPath ?? "").isEmpty }) {
+                    terminalAIRE.terminals.openTail(job: job, settings: terminalAIRE.settings)
+                }
+                terminalAIRE.terminals.open(command: "squeue --me", title: "My jobs", settings: terminalAIRE.settings)
+                try shot(terminalModel, "aire-terminal-tabs")
 
                 // Sampling off: no usage column, the inspector says so.
                 let unsampled = makeModel()
@@ -731,7 +784,49 @@ struct PreviewRenderTests {
     func renderFiles() async throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
-            try await renderFilesTab(appearance: appearance, name: "aire-files-fake-\(appearance == .darkAqua ? "dark" : "light")")
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            try await renderFilesTab(appearance: appearance, name: "aire-files-fake-\(suffix)")
+            // The window at both sizes over the same invented listing: two
+            // rows selected, and a message in the bottom strip.
+            for (label, size) in [("880x600", ContentView.minimumWindowSize), ("1440x900", CGSize(width: 1440, height: 900))] {
+                let model = try await filesWindowModel()
+                try renderShellWindow(model, size: size, appearance: appearance, name: "shell-aire-files-\(label)-\(suffix)")
+            }
+        }
+    }
+
+    /// AIRE's Files tab over `PreviewModels.filesListing` (invented names),
+    /// home open, two rows selected, a message in the strip.
+    private func filesWindowModel() async throws -> AppModel {
+        let files = FileBrowserModel(service: RemoteFileService(runner: Self.fakeFilesRunner(home: "/users/abcd1234")))
+        files.activity.downloadsDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hpc-preview-downloads-\(UUID().uuidString)")
+        let model = makeModel(files: { $0 == .aire ? files : nil })
+        let session = try #require(model.session(for: .aire))
+        model.selection = .cluster(.aire)
+        session.dashboard.selectedTab = .files
+        files.attach(session: session)
+        files.openHome()
+        let deadline = Date().addingTimeInterval(5)
+        while files.listing == nil, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(files.listing != nil, "the fake listing never arrived: \(files.banner?.message ?? "no banner")")
+        files.selection = Set(files.visibleEntries.filter { $0.name.hasPrefix("slurm-") }.map(\.id))
+        files.showInfo("Copied the AIRE path /users/abcd1234/results.csv to the clipboard", persistent: true)
+        return model
+    }
+
+    nonisolated static func fakeFilesRunner(home: String) -> FakeRemoteRunner {
+        FakeRemoteRunner { script, arguments, _ in
+            switch script {
+            case "roots":
+                return ok(["home": home, "roots": [home, "/mnt/scratch/abcd1234"]])
+            case "listing":
+                return ok(PreviewModels.filesListing(arguments.first ?? home))
+            default:
+                return ProcessResult(stdout: "", stderr: "not available in previews", exitCode: 1)
+            }
         }
     }
 
@@ -741,11 +836,14 @@ struct PreviewRenderTests {
     /// Fixtures are re-stamped to "just now", so headers read "updated just
     /// now" and the charts' window (relative to the clock) holds their
     /// history instead of showing only "no points" captions.
-    private func makeModel() -> AppModel {
+    private func makeModel(
+        files: (ClusterID) -> FileBrowserModel? = { _ in nil },
+        terminals: (ClusterID) -> TerminalManager? = { _ in nil }
+    ) -> AppModel {
         let now = Date().addingTimeInterval(-20)
         return PreviewModels.model(snapshot: { id in
             loadSnapshot(id) ?? CoreFixtures.snapshot(for: id).map { PreviewModels.restamped($0, at: now) }
-        }) { session, snapshot in
+        }, files: files, terminals: terminals) { session, snapshot in
             let history = loadHistory(session.id)
             session.installPreviewState(
                 snapshot: snapshot,
@@ -1091,10 +1189,18 @@ enum PreviewModels {
     /// installs each session's state.
     static func model(
         snapshot: (ClusterID) -> ClusterSnapshot?,
+        files: (ClusterID) -> FileBrowserModel? = { _ in nil },
+        terminals: (ClusterID) -> TerminalManager? = { _ in nil },
         configure: (ClusterSession, ClusterSnapshot?) -> Void
     ) -> AppModel {
         let sessions = ClusterCatalog.all.map { profile in
-            ClusterSession(profile: profile, isEnabled: true, hostname: nil)
+            ClusterSession(
+                profile: profile,
+                isEnabled: true,
+                hostname: nil,
+                terminals: terminals(profile.id) ?? TerminalManager(),
+                files: files(profile.id) ?? FileBrowserModel()
+            )
         }
         let model = AppModel(
             previewSessions: sessions,

@@ -92,23 +92,20 @@ struct NodeInspectorContent: View {
                 Text(profile.displayName)
                     .font(AppFont.supporting)
             }
-            HStack(spacing: Spacing.item) {
-                StatusDotLabel(
-                    text: node.stateInfo.legendText,
-                    color: SlurmState(node: node.stateInfo).color
-                )
-                .help(node.stateInfo.helpText)
-                Text(state.title)
-                    .font(AppFont.caption)
-                    .foregroundStyle(AppColor.textSecondary)
+            // One state phrase: the map's own word in the map's colour, with
+            // Slurm's reason beside it. Slurm's word ("mix") is under
+            // Details.
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.item) {
+                StatusDotLabel(text: state.title, color: NodeCellView.fill(state))
                     .help(state.help)
-            }
-            if let reason = reason {
-                Text(reason)
-                    .font(AppFont.supporting)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .help("Slurm's reason for the node's state")
+                if let reason {
+                    Text(reason)
+                        .font(AppFont.supporting)
+                        .foregroundStyle(AppColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .help("Slurm's reason for the node's state (\(node.stateInfo.legendText))")
+                }
             }
         }
         .accessibilityElement(children: .combine)

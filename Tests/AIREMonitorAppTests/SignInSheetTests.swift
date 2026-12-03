@@ -141,6 +141,47 @@ struct SignInFlowTests {
         #expect(empty.backend(.calder).loginCalls.isEmpty, "only the cluster whose Connect opened the sheet")
     }
 
+    @Test("The menu bar's Connect goes through the window's own flow, and shows the window only when a sheet waits")
+    func menuConnectUsesWindowFlow() async throws {
+        let saved = try ModelHarness(credentials: FakeCredentialStore(items: [sharedAccount: "saved-password"]))
+        saved.model.refreshSavedPasswordStatus()
+        try await waitUntil("saved password found") { saved.model.hasSavedPassword }
+        // Before the window exists, the request waits for it.
+        let asked = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(saved.model.connectThroughWindow([.aire], now: asked))
+        #expect(saved.model.pendingConnect?.ids == [.aire])
+        #expect(!saved.model.isAnyLoginActive)
+        // The window never appeared: a minute later the request is gone,
+        // and it is not kept for the next time the window opens.
+        #expect(saved.model.takePendingConnect(now: asked.addingTimeInterval(60)) == nil)
+        #expect(saved.model.pendingConnect == nil)
+        // Taken as the window appears, once.
+        #expect(saved.model.connectThroughWindow([.aire], now: asked))
+        #expect(saved.model.takePendingConnect(now: asked.addingTimeInterval(1)) == [.aire])
+        #expect(saved.model.takePendingConnect(now: asked.addingTimeInterval(2)) == nil)
+        #expect(PendingConnect(ids: [.calder], askedAt: asked).ids(at: asked.addingTimeInterval(PendingConnect.lifetime)) == [.calder])
+        #expect(PendingConnect(ids: [.calder], askedAt: asked).ids(at: asked.addingTimeInterval(-5)) == nil)
+        #expect(!saved.model.isAnyLoginActive)
+        // With the window's flow: a usable saved password signs in at once,
+        // the window stays as it is.
+        let flow = SignInFlow(model: saved.model)
+        saved.model.windowSignInFlow = flow
+        #expect(!saved.model.connectThroughWindow([.aire]))
+        #expect(saved.session(.aire).isLoginQueued || saved.session(.aire).isLoggingIn)
+        try await saved.waitForLoginsToFinish()
+        #expect(saved.backend(.aire).loginCalls.map(\.password) == ["saved-password"])
+
+        // Without one, the window's sheet asks, and the window is shown.
+        let empty = try ModelHarness()
+        empty.model.refreshSavedPasswordStatus()
+        await settle()
+        let sheetFlow = SignInFlow(model: empty.model)
+        empty.model.windowSignInFlow = sheetFlow
+        #expect(empty.model.connectThroughWindow([.calder]))
+        #expect(sheetFlow.sheet?.reason == .noSavedPassword)
+        #expect(!empty.model.isAnyLoginActive)
+    }
+
     @Test("A rejected password opens the sheet again with the cluster's words")
     func refusalReopensTheSheet() async throws {
         let harness = try ModelHarness(credentials: FakeCredentialStore(items: [sharedAccount: "old-password"]))

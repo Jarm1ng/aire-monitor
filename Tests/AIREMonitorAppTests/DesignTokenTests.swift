@@ -58,14 +58,14 @@ struct DesignTokenTableTests {
 /// Fails when a view file brings back a raw font size or text style, a
 /// weight outside regular/medium/semibold, a literal corner radius, a
 /// spacing or padding that is not a token, or a literal opacity level.
-/// Only DesignTokens.swift defines values. The desktop widget is not
-/// scanned: it is a separate target that shares none of these tokens.
+/// Only DesignTokens.swift (in the shared HPCDesign target) defines values;
+/// the app's views and HPCDesign's own are scanned.
 @Suite("Design token source scan")
 struct DesignTokenSourceScanTests {
     /// The only literals allowed outside DesignTokens.swift, each with why.
     static let allowList: [(file: String, fragment: String, reason: String)] = [
         (
-            "ClusterViews.swift",
+            "ClusterBlock.swift",
             ".font(.system(size: size * 0.5, weight: .semibold, design: .rounded))",
             "The avatar's monogram is half the avatar, whose size the caller sets (16 to 72 pt): a proportion of the mark, not a step of the type ramp."
         ),
@@ -92,10 +92,17 @@ struct DesignTokenSourceScanTests {
             .appendingPathComponent("Sources/AIREMonitorApp")
     }
 
+    /// The shared design system's views (HPCDesign), held to the same rule.
+    static var designDirectory: URL {
+        sourcesDirectory.deletingLastPathComponent().appendingPathComponent("HPCDesign")
+    }
+
     static func viewFiles() throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: sourcesDirectory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "DesignTokens.swift" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        try [sourcesDirectory, designDirectory].flatMap { directory in
+            try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        }
+        .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "DesignTokens.swift" }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     private static func regex(_ pattern: String) -> NSRegularExpression {
@@ -144,7 +151,8 @@ struct DesignTokenSourceScanTests {
     @Test("Every allow-list entry still matches a line, so none outlives its reason")
     func allowListIsCurrent() throws {
         for entry in Self.allowList {
-            let text = try String(contentsOf: Self.sourcesDirectory.appendingPathComponent(entry.file), encoding: .utf8)
+            let file = try #require(try Self.viewFiles().first { $0.lastPathComponent == entry.file }, "no file \(entry.file)")
+            let text = try String(contentsOf: file, encoding: .utf8)
             #expect(text.contains(entry.fragment), "stale allow-list entry in \(entry.file): \(entry.fragment)")
             #expect(!entry.reason.isEmpty)
         }

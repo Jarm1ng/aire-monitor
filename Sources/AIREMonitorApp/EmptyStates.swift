@@ -163,14 +163,14 @@ enum TerminalEmptyState {
             return EmptyStateContent(
                 systemImage: "terminal",
                 title: "No shells open",
-                line: "Open a shell on the \(name) login node over the live session, with no password or Duo push.",
+                line: "Open a shell on the \(name) login node over the live session, with no password or Duo push. ⌘ Return opens one.",
                 action: .openShell
             )
         case .paused:
             return EmptyStateContent(
                 systemImage: "terminal",
                 title: "No shells open",
-                line: "Monitoring is paused, but a shell still works over a live session.",
+                line: "Monitoring is paused, but a shell still works over a live session. ⌘ Return opens one.",
                 action: .openShell
             )
         case .checking:

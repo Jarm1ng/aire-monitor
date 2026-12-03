@@ -82,13 +82,19 @@ final class StatusBarMonitorController: NSObject {
         }
     }
 
+    /// The overview's attention rows, for the menu's first lines. Only built
+    /// for the menu (on open and while it is open), never for the title.
+    private static func attention(_ model: AppModel) -> [MenuAttentionLine] {
+        MenuAttentionLine.lines(OverviewDigest(sessions: model.sessions).attentionRows)
+    }
+
     /// Builds the menu from the latest digest just before it is laid out,
     /// so its first frame already has the final size.
     private func rebuildMenu() {
         guard let model else { return }
         let digest = MenuBarDigest(model: model)
         menuDigest = digest
-        builder.apply(MenuBarMenuLayout.build(digest: digest))
+        builder.apply(MenuBarMenuLayout.build(digest: digest, attention: Self.attention(model)))
     }
 
     /// Listens to the coordinator AND to every session directly: the
@@ -134,7 +140,7 @@ final class StatusBarMonitorController: NSObject {
         let digest = MenuBarDigest(model: model)
         if isMenuOpen, digest != menuDigest {
             menuDigest = digest
-            builder.apply(MenuBarMenuLayout.build(digest: digest))
+            builder.apply(MenuBarMenuLayout.build(digest: digest, attention: Self.attention(model)))
         }
 
         let summary = StatusBarSummary(digest: digest, mode: model.menuBarTitleMode)
@@ -152,6 +158,18 @@ final class StatusBarMonitorController: NSObject {
         statusItem?.length = summary.reservedLength()
     }
 
+    /// The app menu's own Settings… item (SwiftUI's Settings scene wires it),
+    /// so the menu bar opens the same window ⌘, does.
+    private func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        let appMenu = NSApp.mainMenu?.items.first?.submenu
+        guard let item = appMenu?.items.first(where: { $0.keyEquivalent == "," && $0.keyEquivalentModifierMask == .command }),
+              let action = item.action else {
+            return
+        }
+        NSApp.sendAction(action, to: item.target, from: item)
+    }
+
     /// Runs a chosen menu item. NSMenu calls this after the menu has closed,
     /// so activating the app, showing the dashboard or an alert is safe.
     private func perform(_ command: MenuCommand) {
@@ -162,8 +180,27 @@ final class StatusBarMonitorController: NSObject {
         case .openCluster(let id):
             model.showCluster(id, tab: .jobs)
         case .connect(let id):
-            // A plain sign-in: reuses an open session, so no dialog.
-            model.connect(id)
+            // The window's own Connect (SignInFlow): a usable saved password
+            // signs in at once; a sheet or a question opens the window.
+            if model.connectThroughWindow([id]) {
+                DashboardWindowPresenter.shared.show()
+            }
+        case .fix(let fix, let id):
+            switch fix {
+            case .connect:
+                if model.connectThroughWindow([id]) {
+                    DashboardWindowPresenter.shared.show()
+                }
+            case .open(let tab):
+                model.showCluster(id, tab: tab)
+            case .checkSettings:
+                SettingsTab.general.prepare(showingAdvanced: true)
+                openSettings()
+            case .openCluster:
+                model.showCluster(id)
+            }
+        case .openSettings:
+            openSettings()
         case .cancelSignIn(let id):
             model.session(for: id)?.cancelLogin()
         case .resume(let id):

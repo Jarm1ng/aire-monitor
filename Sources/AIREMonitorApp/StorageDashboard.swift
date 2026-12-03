@@ -285,12 +285,13 @@ struct StorageCard: View {
 
     // MARK: Shared presentation rules
 
-    /// The status colour of a space: the shared tone (space or file count,
-    /// whichever is closer to its limit; over quota is critical). Green
-    /// while healthy, never the kind colour, so an orange-ish identity can
-    /// not pass for a warning.
-    static func statusColor(for item: StorageSummary) -> Color {
-        item.usageTone.color
+    /// The colour of a space's meter and history line: the shared tone
+    /// (space or file count, whichever is closer to its limit; over quota is
+    /// critical), drawn in the in-use colour while healthy
+    /// (`StatusTone.storageMeterColor`), never the kind colour, so an
+    /// orange-ish identity can not pass for a warning.
+    nonisolated static func statusColor(for item: StorageSummary) -> Color {
+        item.usageTone.storageMeterColor
     }
 
     /// How the numbers were measured, e.g. "Lustre project quota · project
@@ -449,7 +450,7 @@ struct StorageFileBar: View {
             }
             .font(AppFont.caption)
             .foregroundStyle(AppColor.textSecondary)
-            CapsuleMeter(fraction: ratio, color: tone.color, height: MeterSize.row, accessibilityLabel: "File count usage")
+            CapsuleMeter(fraction: ratio, color: tone.storageMeterColor, height: MeterSize.row, accessibilityLabel: "File count usage")
         }
     }
 }

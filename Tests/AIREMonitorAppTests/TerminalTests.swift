@@ -521,3 +521,24 @@ struct TerminalManagerTests {
         #expect(!tail.closingEndsWork)
     }
 }
+
+@Suite("Terminal tab labels")
+struct TerminalTabLabelTests {
+    @Test("A tab says its title; a log tail names the job whose output it follows")
+    func labels() {
+        #expect(TerminalTabLabel.make(kind: .shell, title: "Shell 2", clusterName: "AIRE").text == "Shell 2")
+        #expect(TerminalTabLabel.make(kind: .shell, title: "Shell 2", clusterName: "AIRE").systemImage == nil)
+        let tail = TerminalTabLabel.make(kind: .tail(jobId: "8248307"), title: "tail 8248307", clusterName: "AIRE")
+        #expect(tail.text == "Job 8248307 output")
+        #expect(tail.help.contains("job 8248307") && tail.help.contains("leaves the job running"))
+        #expect(tail.systemImage != nil)
+        #expect(TerminalTabLabel.make(kind: .command("squeue --me"), title: "My jobs", clusterName: "AIRE").help == "squeue --me on AIRE")
+    }
+
+    @Test("The shortcut for a new shell is in the empty state, where a shell is the way forward")
+    func emptyStateShortcut() {
+        #expect(TerminalEmptyState.make(clusterName: "AIRE", phase: .live).line.contains("⌘ Return"))
+        #expect(TerminalEmptyState.make(clusterName: "AIRE", phase: .paused).line.contains("⌘ Return"))
+        #expect(!TerminalEmptyState.make(clusterName: "AIRE", phase: .notConnected).line.contains("⌘ Return"))
+    }
+}

@@ -110,7 +110,7 @@ struct MenuBarMenuLayoutTests {
         #expect(ids(entries) == [
             "aire.header", "aire.counts", "aire.job.8248307_0", "aire.job.8248307_1", "aire.gpu.L40S", "aire.storage.scratch", "aire.separator",
             "calder.header", "calder.counts", "calder.job.9926", "calder.gpu.L40", "calder.separator",
-            "footer.dashboard", "footer.widget", "footer.renew", "footer.titleMode", "footer.separator", "footer.quit"
+            "footer.dashboard", "footer.widget", "footer.renew", "footer.settings", "footer.titleMode", "footer.separator", "footer.quit"
         ])
         #expect(header(entries, .aire)?.statusText == "up 3 h")
         #expect(header(entries, .aire)?.dot == .live)
@@ -120,10 +120,14 @@ struct MenuBarMenuLayoutTests {
         #expect(rows.first { $0.id == "aire.counts" }?.submenu == .jobs(.aire))
         let job = rows.first { $0.id == "aire.job.8248307_0" }
         #expect(job?.title == "train-resnet50 · 8248307_0")
-        #expect(job?.trailing == "1h 08m of 4h")
+        // The Jobs list's wording, not toned while far from the limit.
+        #expect(job?.trailing == "1 h 08 of 4 h")
+        #expect(job?.trailingIsWarning == false)
         #expect(job?.command == .openJob(.aire, "8248307_0"))
-        #expect(rows.first { $0.id == "calder.job.9926" }?.trailing == "1h 08m of 12h")
+        #expect(rows.first { $0.id == "calder.job.9926" }?.trailing == "1 h 08 of 12 h")
         #expect(rows.first { $0.id == "footer.renew" }?.isEnabled == true)
+        #expect(rows.first { $0.id == "footer.settings" }?.command == .openSettings)
+        #expect(rows.first { $0.id == "footer.settings" }?.keyEquivalent == ",")
 
         // Zeros are explained; positives are not.
         let gpus = entries.compactMap { if case .gpuPool(_, let row) = $0 { return row } else { return nil } }
@@ -140,8 +144,9 @@ struct MenuBarMenuLayoutTests {
         (.queued, ["calder.header", "calder.note", "calder.cancelSignIn"]),
         (.signingIn, ["calder.header", "calder.note", "calder.cancelSignIn"]),
         (.loadingFirstSnapshot, ["calder.header"]),
-        (.paused, ["calder.header", "calder.resume", "calder.counts"]),
-        (.stale, ["calder.header", "calder.connect", "calder.counts"]),
+        // A cluster that is not live: its state and its one action.
+        (.paused, ["calder.header", "calder.resume"]),
+        (.stale, ["calder.header", "calder.connect"]),
         (.off(hasCache: false), ["calder.header", "calder.turnOn"])
     ])
     func states(phase: ClusterPresentation.Phase, expected: [String]) {
@@ -151,9 +156,6 @@ struct MenuBarMenuLayoutTests {
         #expect(section == expected, "\(phase)")
         // A cluster that is not live never shows elapsed times, GPU or storage rows.
         #expect(!ids(entries).contains { $0.hasPrefix("calder.job.") || $0.hasPrefix("calder.gpu.") || $0.hasPrefix("calder.storage.") })
-        if case .stale = phase {
-            #expect(items(entries).first { $0.id == "calder.counts" }?.title.hasPrefix("As of ") == true)
-        }
     }
 
     @Test("A dropped session: red header, the shared drop wording, Connect — and the badge")
@@ -222,20 +224,47 @@ struct MenuBarMenuLayoutTests {
         #expect(items(entries).first { $0.id == "calder.counts" }?.title == "1 running · 1 pending (not current)")
     }
 
-    @Test("Jobs whose GPUs sit idle are listed first and marked")
-    func flaggedJobsPromoted() {
-        let jobs = (1...5).map { running("\($0)", name: "job\($0)") }
+    @Test("Running jobs in My jobs' order (soonest end first), idle GPUs marked, the last 10 % toned")
+    func myJobsOrder() {
+        // Ends in 3 h, 1 h, 2 h 50, 30 min (near its limit), 2 h.
+        let jobs = [
+            running("1", name: "job1", elapsed: "1:00:00", limit: "4:00:00"),
+            running("2", name: "job2", elapsed: "3:00:00", limit: "4:00:00"),
+            running("3", name: "job3", elapsed: "0:10:00", limit: "3:00:00"),
+            running("4", name: "job4", elapsed: "4:30:00", limit: "5:00:00"),
+            running("5", name: "job5", elapsed: "2:00:00", limit: "4:00:00")
+        ]
         let calder = digestCluster(.calder, .live, jobs: jobs, usage: [
-            "5": usage("5", gpus: [97, 96, 0, 1]),
+            "2": usage("2", gpus: [97, 96, 0, 1]),
             "1": usage("1", gpus: [95])
         ])
         let entries = MenuBarMenuLayout.build(digest: MenuBarDigest(clusters: [calder]), now: now)
         let listed = items(entries).filter { $0.id.hasPrefix("calder.job.") }
-        #expect(listed.count == MenuBarMenuLayout.inlineJobLimit)
-        #expect(listed.contains { $0.id == "calder.job.5" })
-        #expect(listed.first { $0.id == "calder.job.5" }?.trailing?.hasPrefix("⚠\u{FE0E} ") == true)
-        #expect(listed.first { $0.id == "calder.job.1" }?.trailing?.hasPrefix("⚠") == false)
-        #expect(listed.first { $0.id == "calder.job.5" }?.toolTip?.contains("2 of 4 GPUs idle") == true)
+        #expect(listed.map(\.id) == ["calder.job.4", "calder.job.2", "calder.job.5"])
+        #expect(listed.first { $0.id == "calder.job.4" }?.trailing == "4 h 30 of 5 h")
+        #expect(listed.first { $0.id == "calder.job.4" }?.trailingIsWarning == true)
+        #expect(listed.first { $0.id == "calder.job.2" }?.trailing?.hasPrefix("⚠\u{FE0E} ") == true)
+        #expect(listed.first { $0.id == "calder.job.2" }?.toolTip?.contains("2 of 4 GPUs idle") == true)
+        #expect(listed.first { $0.id == "calder.job.5" }?.trailingIsWarning == false)
+    }
+
+    @Test("Attention first: one line each, the cluster and the sentence, going to the overview's fix")
+    func attentionFirst() {
+        let item = OverviewAttentionItem(
+            id: "pool.L40", text: "No L40 can start", help: "Every L40 node accepts no work.",
+            tone: .warning, systemImage: "memorychip", tab: .capacity,
+            sentence: "No L40 node accepts work, so no L40 job can start."
+        )
+        let lines = MenuAttentionLine.lines([OverviewAttentionRow(profile: .calder, item: item)])
+        #expect(lines.first?.title == "Calder · No L40 node accepts work, so no L40 job can start.")
+        #expect(lines.first?.fix == .open(.capacity))
+        #expect(lines.first?.help.hasSuffix("Open Capacity") == true)
+        let calder = digestCluster(.calder, .live, jobs: [running("1")])
+        let entries = MenuBarMenuLayout.build(digest: MenuBarDigest(clusters: [calder]), attention: lines, now: now)
+        #expect(Array(ids(entries).prefix(3)) == ["attention.\(lines[0].id)", "attention.separator", "calder.header"])
+        #expect(items(entries).first?.command == .fix(.open(.capacity), .calder))
+        // Without anything to look at, the menu starts with the clusters.
+        #expect(ids(MenuBarMenuLayout.build(digest: MenuBarDigest(clusters: [calder]), now: now)).first == "calder.header")
     }
 
     @Test("The jobs submenu caps its rows and its '+N more' adds up; it ends with Open in Dashboard")

@@ -34,6 +34,14 @@ struct FilesDashboard: View {
     @State private var showDeleteStepOne = false
     @State private var showDeleteStepTwo = false
     @State private var isDropTargeted = false
+    /// Where a ⇧-click range starts and where the keys move from; the
+    /// selected paths themselves are the browser's `selection`.
+    @State private var selectionAnchor: String?
+    @State private var selectionCursor: String?
+    @State private var listWidth: CGFloat = 0
+    @State private var typeSelectBuffer = ""
+    @State private var typeSelectTime = Date.distantPast
+    @FocusState private var listFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.signInFlow) private var signInFlow
 
@@ -43,17 +51,11 @@ struct FilesDashboard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.group) {
-            toolbarRow
-            shortcutRow
-            bannerRow
-
+            navigationRow
             content
-
-            FileActivityStrip(activity: files.activity)
-            footer
+            statusRow
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(AppMotion.ease, value: files.banner)
         // ContentView keys each cluster's dashboard by cluster id, so this
         // also runs on every sidebar switch to this cluster.
         .onAppear {
@@ -208,16 +210,20 @@ struct FilesDashboard: View {
 
     // MARK: Toolbar
 
-    private var toolbarRow: some View {
+    /// Back and forward, the places menu and the breadcrumb, then the
+    /// filter, hidden files and reload. ⌘[ and ⌘] go back and forward, ⌘↑
+    /// to the enclosing folder, ⌘L types a path.
+    private var navigationRow: some View {
         HStack(spacing: Spacing.item) {
-            HStack(spacing: Spacing.tight) {
+            ControlGroup {
                 Button {
                     files.goBack()
                 } label: {
                     Image(systemName: "chevron.left")
                 }
                 .disabled(!files.canGoBack)
-                .help("Back")
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Back (⌘[)")
                 .accessibilityLabel("Back")
 
                 Button {
@@ -226,12 +232,13 @@ struct FilesDashboard: View {
                     Image(systemName: "chevron.right")
                 }
                 .disabled(!files.canGoForward)
-                .help("Forward")
+                .keyboardShortcut("]", modifiers: .command)
+                .help("Forward (⌘])")
                 .accessibilityLabel("Forward")
             }
-            .buttonStyle(.bordered)
+            .fixedSize()
 
-            BreadcrumbView(path: files.currentPath) { path in
+            FilesLocationBar(path: files.currentPath, places: files.shortcuts) { path in
                 files.navigate(to: path)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,8 +259,21 @@ struct FilesDashboard: View {
             }
             .buttonStyle(.bordered)
             .disabled(files.currentPath.isEmpty || files.isLoading)
-            .help("Refresh listing")
-            .accessibilityLabel("Refresh listing")
+            .help("Reload the listing")
+            .accessibilityLabel("Reload the listing")
+        }
+        .background {
+            // ⌘↑, as in Finder: the enclosing folder.
+            Button("Enclosing Folder") {
+                if let parent = FileBreadcrumb.parent(of: files.currentPath) {
+                    files.navigate(to: parent)
+                }
+            }
+            .keyboardShortcut(.upArrow, modifiers: .command)
+            .disabled(FileBreadcrumb.parent(of: files.currentPath) == nil)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
     }
 
@@ -292,58 +312,6 @@ struct FilesDashboard: View {
         .accessibilityLabel("Filter listing")
     }
 
-    @ViewBuilder
-    private var shortcutRow: some View {
-        let shortcuts = files.shortcuts
-        if !shortcuts.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Spacing.item) {
-                    ForEach(shortcuts) { shortcut in
-                        ShortcutChip(
-                            label: shortcut.label,
-                            systemImage: shortcut.icon,
-                            isCurrent: shortcut.path == files.currentPath
-                        ) {
-                            files.navigate(to: shortcut.path)
-                        }
-                        .help(shortcut.detail)
-                        .accessibilityHint(shortcut.detail)
-                    }
-                }
-                .padding(.vertical, Spacing.hairline)
-            }
-            .accessibilityLabel("\(clusterName) location shortcuts")
-        }
-    }
-
-    @ViewBuilder
-    private var bannerRow: some View {
-        if let banner = files.banner {
-            FilesBanner(
-                message: banner.message,
-                isError: banner.isError,
-                actionTitle: banner.action.map(Self.actionTitle),
-                onAction: {
-                    if let action = banner.action {
-                        files.perform(action)
-                    }
-                },
-                onDismiss: {
-                    files.dismissBanner()
-                }
-            )
-        }
-    }
-
-    private static func actionTitle(_ action: FileBrowserModel.Banner.Action) -> String {
-        switch action {
-        case .reveal:
-            return "Show"
-        case .openTrash:
-            return "Open Trash"
-        }
-    }
-
     // MARK: Main content
 
     @ViewBuilder
@@ -363,12 +331,12 @@ struct FilesDashboard: View {
                 }
             }
         } else {
-            tableArea
+            listArea
         }
     }
 
-    private var tableArea: some View {
-        fileTable
+    private var listArea: some View {
+        fileList
             .overlay {
                 if files.isLoading && !files.isAwaitingServerFilter {
                     loadingOverlay
@@ -384,55 +352,145 @@ struct FilesDashboard: View {
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleDrop(providers)
             }
-            .onDeleteCommand {
-                beginTrash(files.selectedEntries)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .groupSurface(padding: Spacing.item)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var fileTable: some View {
-        Table(files.visibleEntries, selection: $files.selection, sortOrder: $files.sortOrder) {
-            TableColumn("Name", value: \.sortName) { entry in
-                FileNameCell(entry: entry, isPending: files.pendingPaths.contains(entry.path))
+    /// The listing in the Jobs list's family: a pinned header that sorts,
+    /// rows at explicit column widths, Finder's selection rules
+    /// (`FileSelection`) and keys: ↑ ↓ (⇧ grows the range), Return opens as
+    /// a double-click does, typing selects by name, Delete moves to the
+    /// trash, Esc clears the selection.
+    private var fileList: some View {
+        let entries = files.visibleEntries
+        let layout = FileListLayout(width: listWidth)
+        let selected = files.selection
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        ForEach(entries) { entry in
+                            row(entry, layout: layout, isSelected: selected.contains(entry.id))
+                        }
+                    } header: {
+                        FileListHeaderRow(layout: layout, sort: sortBinding)
+                            .background(AppColor.windowBackground)
+                    }
+                }
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: FileListWidthKey.self, value: geometry.size.width)
+                    }
+                }
             }
-            .width(min: 200, ideal: 340)
-
-            TableColumn("Size", value: \.sortSize) { entry in
-                Text(FileDisplay.sizeText(entry))
-                    .font(AppFont.body.monospacedDigit())
-                    .foregroundStyle(AppColor.textSecondary)
+            .onPreferenceChange(FileListWidthKey.self) { width in
+                if abs(width - listWidth) >= 1 {
+                    listWidth = width
+                }
             }
-            .width(min: 60, ideal: 84)
-
-            TableColumn("Modified", value: \.sortModified) { entry in
-                Text(FileDisplay.modifiedText(entry.modifiedAt))
-                    .font(AppFont.supporting)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .help(FileDisplay.modifiedTooltip(entry.modifiedAt))
+            .contextMenu {
+                contextMenuItems(for: [])
             }
-            .width(min: 90, ideal: 130)
-
-            TableColumn("Owner", value: \.sortOwner) { entry in
-                Text(entry.owner ?? missingValuePlaceholder)
-                    .font(AppFont.supporting)
-                    .foregroundStyle(AppColor.textSecondary)
+            .focusable()
+            .focused($listFocused)
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                let step: Int
+                switch direction {
+                case .up: step = -1
+                case .down: step = 1
+                default: return
+                }
+                let moved = FileSelection.move(by: step, extending: NSEvent.modifierFlags.contains(.shift), in: selectionState, order: order)
+                apply(moved)
+                if let cursor = moved.cursor {
+                    proxy.scrollTo(cursor)
+                }
             }
-            .width(min: 60, ideal: 90)
-
-            TableColumn("Mode", value: \.sortMode) { entry in
-                Text(entry.permissions ?? missingValuePlaceholder)
-                    .font(AppFont.identifier)
-                    .foregroundStyle(AppColor.textSecondary)
+            .onKeyPress(.return) {
+                openSelection()
+                return .handled
             }
-            .width(min: 80, ideal: 96)
+            .onKeyPress(characters: .alphanumerics.union(.punctuationCharacters), phases: .down) { press in
+                guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else {
+                    return .ignored
+                }
+                let now = Date()
+                typeSelectBuffer = now.timeIntervalSince(typeSelectTime) < 1 ? typeSelectBuffer + press.characters : press.characters
+                typeSelectTime = now
+                if let id = FileSelection.typeSelect(typeSelectBuffer, rows: files.visibleEntries.map { (id: $0.id, name: $0.name) }) {
+                    apply(FileSelectionState(selected: [id], anchor: id, cursor: id))
+                    proxy.scrollTo(id)
+                }
+                return .handled
+            }
+            .onCommand(#selector(NSResponder.selectAll(_:))) {
+                apply(FileSelectionState(selected: Set(order), anchor: order.first, cursor: order.last))
+            }
+            .onDeleteCommand {
+                beginTrash(files.selectedEntries)
+            }
+            .onExitCommand {
+                apply(FileSelectionState())
+            }
         }
-        .contextMenu(forSelectionType: RemoteFileEntry.ID.self) { ids in
-            contextMenuItems(for: ids)
-        } primaryAction: { ids in
-            handleDoubleClick(ids)
+    }
+
+    private func row(_ entry: RemoteFileEntry, layout: FileListLayout, isSelected: Bool) -> some View {
+        FileListRowView(
+            entry: entry,
+            layout: layout,
+            isSelected: isSelected,
+            isFocused: listFocused,
+            isPending: files.pendingPaths.contains(entry.path)
+        )
+        .equatable()
+        .id(entry.id)
+        .onTapGesture(count: 2) {
+            openEntries([entry])
         }
+        .simultaneousGesture(TapGesture().onEnded {
+            let flags = NSEvent.modifierFlags
+            apply(FileSelection.click(entry.id, command: flags.contains(.command), shift: flags.contains(.shift), in: selectionState, order: order))
+            listFocused = true
+        })
+        .contextMenu {
+            contextMenuItems(for: FileSelection.contextTargets(clicked: entry.id, selected: files.selection))
+        }
+        .accessibilityAction {
+            apply(FileSelectionState(selected: [entry.id], anchor: entry.id, cursor: entry.id))
+            openEntries([entry])
+        }
+    }
+
+    private var order: [String] {
+        files.visibleEntries.map(\.id)
+    }
+
+    private var selectionState: FileSelectionState {
+        FileSelectionState(selected: files.selection, anchor: selectionAnchor, cursor: selectionCursor)
+    }
+
+    private func apply(_ state: FileSelectionState) {
+        if files.selection != state.selected {
+            files.selection = state.selected
+        }
+        selectionAnchor = state.anchor
+        selectionCursor = state.cursor
+    }
+
+    /// Return opens the one selected item, as a double-click does.
+    private func openSelection() {
+        let targets = files.selectedEntries
+        if targets.count == 1 {
+            openEntries(targets)
+        }
+    }
+
+    private var sortBinding: Binding<FileListSort> {
+        Binding(
+            get: { FileListSort(files.sortOrder) },
+            set: { files.sortOrder = $0.comparators }
+        )
     }
 
     private var loadingOverlay: some View {
@@ -517,16 +575,21 @@ struct FilesDashboard: View {
     /// line is the only sign the folder holds more than is shown, so it uses
     /// the legible text shade: a plain system orange caption measures about
     /// 2:1 on the light window background (and plain `.secondary` about 4:1).
-    static func itemsSummaryColor(truncated: Bool, in scheme: ColorScheme) -> Color {
+    nonisolated static func itemsSummaryColor(truncated: Bool, in scheme: ColorScheme) -> Color {
         truncated ? Color.orange.legibleText(in: scheme) : AppColor.textSecondary
     }
 
-    private var footer: some View {
+    /// One strip at the page's bottom: what the listing holds on the left,
+    /// file activity and the latest message on the right
+    /// (`FilesActivityStatus`).
+    private var statusRow: some View {
         HStack(spacing: Spacing.group) {
             if files.listing != nil {
                 Text(itemsSummary)
                     .font(AppFont.caption.monospacedDigit())
                     .foregroundStyle(Self.itemsSummaryColor(truncated: files.listing?.truncated == true, in: colorScheme))
+                    .lineLimit(1)
+                    .layoutPriority(1)
                     .help(itemsHelp)
             }
 
@@ -549,11 +612,21 @@ struct FilesDashboard: View {
                     .truncationMode(.middle)
             }
 
-            Spacer(minLength: Spacing.item)
-
             if let usage = files.diskUsageResult {
                 diskUsageChip(usage)
             }
+
+            Spacer(minLength: Spacing.item)
+
+            // A message gives way to the counts and truncates (its full
+            // text is one click away); the activity line keeps its action.
+            FilesActivityStatus(
+                activity: files.activity,
+                banner: files.banner,
+                onBannerAction: { files.perform($0) },
+                onDismissBanner: { files.dismissBanner() }
+            )
+            .frame(minWidth: 160, alignment: .trailing)
         }
         .frame(minHeight: 20)
     }
@@ -649,6 +722,8 @@ struct FilesDashboard: View {
                 .disabled(onOpenShellAt == nil)
             }
         } else if targets.contains(where: \.nameIsLossy) {
+            Text(FileListFormat.menuTitle(for: targets.map(\.name)))
+            Divider()
             Button("Copy Path") {
                 if let entry = targets.first {
                     copyPath(entry)
@@ -657,6 +732,9 @@ struct FilesDashboard: View {
             Text("Name is not valid UTF-8 — rename it in the Terminal")
         } else {
             let actionable = targets.filter { !files.isPending($0) }
+            // What the menu acts on: a right-click does not select the row.
+            Text(FileListFormat.menuTitle(for: targets.map(\.name)))
+            Divider()
             Button("Open") {
                 openEntries(targets)
             }
@@ -705,14 +783,6 @@ struct FilesDashboard: View {
             }
             .disabled(actionable.isEmpty)
         }
-    }
-
-    private func handleDoubleClick(_ ids: Set<RemoteFileEntry.ID>) {
-        let targets = contextTargets(for: ids)
-        guard targets.count == 1, let entry = targets.first else {
-            return
-        }
-        openEntries([entry])
     }
 
     private func openEntries(_ entries: [RemoteFileEntry]) {
@@ -973,211 +1043,6 @@ enum FileDisplay {
     /// "12.3 MB/s".
     static func rateText(_ bytesPerSecond: Double) -> String {
         byteFormatter.string(fromByteCount: Int64(bytesPerSecond.rounded())) + "/s"
-    }
-}
-
-// MARK: - Name cell
-
-private struct FileNameCell: View {
-    let entry: RemoteFileEntry
-    /// A trash, delete, rename or new-folder operation is in flight here.
-    let isPending: Bool
-
-    var body: some View {
-        HStack(spacing: Spacing.iconToLabel) {
-            Image(systemName: entry.systemIconName)
-                .font(AppFont.body)
-                .foregroundStyle(iconColor)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            Text(entry.name)
-                .font(AppFont.body)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if entry.nameIsLossy {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(AppFont.caption)
-                    .foregroundStyle(.orange)
-                    .help("This name is not valid UTF-8, so the app cannot act on it. Rename it in the Terminal.")
-            }
-            if entry.kind == .symlink, let target = entry.linkTarget, !target.isEmpty {
-                Text("→ \(target)")
-                    .font(AppFont.identifier)
-                    .foregroundStyle(AppColor.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            if isPending {
-                ProgressView()
-                    .controlSize(.mini)
-                    .accessibilityLabel("Change in progress")
-            }
-        }
-        .opacity(isPending ? Opacity.dimmed : 1)
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Neutral for every kind: the symbol tells a folder from a file or a
-    /// link.
-    private var iconColor: Color {
-        AppColor.textSecondary
-    }
-}
-
-// MARK: - Breadcrumb
-
-private struct BreadcrumbView: View {
-    let path: String
-    let onNavigate: (String) -> Void
-
-    private struct Crumb: Identifiable, Equatable {
-        let label: String
-        let path: String
-        var id: String { path.isEmpty ? "ellipsis" : path }
-    }
-
-    private var crumbs: [Crumb] {
-        guard path.hasPrefix("/") else {
-            return []
-        }
-        var result = [Crumb(label: "/", path: "/")]
-        var running = ""
-        for component in path.split(separator: "/") {
-            running += "/\(component)"
-            result.append(Crumb(label: String(component), path: running))
-        }
-        return result
-    }
-
-    /// Deep paths keep the root and the last three segments, with a
-    /// non-clickable ellipsis standing in for the middle.
-    private var displayCrumbs: [Crumb] {
-        let all = crumbs
-        guard all.count > 6 else {
-            return all
-        }
-        return Array(all.prefix(2)) + [Crumb(label: "…", path: "")] + Array(all.suffix(3))
-    }
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.tight) {
-                if displayCrumbs.isEmpty {
-                    Text("No folder open")
-                        .font(AppFont.supporting)
-                        .foregroundStyle(AppColor.textSecondary)
-                } else {
-                    ForEach(displayCrumbs) { crumb in
-                        crumbView(crumb)
-                        if crumb != displayCrumbs.last {
-                            Image(systemName: "chevron.right")
-                                .font(AppSymbol.control)
-                                .imageScale(.small)
-                                .foregroundStyle(.tertiary)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, Spacing.group)
-            .padding(.vertical, Spacing.iconToLabel)
-        }
-        .chipSurface(horizontal: 0, vertical: 0)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Current path")
-        .accessibilityValue(path.isEmpty ? "No folder open" : path)
-    }
-
-    @ViewBuilder
-    private func crumbView(_ crumb: Crumb) -> some View {
-        if crumb.path.isEmpty {
-            Text(crumb.label)
-                .font(AppFont.supporting)
-                .foregroundStyle(AppColor.textSecondary)
-        } else {
-            Button {
-                onNavigate(crumb.path)
-            } label: {
-                Text(crumb.label)
-                    .font(AppFont.identifier)
-                    .foregroundStyle(crumb.path == path ? Color.primary : AppColor.textSecondary)
-                    .lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .help(crumb.path)
-            .accessibilityLabel("Go to \(crumb.path)")
-        }
-    }
-}
-
-// MARK: - Shortcut chip
-
-private struct ShortcutChip: View {
-    let label: String
-    let systemImage: String
-    let isCurrent: Bool
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Label(label, systemImage: systemImage)
-                .font(AppFont.caption.weight(isCurrent ? .semibold : .medium))
-                .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel, isSelected: isCurrent, isHovered: isHovered && !isCurrent)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .animation(AppMotion.ease, value: isHovered)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-// MARK: - Banner
-
-private struct FilesBanner: View {
-    let message: String
-    let isError: Bool
-    let actionTitle: String?
-    let onAction: () -> Void
-    let onDismiss: () -> Void
-
-    private var color: Color {
-        isError ? .red : .green
-    }
-
-    var body: some View {
-        HStack(spacing: Spacing.item) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(color)
-                .accessibilityHidden(true)
-            Text(message)
-                .font(AppFont.caption)
-                .lineLimit(4)
-                .textSelection(.enabled)
-                .help(message)
-            Spacer(minLength: Spacing.iconToLabel)
-            if let actionTitle {
-                Button(actionTitle, action: onAction)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(AppSymbol.control)
-                    .imageScale(.small)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(AppColor.textSecondary)
-            .accessibilityLabel("Dismiss message")
-        }
-        .padding(.horizontal, Spacing.group)
-        .padding(.vertical, Spacing.item)
-        .groupSurface(padding: 0)
-        .transition(AppMotion.slide(.top))
-        .accessibilityElement(children: .contain)
     }
 }
 

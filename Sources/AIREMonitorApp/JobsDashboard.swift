@@ -238,7 +238,7 @@ struct QueueHistoryChart: View {
         )
     }
 
-    static func series(_ slice: TrendSlice) -> TrendSeries {
+    nonisolated static func series(_ slice: TrendSlice) -> TrendSeries {
         slice.series { Double($0.runningJobs + $0.pendingJobs) }
     }
 }

@@ -569,7 +569,9 @@ private struct OverviewClusterFigures: View {
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
                         Text(storageFigure(storage))
                             .font(AppFont.bodyEmphasised.monospacedDigit())
-                            .foregroundStyle(storage.usageTone.color.legibleText(in: colorScheme))
+                            // Plain while the space is fine; toned from the
+                            // warning threshold (never green).
+                            .foregroundStyle(storage.usageTone == .normal ? AppColor.textPrimary : storage.usageTone.color.legibleText(in: colorScheme))
                         Text(storageDetail(storage))
                             .font(AppFont.supporting.monospacedDigit())
                             .foregroundStyle(AppColor.textSecondary)
@@ -585,26 +587,15 @@ private struct OverviewClusterFigures: View {
     }
 
     private func jobsText(_ counts: JobQueueCounts) -> String {
-        var parts = ["\(groupedNumber(counts.running)) running", "\(groupedNumber(counts.pending)) pending"]
-        if counts.held > 0 {
-            parts.append("\(groupedNumber(counts.held)) held")
-        }
-        return parts.joined(separator: " · ")
+        OverviewFormat.jobsText(counts)
     }
 
-    /// "85%", "92% files", "over quota".
     private func storageFigure(_ item: StorageSummary) -> String {
-        if item.overQuota == true {
-            return "over quota"
-        }
-        if item.fileCountDominates, let files = item.fileUsedPercent {
-            return "\(percentText(files)) files"
-        }
-        return percentText(OverviewFormat.usedPercent(item))
+        OverviewFormat.storageFigure(item)
     }
 
     private func storageDetail(_ item: StorageSummary) -> String {
-        item.kind.isSharedAcrossClusters ? "shared by all clusters" : OverviewFormat.usageText(item)
+        OverviewFormat.storageDetail(item)
     }
 
     private func storageHelp(_ item: StorageSummary) -> String {
@@ -712,30 +703,6 @@ private struct OverviewCardPlaceholder<Action: View>: View {
     }
 }
 
-// MARK: - Meters
-
-/// One pool's GPUs split into idle (startable), in use, stranded,
-/// unavailable and unknown, in the shared capacity colours. Shared by the
-/// overview tiles and the menu bar's GPU rows, so a pool looks the same on
-/// both.
-struct GPUPoolMeter: View {
-    let pool: GPUPool
-    var height: CGFloat = MeterSize.primary
-
-    nonisolated static func segments(_ pool: GPUPool) -> [MeterSegment] {
-        [
-            MeterSegment(id: "Idle", value: pool.idle, color: AppColor.idle),
-            MeterSegment(id: "In use", value: pool.allocated, color: AppColor.inUse),
-            MeterSegment(id: "Stranded", value: pool.stranded, color: AppColor.stranded),
-            .unavailable(value: pool.unavailable),
-            MeterSegment(id: "Unknown", value: pool.unknown, color: AppColor.unknown)
-        ]
-    }
-
-    var body: some View {
-        SegmentedMeter(segments: Self.segments(pool), height: height)
-    }
-}
 
 // MARK: - Layouts
 

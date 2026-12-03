@@ -235,6 +235,18 @@ struct StorageToneTests {
         #expect(space.pressurePercent == 95)
         #expect(space.usageTone == .critical)
     }
+
+    @Test("A storage meter is never green: the in-use colour while fine, the tones from their thresholds")
+    func meterColour() {
+        #expect(StatusTone.normal.storageMeterColor == AppColor.inUse)
+        #expect(StatusTone.warning.storageMeterColor == StatusTone.warning.color)
+        #expect(StatusTone.critical.storageMeterColor == StatusTone.critical.color)
+        #expect(StatusTone.unavailable.storageMeterColor == StatusTone.unavailable.color)
+        let healthy = StorageSummary(label: "Scratch", usedPercent: 74)
+        #expect(StorageCard.statusColor(for: healthy) == AppColor.inUse)
+        #expect(StorageCard.statusColor(for: healthy) != StatusTone.normal.color)
+        #expect(StorageCard.statusColor(for: StorageSummary(label: "Scratch", usedPercent: 85)) == StatusTone.warning.color)
+    }
 }
 
 // MARK: - Partitions

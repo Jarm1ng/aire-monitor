@@ -26,22 +26,26 @@ enum WidgetLayout {
     static let filePollInterval: TimeInterval = 2
     /// How often relative ages ("12 min ago") are re-rendered.
     static let ageRefreshInterval: TimeInterval = 30
-    /// Opacity and saturation of a row's numbers while they are not live, so
-    /// an old "1 free" can never pass for a current one at a glance.
-    static let staleOpacity: Double = 0.55
-    static let staleSaturation: Double = 0.2
 
     /// Header, one row per cluster (at least one, for the empty state) and
     /// the footer: about 116 pt per cluster on top of 90 pt of chrome.
     static func height(forClusterRows rows: Int) -> CGFloat {
-        let rows = max(rows, 1)
+        height(forRowHeights: Array(repeating: clusterRowHeight, count: max(rows, 1)))
+    }
+
+    /// Header, the rows at their own heights, and the footer.
+    static func height(forRowHeights rows: [CGFloat]) -> CGFloat {
+        let rows = rows.isEmpty ? [clusterRowHeight] : rows
         return verticalPadding * 2
             + headerHeight
             + sectionSpacing * 2
             + footerHeight
-            + CGFloat(rows) * clusterRowHeight
-            + CGFloat(rows - 1) * clusterRowSpacing
+            + rows.reduce(0, +)
+            + CGFloat(rows.count - 1) * clusterRowSpacing
     }
+
+    /// The surface's padding around a cluster block (`widgetSurface()`).
+    static let surfacePadding: CGFloat = 10
 }
 
 enum WidgetPalette {
@@ -107,12 +111,6 @@ enum WidgetPalette {
         }
         return gpuColor(allocatedRatio: ratio).opacity(ratio > 0 ? 0.88 : 0.80)
     }
-
-    /// Same thresholds as the app's StalenessBadge: orange while cached data
-    /// is under an hour old, red from an hour (HPCDefaults.snapshotOldAfter).
-    static func ageColor(age: TimeInterval) -> Color {
-        age >= HPCDefaults.snapshotOldAfter ? red : orange
-    }
 }
 
 extension ClusterIdentity {
@@ -127,7 +125,7 @@ extension ClusterIdentity {
 extension View {
     func widgetSurface() -> some View {
         self
-            .padding(10)
+            .padding(WidgetLayout.surfacePadding)
             .background(WidgetPalette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
@@ -141,13 +139,6 @@ extension View {
             .lineLimit(1)
             .minimumScaleFactor(0.78)
             .truncationMode(.tail)
-    }
-
-    /// Mutes numbers that are not live (cached, paused or off).
-    func staleDimmed(_ isStale: Bool) -> some View {
-        self
-            .opacity(isStale ? WidgetLayout.staleOpacity : 1)
-            .saturation(isStale ? WidgetLayout.staleSaturation : 1)
     }
 }
 
@@ -191,20 +182,3 @@ struct WidgetLogoMark: View {
     }
 }
 
-/// Circular cluster monogram in the cluster's accent colour, mirroring the
-/// app's ClusterBadge.
-struct ClusterMonogram: View {
-    let identity: ClusterIdentity
-    var size: CGFloat = 20
-
-    var body: some View {
-        Text(identity.monogram)
-            .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(identity.accentColor.gradient, in: Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-            // The cluster name is always printed right next to the badge.
-            .accessibilityHidden(true)
-    }
-}

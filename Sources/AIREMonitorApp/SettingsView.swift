@@ -62,11 +62,17 @@ enum SettingsTab: String, CaseIterable {
     /// when that is where the fix is.
     @MainActor
     func open(with openSettings: OpenSettingsAction, showingAdvanced: Bool = false, defaults: UserDefaults = .standard) {
+        prepare(showingAdvanced: showingAdvanced, defaults: defaults)
+        openSettings()
+    }
+
+    /// The tab (and its Advanced rows) the Settings window opens on, for an
+    /// opener outside SwiftUI (the menu bar).
+    func prepare(showingAdvanced: Bool = false, defaults: UserDefaults = .standard) {
         defaults.set(rawValue, forKey: Self.storageKey)
         if showingAdvanced, let key = advancedKey {
             defaults.set(true, forKey: key)
         }
-        openSettings()
     }
 }
 
@@ -496,7 +502,7 @@ struct QuietHoursControls: View {
         .padding(.leading, Spacing.groupLarge)
     }
 
-    static func caption(_ quietHours: QuietHours) -> String {
+    nonisolated static func caption(_ quietHours: QuietHours) -> String {
         guard quietHours.isEnabled else {
             return "No quiet hours: a Duo push may come at any time of day or night."
         }
@@ -507,7 +513,7 @@ struct QuietHoursControls: View {
     }
 
     /// A minute of the day in the user's time format ("08:00", "8:00 AM").
-    static func clock(_ minute: Int) -> String {
+    nonisolated static func clock(_ minute: Int) -> String {
         QuietHours.localClock(minute, calendar: .autoupdatingCurrent)
     }
 

@@ -7,9 +7,10 @@ import SwiftUI
 // in the file is ambiguous between SwiftTerm.Color and SwiftUI.Color.
 private typealias Color = SwiftUI.Color
 
-/// Terminal tab of one cluster's dashboard: a session strip of glass pills,
-/// the active terminal filling the remaining space, and a quick-command chip
-/// row. Sessions live in the cluster's own `TerminalManager`
+/// Terminal tab of one cluster's dashboard: one slim strip of tabs (state
+/// dot, title, close; a log tail names its job) over the active terminal,
+/// which fills the page. The quick commands are a menu in the tab row
+/// (`TerminalTabActions`). Sessions live in the cluster's own `TerminalManager`
 /// (`session.terminals`), so switching tabs or clusters never interrupts a
 /// running ssh, and everything here — new shells, chips, restarts — goes
 /// to this cluster only. The header names the cluster, so an AIRE terminal
@@ -22,10 +23,8 @@ struct TerminalDashboard: View {
     private var clusterName: String { session.displayName }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.group) {
-            if manager.sessions.isEmpty {
-                emptyHintBar
-            } else {
+        VStack(alignment: .leading, spacing: Spacing.item) {
+            if !manager.sessions.isEmpty {
                 sessionStrip
             }
 
@@ -56,8 +55,6 @@ struct TerminalDashboard: View {
                     }
                 }
             }
-
-            quickCommandRow
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(AppMotion.ease, value: manager.sessions.isEmpty)
@@ -72,11 +69,17 @@ struct TerminalDashboard: View {
 
     // MARK: Session strip
 
+    /// One slim strip of tabs, hairlines between them.
     private var sessionStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.item) {
-                ForEach(manager.sessions) { terminal in
-                    SessionPill(
+            HStack(spacing: 0) {
+                ForEach(Array(manager.sessions.enumerated()), id: \.element.id) { index, terminal in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(AppColor.hairline)
+                            .frame(width: 1, height: 14)
+                    }
+                    SessionTab(
                         session: terminal,
                         isActive: manager.activeSession?.id == terminal.id,
                         onSelect: { manager.activeSessionID = terminal.id },
@@ -84,9 +87,8 @@ struct TerminalDashboard: View {
                     )
                 }
             }
-            .padding(.vertical, Spacing.hairline)
         }
-        .animation(AppMotion.spring, value: manager.sessions.count)
+        .animation(AppMotion.ease, value: manager.sessions.count)
         .accessibilityLabel("\(clusterName) terminal sessions")
     }
 
@@ -104,58 +106,6 @@ struct TerminalDashboard: View {
                 manager.close(terminal)
             }
         }
-    }
-
-    /// One-line hint shown in place of the session strip while no session
-    /// exists, so the strip area never collapses and jumps the layout.
-    private var emptyHintBar: some View {
-        HStack(spacing: Spacing.iconToLabel) {
-            Image(systemName: "keyboard")
-                .font(AppFont.caption.weight(.semibold))
-            Text("⌘ Return opens a shell on the \(clusterName) login node")
-                .font(AppFont.caption)
-        }
-        .foregroundStyle(AppColor.textSecondary)
-        .padding(.vertical, Spacing.hairline)
-        .frame(minHeight: 28, alignment: .leading)
-        .transition(.opacity)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: Quick commands
-
-    /// Rebuilt from the profile and the latest partition list on every
-    /// render: cheap (five tiny values) and it can never go stale against
-    /// the cluster this view shows.
-    private var quickCommandItems: [TerminalQuickCommand] {
-        TerminalQuickCommand.items(for: session.profile, partitions: session.snapshot?.partitions)
-    }
-
-    private var quickCommandRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.item) {
-                ForEach(quickCommandItems) { item in
-                    QuickCommandChip(
-                        title: item.title,
-                        systemImage: item.systemImage,
-                        accessibilityHint: item.opensDedicatedSession
-                            ? "Opens in its own \(clusterName) tab"
-                            : "Types into the active \(clusterName) shell unless a full-screen program "
-                                + "is open there; otherwise runs in its own tab"
-                    ) {
-                        manager.runQuickCommand(
-                            item.command,
-                            title: item.title,
-                            settings: session.settings,
-                            prefersDedicatedSession: item.opensDedicatedSession
-                        )
-                    }
-                    .help(item.command)
-                }
-            }
-            .padding(.vertical, Spacing.hairline)
-        }
-        .accessibilityLabel("\(clusterName) quick commands")
     }
 }
 
@@ -182,8 +132,7 @@ private struct TerminalSessionPane: View {
                 statusBar(bar)
             }
         }
-        // Terminals want space: minimal padding around the terminal.
-        .groupSurface(padding: Spacing.item)
+        // The terminal fills the page: no card around it.
         .animation(AppMotion.ease, value: session.status)
         .animation(AppMotion.ease, value: session.isConnectionStalled)
     }
@@ -269,19 +218,19 @@ private struct TerminalHostView: NSViewRepresentable {
     func updateNSView(_ nsView: HPCTerminalView, context: Context) {}
 }
 
-// MARK: - Session pill
+// MARK: - Session tab
 
-private struct SessionPill: View {
+private struct SessionTab: View {
     @ObservedObject var session: TerminalSession
     let isActive: Bool
     let onSelect: () -> Void
     let onClose: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
         let presentation = session.statusPresentation
+        let label = TerminalTabLabel.make(kind: session.kind, title: session.title, clusterName: session.clusterName)
         HStack(spacing: Spacing.iconToLabel) {
             Group {
                 if session.status == .connecting {
@@ -291,13 +240,19 @@ private struct SessionPill: View {
                 } else {
                     Circle()
                         .fill(presentation.tone.color)
-                        .frame(width: 7, height: 7)
+                        .frame(width: 6, height: 6)
                 }
             }
             .accessibilityHidden(true)
-            Text(session.title)
+            if let systemImage = label.systemImage {
+                Image(systemName: systemImage)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            Text(label.text)
                 .font(AppFont.caption.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? Color.primary : AppColor.textSecondary)
+                .foregroundStyle(isActive ? AppColor.textPrimary : AppColor.textSecondary)
                 .lineLimit(1)
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -309,16 +264,18 @@ private struct SessionPill: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(AppColor.textSecondary)
+            .opacity(isActive || isHovered ? 1 : 0)
             .help(session.closingEndsWork ? "Close (asks first: the session is still running)" : "Close")
-            .accessibilityLabel("Close \(session.title) on \(session.clusterName)")
+            .accessibilityLabel("Close \(label.text) on \(session.clusterName)")
         }
         .padding(.leading, Spacing.item)
         .padding(.trailing, Spacing.tight)
         .padding(.vertical, Spacing.tight)
         .background {
-            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .fill(isActive ? AppColor.selectionFill : AppColor.groupFill)
-            if isHovered, !isActive {
+            if isActive {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(AppColor.selectionFill)
+            } else if isHovered {
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(AppColor.hoverFill)
             }
@@ -326,11 +283,11 @@ private struct SessionPill: View {
         .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
-        .help("\(session.title) on \(session.clusterName) — \(presentation.label). \(presentation.help)")
+        .help("\(label.help) — \(presentation.label). \(presentation.help)")
         .animation(AppMotion.ease, value: isActive)
         .animation(AppMotion.ease, value: isHovered)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Session \(session.title) on \(session.clusterName), \(presentation.label)")
+        .accessibilityLabel("\(label.text) on \(session.clusterName), \(presentation.label)")
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -427,31 +384,6 @@ enum TerminalCloseConfirmation {
         } else {
             finish(alert.runModal())
         }
-    }
-}
-
-// MARK: - Quick command chip
-
-private struct QuickCommandChip: View {
-    let title: String
-    let systemImage: String
-    let accessibilityHint: String
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(AppFont.caption.weight(.medium))
-                .chipSurface(horizontal: Spacing.item, vertical: Spacing.iconToLabel, isHovered: isHovered)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .animation(AppMotion.ease, value: isHovered)
-        .accessibilityLabel(title)
-        .accessibilityHint(accessibilityHint)
     }
 }
 

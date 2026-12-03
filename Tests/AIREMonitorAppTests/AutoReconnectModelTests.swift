@@ -95,7 +95,7 @@ final class ReconnectHarness {
 
     let root: TemporaryProjectRoot
     let ownsRoot: Bool
-    let suiteName = "hpc-monitor-tests-\(UUID().uuidString)"
+    let suiteName = TestDefaultsSuite.makeName()
     let defaults: UserDefaults
     let credentials: FakeCredentialStore
     let poster = FakeNotificationPoster()
@@ -223,7 +223,7 @@ final class ReconnectHarness {
         }
         stopped = true
         model.prepareForTermination()
-        UserDefaults().removePersistentDomain(forName: suiteName)
+        TestDefaultsSuite.remove(suiteName)
         if ownsRoot {
             root.remove()
         }

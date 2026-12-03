@@ -9,15 +9,8 @@ struct ClusterBadge: View {
     var size: CGFloat = 22
 
     var body: some View {
-        Text(profile.monogram)
-            .font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(profile.accent.color.gradient, in: Circle())
-            .overlay(Circle().stroke(Color.white.opacity(Opacity.selectionStrong), lineWidth: 1))
-            // The cluster name is printed beside the badge almost everywhere;
-            // labelling the badge too makes VoiceOver say it twice.
-            .accessibilityHidden(true)
+        // The desktop widget draws the same badge (HPCDesign).
+        MonogramBadge(monogram: profile.monogram, color: profile.accent.color, size: size)
     }
 }
 

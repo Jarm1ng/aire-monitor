@@ -31,21 +31,26 @@ let package = Package(
         // cluster identities. One implementation, so the surfaces can never
         // disagree about what "idle GPU" or "available node" means.
         .target(name: "HPCCore"),
+        // The design system the app and the desktop widget share: tokens,
+        // colour roles, meters and status shapes. One source, so the two
+        // can never drift apart.
+        .target(name: "HPCDesign", dependencies: ["HPCCore"]),
         .executableTarget(
             name: "AIREMonitorApp",
             dependencies: [
                 "HPCCore",
+                "HPCDesign",
                 .product(name: "SwiftTerm", package: "SwiftTerm")
             ]
         ),
-        .executableTarget(name: "AIREDesktopWidget", dependencies: ["HPCCore"]),
+        .executableTarget(name: "AIREDesktopWidget", dependencies: ["HPCCore", "HPCDesign"]),
         // Deterministic unit tests for the multi-cluster foundation:
         // connection settings and control-socket names, collector argv,
         // SSH failure wording, snapshot/cache decoding, preference migration.
         // No network, Keychain or ~/.ssh access; files go to temp dirs.
         .testTarget(
             name: "AIREMonitorAppTests",
-            dependencies: ["AIREMonitorApp", "HPCCore"],
+            dependencies: ["AIREMonitorApp", "HPCCore", "HPCDesign"],
             exclude: ["run_tests.sh"],
             swiftSettings: [
                 .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])
