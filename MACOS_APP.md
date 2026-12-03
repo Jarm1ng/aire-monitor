@@ -245,6 +245,8 @@ Connect on a cluster that is already live becomes the confirmed Reconnect. "Reco
 | ⌘F | The Jobs page's filter; Esc there clears it | Tab row |
 | ↑ ↓, Return | Move through the job list; Return shows the selected job in the inspector | Job list |
 | ↑ ↓ (⇧ to extend), ⌘A, Esc, Return, Delete | Move and select in the file list; Return opens the item, Delete moves the selection to the trash; typing selects by name | File list |
+| ← → ↑ ↓, Return | Move the cursor cell through the node map (↑ ↓ in the list); Return shows that node in the inspector | Capacity |
+| Esc | Clears the filter it is typed in (Jobs, the node filter, Files) and closes a popover | Filters, popovers |
 | ⌘, | Settings | App menu |
 | ⌘⏎ | A new shell (Terminal tab) | Tab row |
 | ⌘− and ⌘= | The terminal's text size (Terminal tab) | Tab row |
