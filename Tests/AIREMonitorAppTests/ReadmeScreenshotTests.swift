@@ -63,7 +63,9 @@ struct ReadmeScreenshotTests {
             }
 
             let job = try #require(calder.snapshot?.jobs.first { $0.jobId == Self.bigJobID })
-            // The inspector for the big job, cropped below its usage.
+            // The inspector for the big job, cropped below its usage, on
+            // the window's background as in the app (on transparency its
+            // text would be white on GitHub's white page).
             try renderPanel(scheme: scheme, appearance: appearance, size: CGSize(width: InspectorPresentation.idealWidth, height: 980), name: "job-usage-\(suffix)") {
                 JobInspectorContent(
                     profile: calder.profile,
@@ -73,6 +75,7 @@ struct ReadmeScreenshotTests {
                     actions: JobActions(tailOutput: { _ in }, browseWorkDir: { _ in }, cancel: { _ in }),
                     isSampling: .constant(true)
                 )
+                .background(DashboardBackdrop())
             }
 
             // The sidebar's session bar and the menu bar dropdown, each at
@@ -332,7 +335,9 @@ struct ReadmeScreenshotTests {
             .frame(height: 30)
             .background(Self.sidebarFill(scheme))
             HStack(spacing: 0) {
+                // The list's own selection would render as a black bar.
                 AppSidebar(model: model)
+                    .environment(\.drawsSidebarSelection, true)
                     .frame(width: Self.sidebarWidth)
                     .background(Self.sidebarFill(scheme))
                 Rectangle()

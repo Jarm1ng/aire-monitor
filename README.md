@@ -57,7 +57,7 @@ It refreshes every 10 seconds over persistent SSH sessions. Terminal, `scp`, `rs
 
 With sampling on, the Jobs list shows each running job's last GPU, CPU and memory figures. Click a job for the inspector: its **Usage** section gives a verdict, one row per GPU (utilisation, memory, power, temperature) and a chart of the last two hours.
 
-<p align="center"><img width="600" src="docs/images/job-usage-dark.png" alt="The job inspector's Usage section: a verdict, a trend chart and one row per GPU"></p>
+<p align="center"><img width="412" src="docs/images/job-usage-dark.png" alt="The job inspector's Usage section: a verdict, a trend chart and one row per GPU"></p>
 
 How it is measured: Slurm's own accounting leaves GPU utilisation empty on both clusters, so the figures come from the compute node itself.
 - Once a minute, while a job of yours runs, the login node opens an SSH connection to that job's node. The cluster allows this only on nodes running one of your jobs.

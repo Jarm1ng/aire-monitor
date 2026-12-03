@@ -8,12 +8,15 @@ import SwiftUI
 struct AppSidebar: View {
     @ObservedObject var model: AppModel
 
+    @Environment(\.drawsSidebarSelection) private var drawsSelection
+
     var body: some View {
-        List(selection: selection) {
+        List(selection: drawsSelection ? .constant(nil) : selection) {
             Label("Overview", systemImage: "square.grid.2x2")
                 .font(AppFont.bodyEmphasised)
                 .tag(SidebarSelection.overview)
                 .help("Overview (⌘0)")
+                .sidebarSelectionStandIn(drawsSelection, isSelected: model.selection == .overview)
 
             Section("Clusters") {
                 ForEach(Array(model.sessions.enumerated()), id: \.element.id) { index, session in
@@ -24,6 +27,7 @@ struct AppSidebar: View {
                         shortcutHint: index < 9 ? "⌘\(index + 1)" : nil
                     )
                     .tag(SidebarSelection.cluster(session.id))
+                    .sidebarSelectionStandIn(drawsSelection, isSelected: model.selection == .cluster(session.id))
                 }
             }
         }
@@ -235,6 +239,39 @@ private struct SidebarSummaryLine: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+        }
+    }
+}
+
+// MARK: - Offscreen renders
+
+private struct DrawsSidebarSelectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Offscreen renders only (the README's window shots). The list draws
+    /// its selection with a material that a layer render paints solid
+    /// black, so with this set the list selects nothing and the selected
+    /// row draws the selection fill itself: the look of the sidebar while
+    /// the page has the focus.
+    var drawsSidebarSelection: Bool {
+        get { self[DrawsSidebarSelectionKey.self] }
+        set { self[DrawsSidebarSelectionKey.self] = newValue }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func sidebarSelectionStandIn(_ isOn: Bool, isSelected: Bool) -> some View {
+        if isOn {
+            listRowBackground(
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(isSelected ? AppColor.selectionFill : SurfaceFill.clear)
+                    .padding(.horizontal, Spacing.group)
+            )
+        } else {
+            self
         }
     }
 }
