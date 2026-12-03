@@ -417,3 +417,19 @@ struct CapacityContrastTests {
         #expect(TextContrast.luminance(dark) >= TextContrast.luminance(TextContrast.macOS14Surface(.selection, isDark: true)) - 1e-9)
     }
 }
+
+@Suite("legibleText is remembered")
+struct LegibleTextCacheTests {
+    @Test("A remembered answer is the one worked out afresh, in both schemes")
+    func remembered() {
+        LegibleTextCache.shared.removeAll()
+        let tints: [Color] = [.orange, .green, .red, .gray, AppColor.inUse, AppColor.textSecondary, .secondary]
+        for scheme in [ColorScheme.light, .dark] {
+            for tint in tints {
+                let first = tint.legibleText(in: scheme)
+                #expect(first == tint.computedLegibleText(in: scheme))
+                #expect(tint.legibleText(in: scheme) == first)
+            }
+        }
+    }
+}
