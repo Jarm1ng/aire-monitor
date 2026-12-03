@@ -314,11 +314,11 @@ struct MaintenanceConflict: Equatable {
     let jobID: String
     let window: ReservationWindow
 
-    /// "Can't finish before maintenance on 14 Oct 08:00: its 1 day limit
-    /// would run into it, so it waits until after."
+    /// "Can't finish before maintenance on 14 Oct 08:00: its time limit
+    /// (1 day) would run into it, so it waits until after."
     func sentence(limit: String, calendar: Calendar = .current, locale: Locale = .current) -> String {
         let start = window.start.map { SchedulingText.moment($0, calendar: calendar, locale: locale) } ?? "soon"
-        return "Can't finish before maintenance on \(start): its \(SchedulingText.limit(limit)) limit would run into it, so it waits until after"
+        return "Can't finish before maintenance on \(start): its time limit (\(SchedulingText.limit(limit))) would run into it, so it waits until after"
     }
 
     /// The list's short form: "Waits for maintenance on 14 Oct 08:00".
