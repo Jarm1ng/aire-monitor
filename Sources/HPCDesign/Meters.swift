@@ -34,10 +34,16 @@ public struct MeterSegment: Identifiable {
 public struct SegmentedMeter: View {
     public let segments: [MeterSegment]
     public var height: CGFloat = MeterSize.primary
+    /// What VoiceOver calls the meter, and its value ("75 of 84 allocated,
+    /// 9 unavailable, 0 idle"); by default each segment's count by name.
+    public var spokenLabel: String
+    public var spokenValue: String?
 
-    public init(segments: [MeterSegment], height: CGFloat = MeterSize.primary) {
+    public init(segments: [MeterSegment], height: CGFloat = MeterSize.primary, spokenLabel: String = "Distribution", spokenValue: String? = nil) {
         self.segments = segments
         self.height = height
+        self.spokenLabel = spokenLabel
+        self.spokenValue = spokenValue
     }
 
     private var total: Int {
@@ -78,10 +84,10 @@ public struct SegmentedMeter: View {
         // Eases inside a state change, still on a refresh (`MeterMotion`).
         .modifier(MeterMotion())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Distribution")
+        .accessibilityLabel(spokenLabel)
         .accessibilityValue(
-            visibleSegments
-                .map { "\($0.id) \($0.value)" }
+            spokenValue ?? visibleSegments
+                .map { "\($0.value) \($0.id.lowercased())" }
                 .joined(separator: ", ")
         )
     }
@@ -211,6 +217,6 @@ public struct GPUPoolMeter: View {
     }
 
     public var body: some View {
-        SegmentedMeter(segments: Self.segments(pool), height: height)
+        SegmentedMeter(segments: Self.segments(pool), height: height, spokenLabel: "\(pool.label) GPUs", spokenValue: pool.meterSpokenValue)
     }
 }

@@ -206,7 +206,9 @@ private struct CapacityStartRowView: View {
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .help(isSelected ? "Show every node on the map again" : "Show only \(row.name)'s nodes on the map")
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.name)
+        .accessibilityValue(row.spokenSentence)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: isSelected ? "Show every node" : "Show only these nodes", onSelect)
     }
@@ -412,8 +414,14 @@ struct CapacityNodeMapSection: View {
                                     .font(AppFont.caption.monospacedDigit())
                                     .foregroundStyle(AppColor.textSecondary)
                             }
+                            // One header per class, then its cells.
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(NodeClass.title(for: group.role)), \(pluralized(group.cells.count, "node"))")
+                            .accessibilityAddTraits(.isHeader)
                             NodeCellGrid(cells: group.cells, selection: $selection)
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel(NodeClass.title(for: group.role))
                     }
                     NodeMapLegend(cells: shown)
                 }
@@ -563,8 +571,9 @@ struct NodeCellView: View {
             .contentShape(Rectangle())
             .help(cell.summary)
             .accessibilityElement(children: .ignore)
+            // "gpu003, Partly used: …": the name once, then the state.
             .accessibilityLabel(cell.node.node)
-            .accessibilityValue("\(cell.state.title). \(cell.summary)")
+            .accessibilityValue(cell.spokenValue)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -581,7 +590,7 @@ struct NodeCellView: View {
 }
 
 /// What the cell colours mean, with how many nodes each has, and the ring.
-private struct NodeMapLegend: View {
+struct NodeMapLegend: View {
     let cells: [NodeCell]
 
     var body: some View {
@@ -594,6 +603,7 @@ private struct NodeMapLegend: View {
                     NodeCellView(cell: Self.sample(state))
                         .scaleEffect(0.5)
                         .frame(width: 10, height: 10)
+                        .accessibilityHidden(true)
                     Text("\(state.title) \(groupedNumber(counts[state] ?? 0))")
                         .fixedSize()
                 }
@@ -612,8 +622,18 @@ private struct NodeMapLegend: View {
         }
         .font(AppFont.caption)
         .foregroundStyle(AppColor.textSecondary)
-        .accessibilityElement(children: .combine)
+        // Read once: the sample cells say nothing, the counts are the value.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Node map legend")
+        .accessibilityValue(Self.spokenValue(counts: counts, shown: shown, mine: mine))
+    }
+
+    nonisolated static func spokenValue(counts: [NodeCellState: Int], shown: [NodeCellState], mine: Int) -> String {
+        var parts = shown.map { "\($0.title) \(groupedNumber(counts[$0] ?? 0))" }
+        if mine > 0 {
+            parts.append("your jobs on \(pluralized(mine, "node"))")
+        }
+        return parts.joined(separator: ", ")
     }
 
     private static func sample(_ state: NodeCellState) -> NodeCell {
@@ -796,7 +816,9 @@ private struct CapacityNodeListRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .help(cell.summary)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(node.node)
+        .accessibilityValue("\(NodeClass.shortTitle(for: cell.role)), \(cell.spokenValue)")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 

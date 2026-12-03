@@ -213,7 +213,7 @@ struct GPUFleetBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
-            SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary)
+            SegmentedMeter(segments: Self.segments(pool), height: MeterSize.primary, spokenLabel: "\(pool.label) GPUs", spokenValue: pool.meterSpokenValue)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.group) {

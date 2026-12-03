@@ -256,12 +256,21 @@ struct StorageCard: View {
         return lines.joined(separator: "\n")
     }
 
+    /// The block as one sentence: "85 percent used: 3,468 GiB used, 628
+    /// GiB free of a 4,096 GiB limit; 4,889,915 of 6,000,000 files;
+    /// warning, Lustre project quota".
     private var accessibilitySummary: String {
         var parts: [String] = []
         if item.usedPercent != nil {
             parts.append("\(Int((item.usedPercent ?? 0).rounded())) percent used")
         } else {
             parts.append("usage not available")
+        }
+        if item.usedGB != nil || item.limitGB != nil {
+            parts[0] += ": \(formatGB(item.usedGB)) used, \(formatGB(item.availableGB)) free of a \(formatGB(item.limitGB)) \(limitTitle.lowercased())"
+        }
+        if let files = item.fileCount, let limit = item.fileLimit ?? item.fileQuota {
+            parts.append("\(groupedNumber(files)) of \(groupedNumber(limit)) files")
         }
         if isOverQuota {
             parts.append("over quota")

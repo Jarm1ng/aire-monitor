@@ -333,8 +333,10 @@ private struct OverviewAttentionRowView: View {
         }
         .padding(.vertical, Spacing.iconToLabel)
         .help(item.help)
+        // One element: the cluster, the sentence, and the fix as its action.
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(row.profile.displayName): \(item.sentence)")
+        .accessibilityLabel(row.profile.displayName)
+        .accessibilityValue(item.sentence)
     }
 }
 

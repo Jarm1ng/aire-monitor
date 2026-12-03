@@ -136,6 +136,34 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         return row.reason?.explanation ?? row.job.partition
     }
 
+    /// The row as one sentence for VoiceOver (its name and id are the
+    /// label): "Running in gpu on gpu003, 21 h 12 of 1 day"; "Pending in
+    /// gpu, waiting for free resources, waiting 2 h 05"; with "on AIRE"
+    /// after the state where the list mixes clusters.
+    func spokenSentence(clusterName: String?, now: Date) -> String {
+        var head = stateWord
+        if let clusterName {
+            head += " on \(clusterName)"
+        }
+        if !row.job.partition.isEmpty {
+            head += " in \(row.job.partition)"
+        }
+        if row.state.occupiesNodes, let nodes = row.nodeListText, !nodes.isEmpty {
+            head += " on \(nodes)"
+        }
+        var parts = [head]
+        if !row.state.occupiesNodes, let reason = row.reason {
+            let explanation = reason.explanation
+            parts.append(explanation.prefix(1).lowercased() + explanation.dropFirst())
+        }
+        if let walltime {
+            parts.append(walltime.text)
+        } else if let waited = waitedText(now: now) {
+            parts.append(waited)
+        }
+        return parts.joined(separator: ", ")
+    }
+
     /// "Waiting 2 h 05" since submission, for a queued job.
     func waitedText(now: Date) -> String? {
         guard row.state.isPending, let submitDate else {

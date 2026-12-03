@@ -127,6 +127,24 @@ extension GPUPool {
         return "idle \(label) GPUs unknown: allocation unknown for \(unknown) of \(total)"
     }
 
+    /// What the pool's meter says to VoiceOver: "75 of 84 allocated, 9
+    /// unavailable, 0 idle". Stranded, unavailable and unknown GPUs are
+    /// named when there are any; idle always is, a "0 idle" being the news.
+    public var meterSpokenValue: String {
+        var parts = ["\(allocated) of \(total) allocated"]
+        if stranded > 0 {
+            parts.append("\(stranded) stranded")
+        }
+        if unavailable > 0 {
+            parts.append("\(unavailable) unavailable")
+        }
+        if unknown > 0 {
+            parts.append("\(unknown) unknown")
+        }
+        parts.append(idleIsUnknown ? "idle unknown" : "\(idle) idle")
+        return parts.joined(separator: ", ")
+    }
+
     /// Every node of the pool accepts no new work (down, drained,
     /// maintenance): nothing of this model can start, whatever the counts.
     public var isWhollyUnavailable: Bool {

@@ -25,6 +25,27 @@ struct JobUsageTrend: Equatable {
         ]
     }
 
+    /// What VoiceOver hears for the chart: its span, then each line's
+    /// latest, lowest and highest ("over the last 41 min: GPU utilisation
+    /// latest 87%, lowest 40%, highest 95%; CPU …").
+    var spokenSummary: String {
+        guard let first = series.first?.date, let last = series.last?.date else {
+            return "no samples yet"
+        }
+        let parts: [String] = lines.compactMap { line -> String? in
+            let values: [Double] = line.runs.flatMap { run in run.map { point in point.value } }
+            guard let lowest = values.min(), let highest = values.max(), let latest = values.last else {
+                return nil
+            }
+            let text: (Double) -> String = { "\(Int($0.rounded()))%" }
+            return lowest == highest
+                ? "\(line.id) \(text(latest)) throughout"
+                : "\(line.id) latest \(text(latest)), lowest \(text(lowest)), highest \(text(highest))"
+        }
+        let span = "over the last \(SessionAge.text(last.timeIntervalSince(first)))"
+        return parts.isEmpty ? "\(span): no figures" : "\(span): " + parts.joined(separator: "; ")
+    }
+
     /// "Average GPU utilisation 87% over the last 41 min (40 samples)."
     static func sustainedText(_ series: [JobUsagePoint]) -> String? {
         let values = series.compactMap(\.gpuUtilization)
@@ -95,6 +116,7 @@ struct JobUsageTrendChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Usage over the last samples")
+        .accessibilityValue(trend.spokenSummary)
     }
 }
 

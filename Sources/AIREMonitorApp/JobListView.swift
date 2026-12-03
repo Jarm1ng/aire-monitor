@@ -350,16 +350,7 @@ struct JobListRowView: View, Equatable {
     }
 
     private var accessibilityValue: String {
-        var parts = [item.stateWord]
-        if layout.columns.contains(.cluster) {
-            parts.append(item.profile.displayName)
-        }
-        parts.append(item.placeText)
-        if let walltime = item.walltime {
-            parts.append(walltime.text)
-        } else if let waited = item.waitedText(now: now) {
-            parts.append(waited)
-        }
+        var parts = [item.spokenSentence(clusterName: layout.columns.contains(.cluster) ? item.profile.displayName : nil, now: now)]
         if let usage = item.usage {
             parts.append("GPU \(JobUsageFigures.text(usage.gpuPercent)), CPU \(JobUsageFigures.text(usage.cpuPercent)), memory \(JobUsageFigures.text(usage.memoryPercent))")
         }

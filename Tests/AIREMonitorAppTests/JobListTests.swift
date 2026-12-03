@@ -593,3 +593,17 @@ struct JobCancelWordingTests {
         #expect(JobCancelGate.goneMessage(job) == "Job 8248690 is no longer in the queue; nothing was sent.")
     }
 }
+
+@Suite("Job rows for VoiceOver")
+struct JobRowSpokenTests {
+    @Test("One sentence: where it runs or why it waits, then its time")
+    func sentences() {
+        let now = Date()
+        let run = items([running("1")]).first!
+        #expect(run.spokenSentence(clusterName: nil, now: now).hasPrefix("Running in gpu on "))
+        let queued = items([pending("2", reason: "(Resources)")]).first!
+        let sentence = queued.spokenSentence(clusterName: "AIRE", now: now)
+        #expect(sentence.hasPrefix("Pending on AIRE in gpu, waiting for free resources"))
+        #expect(!sentence.contains("·"))
+    }
+}
