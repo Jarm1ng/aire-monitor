@@ -123,6 +123,53 @@ struct CollectorContractTests {
         #expect(Set(jobs.keys) == ["40188", "35796_1", "35796_2", "35796", "9918"])
     }
 
+    @Test("A job's scheduling, a node's hardware, a partition's default time and a space's grace decode")
+    func details() throws {
+        let snapshot = try Self.decodedFixture()
+        let jobs = Dictionary(uniqueKeysWithValues: snapshot.jobs.map { ($0.jobId, $0) })
+        let running = try #require(jobs["40188"])
+        #expect(running.account == "arc-users")
+        #expect(running.qos == "normal")
+        #expect(running.priority == 8200)
+        #expect(running.reservation == "gpu-course")
+        #expect(running.requeue == true)
+        #expect(running.restartCount == 1)
+        #expect(running.memoryPerNodeMB == 184_320)
+        #expect(running.cpusPerTask == 12)
+        #expect(running.dependency == nil)
+        let held = try #require(jobs["9918"])
+        #expect(held.priority == 0)
+        #expect(held.dependency == "afterok:9917(unfulfilled)")
+        #expect(held.memoryPerCPUMB == 8192)
+        #expect(held.memoryPerNodeMB == nil)
+        #expect(jobs["35796"]?.scheduledNodes == "calder-h200-04")
+        #expect(jobs["35796"]?.features == "h200")
+
+        let nodes = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.node, $0) })
+        let node = try #require(nodes["calder-h200-01"])
+        #expect(node.stateLong == "MIXED")
+        #expect(node.sockets == 2)
+        #expect(node.coresPerSocket == 32)
+        #expect(node.threadsPerCore == 2)
+        #expect(node.tmpDiskMB == 3_500_000)
+        #expect(node.activeFeatures == "h200,nvlink")
+        #expect(node.bootTime == "2026-10-01T09:12:00")
+        #expect(node.gpuTotalByModel == ["nvidia_h200": 8])
+        #expect(node.gpuAllocatedByModel == ["nvidia_h200": 5])
+        let drained = try #require(nodes["calder-h200-05"])
+        #expect(drained.reasonUser == "root")
+        #expect(drained.reasonTime == "2026-10-11T22:14:03")
+        #expect(drained.stateLong == "IDLE+DRAIN")
+
+        let turin = try #require(snapshot.partitions.first { $0.partition == "cpu_turin" })
+        #expect(turin.defaultTime == "1:00:00")
+        #expect(turin.jobSize == "1-infinite")
+
+        let home = try #require(snapshot.storage?.first { $0.label == "Home" })
+        #expect(home.filesystemUsedPercent == 67)
+        #expect(home.grace == nil)
+    }
+
     @Test("GPU figures mean the same on both sides")
     func gpuSemantics() throws {
         let nodes = try Self.decodedFixture().nodes
