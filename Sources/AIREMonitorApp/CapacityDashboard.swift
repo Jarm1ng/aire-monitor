@@ -993,7 +993,9 @@ struct CapacityUnavailableSection: View {
         VStack(alignment: .leading, spacing: Spacing.item) {
             if CaptionedTrendChart.drawsPlot(series) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: Spacing.section) {
+                    // The heading on the chart's top line, as the GPU
+                    // section's pools are, not centred against it.
+                    HStack(alignment: .top, spacing: Spacing.section) {
                         heading
                         Spacer(minLength: 0)
                         history(series)
