@@ -421,6 +421,21 @@ struct OverviewDigestTests {
         #expect(items.first { $0.text == "L40 GPUs unavailable" }?.tab == .capacity)
         #expect(items.first { $0.text.hasPrefix("Scratch") }?.tone == .critical)
         #expect(items.first { $0.text.hasSuffix("held") }?.tone == .warning)
+        #expect(items.first { $0.id == "jobs-never" }?.sentence == "1 job can never start: the job it depends on failed. Cancel and resubmit it.")
+    }
+
+    @Test("A job that asks for more than its partition allows can never start either")
+    func neverStartsAsSubmitted() throws {
+        let jobs = [
+            job("1", state: "PENDING", reason: "(PartitionTimeLimit)"),
+            job("2", state: "PENDING", reason: "(DependencyNeverSatisfied)"),
+            job("3", state: "PENDING", reason: "(QOSMaxJobsPerUserLimit)")
+        ]
+        let digest = OverviewDigest(clusters: [input(.calder, snapshot: snapshot(jobs: jobs))])
+        let item = try #require(digest.attention.first?.items.first { $0.id == "jobs-never" })
+        #expect(item.text == "2 jobs can never start")
+        #expect(item.sentence == "2 jobs can never start as submitted. Cancel and resubmit them.")
+        #expect(item.help.contains("partition, QOS or account"))
     }
 
     @Test("Attention rows: one per item, most severe first, each with one sentence and one fix")

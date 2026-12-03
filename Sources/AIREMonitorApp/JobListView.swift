@@ -246,6 +246,7 @@ struct JobListRowView: View, Equatable {
             StatusDotLabel(
                 text: item.stateWord,
                 color: item.row.statusColor,
+                isHollow: item.row.statusIsHollow,
                 textColor: item.stateWordRepeatsHeader(in: section) ? AppColor.textSecondary : nil
             )
             .help(item.row.statusHelp)

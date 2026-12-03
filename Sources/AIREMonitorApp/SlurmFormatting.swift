@@ -20,7 +20,13 @@ enum SlurmState: Equatable {
     case allocated
     case completing
     case running
+    /// Queued in the ordinary way: waiting is normal, so no warning tone.
     case pending
+    /// Pending and held by the user or an administrator: it starts only
+    /// once released.
+    case held
+    /// Pending and can never start as it stands (`SlurmPendingReason.neverStarts`).
+    case neverStarts
     case suspended
     case idle
     case finished
@@ -46,6 +52,25 @@ enum SlurmState: Equatable {
 
     init(job raw: String) {
         self.init(job: JobState(raw))
+    }
+
+    /// A job's state with its reason: the one decision every surface that
+    /// draws a job's dot or word reads (the Jobs list, the inspectors, the
+    /// overview's My jobs). A held job and one that can never start read
+    /// apart from an ordinary queued one.
+    init(job: Job) {
+        let state = job.jobState
+        if state.isPending, let reason = job.pendingReason {
+            if reason.isHeld {
+                self = .held
+                return
+            }
+            if reason.neverStarts {
+                self = .neverStarts
+                return
+            }
+        }
+        self.init(job: state)
     }
 
     init(job state: JobState) {
@@ -76,7 +101,9 @@ enum SlurmState: Equatable {
     /// allocated) a paler in-use — the same "paler means partly used" ramp
     /// as the Nodes tab's GPU heatmap. No occupancy state takes a status
     /// tone, so orange keeps meaning a warning (a degraded partition, a full
-    /// GPU pool) or a queued job instead of matching half of a healthy fleet.
+    /// GPU pool, a held job or one that will never start) instead of
+    /// matching half of a healthy fleet. An ordinary queued job is not a
+    /// warning: it takes the secondary colour and a hollow ring.
     var color: Color {
         switch self {
         case .unavailable:
@@ -89,7 +116,12 @@ enum SlurmState: Equatable {
         case .mixed:
             return AppColor.partlyInUse
         case .pending:
-            return .orange
+            // The secondary text colour with a hollow ring: queued is the
+            // ordinary case, neither a warning nor the grey of a node
+            // that accepts no work.
+            return AppColor.textSecondary
+        case .held, .neverStarts:
+            return StatusTone.warning.color
         case .suspended:
             return .yellow
         case .allocated:
@@ -99,6 +131,11 @@ enum SlurmState: Equatable {
         case .unknown:
             return .secondary
         }
+    }
+
+    /// A ring instead of a dot: ordinary waiting.
+    var isHollow: Bool {
+        self == .pending
     }
 
     var label: String {
@@ -117,6 +154,10 @@ enum SlurmState: Equatable {
             return "Running"
         case .pending:
             return "Pending"
+        case .held:
+            return "Held"
+        case .neverStarts:
+            return "Won't start"
         case .suspended:
             return "Suspended"
         case .idle:

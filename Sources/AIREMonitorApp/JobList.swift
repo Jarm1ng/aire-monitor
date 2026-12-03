@@ -90,17 +90,18 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         JobListSection.Kind(row)
     }
 
-    /// "Running", "Pending", "Held", "Completing": Slurm's state, except
-    /// that a held job reads "Held" (it will not start until released).
+    /// "Running", "Pending", "Held", "Won't start", "Completing": Slurm's
+    /// state, except a held job and one that can never start
+    /// (`SlurmState(job:)`).
     var stateWord: String { row.statusText }
 
     /// Whether the state word only repeats its section's header: "Running"
     /// under Running, "Pending" under Pending, and on a list without
     /// headers (the overview's My jobs) plain running and pending alike.
     /// Such a word is drawn in the secondary text colour, its dot keeping
-    /// the tone; Held, Completing, Failed, Timeout and the rest keep the
-    /// toned word, which says something the header does not. `section` is
-    /// nil on a list that shows no headers.
+    /// the tone; Held, Won't start, Completing, Failed, Timeout and the
+    /// rest keep the toned word, which says something the header does not.
+    /// `section` is nil on a list that shows no headers.
     func stateWordRepeatsHeader(in section: JobListSection.Kind?) -> Bool {
         var plainRunning = false
         var plainPending = false
@@ -108,7 +109,7 @@ struct JobListItem: Identifiable, Equatable, Sendable {
         case .running:
             plainRunning = true
         case .pending:
-            plainPending = !row.isHeld
+            plainPending = row.slurmState == .pending
         default:
             break
         }

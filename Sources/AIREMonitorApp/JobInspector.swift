@@ -216,7 +216,8 @@ struct JobInspectorContent: View {
             }
             StatusDotLabel(
                 text: isGone ? "Gone" : row.statusText,
-                color: isGone ? AppColor.unavailable : row.statusColor
+                color: isGone ? AppColor.unavailable : row.statusColor,
+                isHollow: !isGone && row.statusIsHollow
             )
             .help(isGone ? "No longer in the queue; last state \(job.state)" : row.statusHelp)
         }

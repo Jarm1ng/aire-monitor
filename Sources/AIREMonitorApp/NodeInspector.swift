@@ -222,9 +222,7 @@ struct NodeInspectorContent: View {
                         onOpenJob(job.jobId)
                     } label: {
                         HStack(spacing: Spacing.iconToLabel) {
-                            Circle()
-                                .fill(SlurmState(job: job.jobState).color)
-                                .frame(width: 6, height: 6)
+                            StatusDot(color: SlurmState(job: job).color, isHollow: SlurmState(job: job).isHollow)
                             Text(job.name.isEmpty ? missingValuePlaceholder : job.name)
                                 .font(AppFont.body)
                                 .lineLimit(1)

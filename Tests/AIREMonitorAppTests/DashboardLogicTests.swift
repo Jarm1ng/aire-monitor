@@ -192,6 +192,29 @@ struct PendingReasonTests {
         #expect(arrayTask0.pendingReason == nil)
     }
 
+    @Test("Reasons that never start as submitted", arguments: [
+        ("(DependencyNeverSatisfied)", true),
+        ("(BadConstraints)", true),
+        ("(PartitionTimeLimit)", true),
+        ("(PartitionNodeLimit)", true),
+        ("(InvalidQOS)", true),
+        ("(QOSMaxWallDurationPerJobLimit)", true),
+        ("(AssocMaxGRESPerJob)", true),
+        // Waiting, however long: these start once something frees up.
+        ("(Dependency)", false),
+        ("(Priority)", false),
+        ("(Resources)", false),
+        ("(QOSMaxJobsPerUserLimit)", false),
+        ("(QOSMaxSubmitJobPerUserLimit)", false),
+        ("(AssocGrpGRES)", false),
+        ("(ReqNodeNotAvail, Reserved for maintenance)", false),
+        ("(PartitionDown)", false),
+        ("(JobHeldUser)", false)
+    ])
+    func neverStarts(raw: String, expected: Bool) throws {
+        #expect(try #require(SlurmPendingReason(raw)).neverStarts == expected)
+    }
+
     @Test("Relative times work in both directions")
     func distance() {
         let now = Date(timeIntervalSince1970: 1_000_000)
@@ -356,8 +379,9 @@ struct PartitionHealthTests {
         #expect(mixed.color != SlurmState(node: "alloc").color)
         #expect(mixed.color != SlurmState(node: "idle").color)
         #expect(SlurmState(node: "mix-").color == mixed.color)
-        // A queued job keeps its orange; a drained node stays grey.
-        #expect(SlurmState(job: "PENDING").color == .orange)
+        // A queued job is not a warning; a drained node stays grey.
+        #expect(SlurmState(job: "PENDING").color == AppColor.textSecondary)
+        #expect(SlurmState(job: "PENDING").isHollow)
         #expect(SlurmState(node: "drain").color == AppColor.unavailable)
     }
 

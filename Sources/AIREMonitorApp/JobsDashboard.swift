@@ -279,22 +279,33 @@ struct JobRow: Identifiable, Equatable, Sendable {
     /// GPUs this row holds or asks for (per task × tasks for a remainder).
     var gpuCount: Int { (gpu?.count ?? 0) * multiplicity }
 
-    /// Pill text and colour: Slurm's state, except that a held job reads
-    /// "Held" in grey — it will not start however much capacity frees up,
-    /// so it must not look like an ordinary queued job.
+    /// The one tone decision (`SlurmState(job:)`): running green, an
+    /// ordinary queued job a hollow ring in the secondary colour, a held job
+    /// and one that will never start orange.
+    var slurmState: SlurmState { SlurmState(job: job) }
+
+    /// Slurm's state in words ("Timeout", "Out of memory"), except "Held"
+    /// and "Won't start": neither starts however much capacity frees up,
+    /// so neither may look like an ordinary queued job.
     var statusText: String {
-        isHeld ? "Held" : state.label
+        switch slurmState {
+        case .held, .neverStarts:
+            return slurmState.label
+        default:
+            return state.label
+        }
     }
 
     var statusColor: Color {
-        if isHeld {
-            return .gray
-        }
-        return SlurmState(job: state).color
+        slurmState.color
+    }
+
+    var statusIsHollow: Bool {
+        slurmState.isHollow
     }
 
     var statusHelp: String {
-        if isHeld, let reason {
+        if let reason, slurmState == .held || slurmState == .neverStarts {
             return "\(job.state) — \(reason.explanation)"
         }
         return job.state
