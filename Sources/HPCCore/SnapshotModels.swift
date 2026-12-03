@@ -528,6 +528,15 @@ public struct SnapshotClusterInfo: Codable, Equatable, Sendable {
 }
 
 public struct ClusterSnapshot: Codable, Equatable, Sendable {
+    /// The same figures, whatever the times (collection, duration, the
+    /// remote clock): what a page draws from, so a refresh that changed
+    /// nothing on the cluster re-renders nothing.
+    public func hasSameFigures(as other: ClusterSnapshot) -> Bool {
+        jobs == other.jobs && nodes == other.nodes && partitions == other.partitions
+            && storage == other.storage && errors == other.errors && warnings == other.warnings
+            && jobUsage == other.jobUsage && cluster == other.cluster && storageSkipped == other.storageSkipped
+    }
+
     /// Newest schema this build understands. The collector writes
     /// `schema_version`; a newer value produces a warning, not a failure.
     public static let supportedSchemaVersion = 1

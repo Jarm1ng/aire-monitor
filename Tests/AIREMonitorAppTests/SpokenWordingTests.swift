@@ -124,3 +124,79 @@ struct OccupancyMarkTests {
         #expect(OccupancyMark.kind(for: .unknown) == nil)
     }
 }
+
+@MainActor
+@Suite("What a cell and a chart need")
+struct CellAndChartKeyTests {
+    @Test("A node's load does not change its cell; its CPUs do")
+    func cellKey() {
+        let node = NodeSummary(node: "n1", partitions: ["cpu"], state: "mix", cpuAllocated: 10, cpuIdle: 54, cpuTotal: 64, cpuLoad: 3.2)
+        let loaded = NodeSummary(node: "n1", partitions: ["cpu"], state: "mix", cpuAllocated: 10, cpuIdle: 54, cpuTotal: 64, cpuLoad: 9.7)
+        let busier = NodeSummary(node: "n1", partitions: ["cpu"], state: "mix", cpuAllocated: 20, cpuIdle: 44, cpuTotal: 64, cpuLoad: 3.2)
+        let cell = NodeCell(node: node, profile: .calder, busyNodes: [])
+        #expect(cell.drawsSame(as: NodeCell(node: loaded, profile: .calder, busyNodes: [])))
+        #expect(!cell.drawsSame(as: NodeCell(node: busier, profile: .calder, busyNodes: [])))
+        #expect(!cell.drawsSame(as: NodeCell(node: node, profile: .calder, busyNodes: ["n1"])))
+    }
+
+    private func item(_ job: Job) throws -> JobListItem {
+        try #require(JobListItem.items(for: [job], profile: .calder).first)
+    }
+
+    @Test("A running row's key moves with its walltime text, not every second")
+    func runningRowKey() throws {
+        let running = { (elapsed: String) in
+            Job(jobId: "1", state: "RUNNING", elapsed: elapsed, timeLimit: "1-00:00:00", reasonOrNodeList: "gpu001", nodeList: "gpu001")
+        }
+        let row = try item(running("2:05:10"))
+        #expect(row.shown == (try item(running("2:05:40"))).shown)
+        #expect(row.shown != (try item(running("2:06:10"))).shown)
+        #expect(!row.showsWait)
+    }
+
+    @Test("A queued row's key holds what its tooltip says: its limit and Slurm's estimated start")
+    func queuedRowKey() throws {
+        let queued = { (limit: String, start: String?) in
+            Job(
+                jobId: "2", state: "PENDING", timeLimit: limit, reasonOrNodeList: "(Priority)",
+                submitTime: "2026-12-03T10:00:00", startTime: start
+            )
+        }
+        let row = try item(queued("2-00:00:00", "2026-12-03T15:00:00"))
+        #expect(row.showsWait)
+        #expect(row.shown == (try item(queued("2-00:00:00", "2026-12-03T15:00:00"))).shown)
+        #expect(row.shown != (try item(queued("2-00:00:00", "2026-12-03T16:30:00"))).shown)
+        #expect(row.shown != (try item(queued("1-00:00:00", "2026-12-03T15:00:00"))).shown)
+        // Without a submission time there is no wait to tick.
+        #expect(!(try item(Job(jobId: "3", state: "PENDING", reasonOrNodeList: "(Priority)"))).showsWait)
+    }
+
+    @Test("An array remainder's key holds its queued range as drawn")
+    func arrayRemainderKey() throws {
+        let remainder = { (tasks: String) in
+            Job(jobId: "77", state: "PENDING", reasonOrNodeList: "(Priority)", arrayJobID: 77, arrayPendingTasks: tasks, pendingTaskCount: 6)
+        }
+        let row = try item(remainder("5-10"))
+        #expect(row.shown.job == "77_[5-10]")
+        #expect(row.shown != (try item(remainder("5-9,11"))).shown)
+    }
+
+    @Test("hasPoints answers as the series would")
+    func hasPoints() {
+        let end = Date(timeIntervalSince1970: 1_790_000_000)
+        let stamp = { (date: Date) in ISO8601DateFormatter().string(from: date) }
+        let points = (0..<6).map { index in
+            TrendPoint(
+                collectedAt: stamp(end.addingTimeInterval(Double(index - 5) * 10)), totalJobs: 1, runningJobs: 1, pendingJobs: 0,
+                gpuTotal: 8, gpuAllocated: 4, gpuIdle: 4, unavailableGpuNodes: 0,
+                homeUsedPercent: nil, scratchUsedPercent: nil, homeAvailableGB: nil, scratchAvailableGB: nil,
+                flashUsedPercent: nil, flashAvailableGB: nil, gpuUnknown: index < 3 ? 2 : 0
+            )
+        }
+        let slice = TrendTimeline(history: points).slice(.hour, now: end)
+        #expect(slice.hasPoints(gpuIdleCount) == !slice.series(gpuIdleCount).isEmpty)
+        #expect(slice.hasPoints(gpuIdleCount))
+        #expect(!slice.hasPoints { $0.homeUsedPercent })
+        #expect(slice.series { $0.homeUsedPercent }.isEmpty)
+    }
+}

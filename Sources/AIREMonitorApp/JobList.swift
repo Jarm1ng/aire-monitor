@@ -35,6 +35,70 @@ struct JobListItem: Identifiable, Equatable, Sendable {
     /// Unique across clusters: Slurm ids are only unique within one.
     var id: JobReference { JobReference(clusterID: profile.id, jobID: row.job.jobId) }
 
+    /// What a row draws from the item, tooltips and spoken sentence
+    /// included, so a row re-renders only when that changes: a running
+    /// job's elapsed time moves every refresh, its "21 h 12 of 1 day" only
+    /// each minute and its 40 pt meter by a pixel every few minutes. The
+    /// end time (the running tooltip's "reaches the limit at 14:05") is
+    /// left out: without Slurm's end time it is worked out from the
+    /// snapshot's time and can tip into the next minute between two
+    /// refreshes, while the row re-renders anyway each minute its walltime
+    /// text moves. A queued row's wait follows the clock on the row's own
+    /// minute timeline (`JobListRowView`).
+    struct Shown: Equatable, Sendable {
+        let cluster: ClusterID
+        let clusterOrder: Int
+        /// The id as drawn: an array remainder's carries its queued range.
+        let job: String
+        let name: String
+        let state: String
+        let tone: SlurmState
+        let reason: String?
+        let partition: String
+        let nodes: String?
+        let multiplicity: Int
+        let gpu: String?
+        let walltime: String?
+        /// The meter's fill in half-percent steps.
+        let meter: Int?
+        let nearLimit: Bool
+        /// Slurm's elapsed time for a row without a walltime (not on
+        /// nodes), which shows it when it shows no wait.
+        let elapsed: String?
+        /// A queued row's tooltip: its limit, and Slurm's estimated start
+        /// (a running job's actual start, which does not move).
+        let timeLimit: String
+        let startTime: String?
+        let usage: JobUsageFigures?
+        let submitted: Date?
+        let workDir: String?
+    }
+
+    var shown: Shown {
+        Shown(
+            cluster: profile.id,
+            clusterOrder: clusterOrder,
+            job: row.job.displayJobID,
+            name: row.job.name,
+            state: row.job.state,
+            tone: row.slurmState,
+            reason: row.job.jobState.occupiesNodes ? nil : row.job.reasonOrNodeList,
+            partition: row.job.partition,
+            nodes: row.nodeListText,
+            multiplicity: row.multiplicity,
+            gpu: row.gpuText,
+            walltime: walltime?.text,
+            meter: walltime?.fraction.map { Int(($0 * 200).rounded()) },
+            nearLimit: walltime?.isNearLimit ?? false,
+            elapsed: walltime == nil ? row.job.elapsed : nil,
+            timeLimit: row.job.timeLimit,
+            startTime: row.job.startTime,
+            usage: usage,
+            submitted: submitDate,
+            workDir: row.job.workDir
+        )
+    }
+
     init(
         row: JobRow,
         profile: ClusterProfile,
@@ -162,6 +226,12 @@ struct JobListItem: Identifiable, Equatable, Sendable {
             parts.append(waited)
         }
         return parts.joined(separator: ", ")
+    }
+
+    /// A queued job with a submission time: its row says how long it has
+    /// waited, a text that moves with the clock.
+    var showsWait: Bool {
+        row.state.isPending && submitDate != nil
     }
 
     /// "Waiting 2 h 05" since submission, for a queued job.

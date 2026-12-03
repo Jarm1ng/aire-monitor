@@ -23,9 +23,6 @@ struct OverviewDashboard: View {
 
     @Environment(\.signInFlow) private var signInFlow
     @Environment(\.jobCancelFlow) private var cancelFlow
-    @Environment(\.openSettings) private var openSettings
-
-    @State private var listWidth: CGFloat = 0
 
     /// Rows of the job list before each cluster's "Show all".
     static let jobRowLimit = 8
@@ -36,6 +33,7 @@ struct OverviewDashboard: View {
     }
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewDashboard")
         // One pass over every session per render; each section below reads
         // from this digest instead of re-filtering the snapshots itself.
         let digest = OverviewDigest(sessions: model.sessions)
@@ -43,11 +41,17 @@ struct OverviewDashboard: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
-                if !attention.isEmpty {
-                    attentionSection(attention)
-                        .transition(AppMotion.slide(.top))
-                }
-                jobsSection(digest)
+                // Skipped while what it draws is the same (`OverviewPage.==`);
+                // the blocks below follow their own sessions.
+                OverviewPage(
+                    model: model,
+                    inspector: inspector,
+                    digest: digest,
+                    attention: attention,
+                    jobList: digest.jobList(limit: Self.jobRowLimit),
+                    sampleJobUsage: model.sampleJobUsage
+                )
+                .equatable()
                 OverviewAdaptiveGrid(minimumColumnWidth: OverviewClusterBlock.minimumWidth, spacing: Spacing.group) {
                     ForEach(model.sessions) { session in
                         OverviewClusterBlock(
@@ -99,6 +103,98 @@ struct OverviewDashboard: View {
         .help("Refresh every connected cluster now (⌘R)")
     }
 
+    // MARK: Inspector
+
+    @ViewBuilder
+    private var overviewInspector: some View {
+        if let reference = inspector.overviewJob, let session = model.session(for: reference.clusterID) {
+            JobInspector(
+                session: session,
+                dashboard: session.dashboard,
+                jobID: reference.jobID,
+                actions: jobActions(for: session),
+                isSampling: Binding(
+                    get: { model.sampleJobUsage },
+                    set: { model.sampleJobUsage = $0 }
+                )
+            )
+        } else {
+            JobInspectorPlaceholder(text: "No job selected")
+        }
+    }
+
+    /// Tail and browse open the job's cluster on the right tab; cancel asks
+    /// in the window's one confirmation.
+    private func jobActions(for session: ClusterSession) -> JobActions {
+        JobActions(
+            tailOutput: { job in model.tailOutput(of: job, on: session.id) },
+            browseWorkDir: { job in model.browseWorkDir(of: job, on: session.id) },
+            cancel: { job in cancelFlow?.ask(job, on: session) },
+            isGone: { job in !(session.snapshot?.jobs.contains { $0.jobId == job.jobId } ?? false) },
+            cancelStatus: { job in session.dashboard.cancelStatus[job.jobId] }
+        )
+    }
+}
+
+// MARK: - The page
+
+/// What needs attention and My jobs. Equatable over what it draws, so a
+/// refresh that changed none of it (the jobs' rows as they are drawn, the
+/// attention rows, the section's lines) leaves it alone; the toolbar, the
+/// subtitle and the cluster blocks follow the model and the sessions on
+/// their own.
+private struct OverviewPage: View, Equatable {
+    /// For actions only.
+    let model: AppModel
+    /// The selected job: a selection re-renders the page.
+    @ObservedObject var inspector: InspectorPresentation
+    let digest: OverviewDigest
+    let attention: [OverviewAttentionRow]
+    let jobList: OverviewJobList
+    let sampleJobUsage: Bool
+
+    @Environment(\.signInFlow) private var signInFlow
+    @Environment(\.jobCancelFlow) private var cancelFlow
+    @Environment(\.openSettings) private var openSettings
+
+    @State private var listWidth: CGFloat = 0
+
+    /// The lines the My jobs section shows besides its rows.
+    struct Lines: Equatable {
+        let subtitle: String
+        let emptyQueueDetail: String
+        let reportingIsEmpty: Bool
+        let missingIsEmpty: Bool
+        let hasJobs: Bool
+    }
+
+    nonisolated var lines: Lines {
+        Lines(
+            subtitle: digest.jobsSubtitle,
+            emptyQueueDetail: digest.emptyQueueDetail,
+            reportingIsEmpty: digest.reporting.isEmpty,
+            missingIsEmpty: digest.missing.isEmpty,
+            hasJobs: !digest.jobItems.isEmpty
+        )
+    }
+
+    nonisolated static func == (lhs: OverviewPage, rhs: OverviewPage) -> Bool {
+        lhs.attention == rhs.attention && lhs.jobList.rows.map(\.shown) == rhs.jobList.rows.map(\.shown)
+            && lhs.jobList.showAll == rhs.jobList.showAll && lhs.sampleJobUsage == rhs.sampleJobUsage
+            && lhs.lines == rhs.lines
+    }
+
+    var body: some View {
+        let _ = RenderCounter.tick("OverviewPage")
+        VStack(alignment: .leading, spacing: Spacing.section) {
+            if !attention.isEmpty {
+                attentionSection(attention)
+                    .transition(AppMotion.slide(.top))
+            }
+            jobsSection
+        }
+    }
+
     // MARK: Needs attention
 
     private func attentionSection(_ rows: [OverviewAttentionRow]) -> some View {
@@ -114,6 +210,7 @@ struct OverviewDashboard: View {
                     OverviewAttentionRowView(row: row) {
                         perform(row.item.fix, on: row.profile.id)
                     }
+                    .equatable()
                 }
             }
             .groupSurface(padding: Spacing.item)
@@ -136,7 +233,7 @@ struct OverviewDashboard: View {
     // MARK: My jobs
 
     @ViewBuilder
-    private func jobsSection(_ digest: OverviewDigest) -> some View {
+    private var jobsSection: some View {
         VStack(alignment: .leading, spacing: Spacing.item) {
             HStack(alignment: .firstTextBaseline) {
                 Text("My jobs")
@@ -163,13 +260,13 @@ struct OverviewDashboard: View {
                     detail: digest.emptyQueueDetail
                 )
             } else {
-                jobList(digest.jobList(limit: Self.jobRowLimit))
+                list(jobList)
             }
         }
     }
 
-    private func jobList(_ list: OverviewJobList) -> some View {
-        let layout = JobListLayout(width: listWidth, showsUsage: model.sampleJobUsage, showsCluster: true)
+    private func list(_ list: OverviewJobList) -> some View {
+        let layout = JobListLayout(width: listWidth, showsUsage: sampleJobUsage, showsCluster: true)
         return VStack(alignment: .leading, spacing: 0) {
             JobListHeaderRow(layout: layout)
             JobListRows(
@@ -233,25 +330,6 @@ struct OverviewDashboard: View {
         )
     }
 
-    // MARK: Inspector
-
-    @ViewBuilder
-    private var overviewInspector: some View {
-        if let reference = inspector.overviewJob, let session = model.session(for: reference.clusterID) {
-            JobInspector(
-                session: session,
-                dashboard: session.dashboard,
-                jobID: reference.jobID,
-                actions: jobActions(for: session),
-                isSampling: Binding(
-                    get: { model.sampleJobUsage },
-                    set: { model.sampleJobUsage = $0 }
-                )
-            )
-        } else {
-            JobInspectorPlaceholder(text: "No job selected")
-        }
-    }
 
     /// Tail and browse open the job's cluster on the right tab; cancel asks
     /// in the window's one confirmation.
@@ -307,13 +385,20 @@ private struct OverviewNotice: View {
 
 /// One thing to act on: its status icon, the cluster, one sentence, and
 /// the one button that goes to the fix.
-private struct OverviewAttentionRowView: View {
+private struct OverviewAttentionRowView: View, Equatable {
     let row: OverviewAttentionRow
     let onFix: () -> Void
+
+    /// The fix is left out: it acts on the same cluster whichever closure
+    /// carries it.
+    nonisolated static func == (lhs: OverviewAttentionRowView, rhs: OverviewAttentionRowView) -> Bool {
+        lhs.row == rhs.row
+    }
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewAttentionRowView")
         let item = row.item
         HStack(alignment: .center, spacing: Spacing.item) {
             Image(systemName: item.systemImage)
@@ -359,17 +444,81 @@ struct OverviewClusterBlock: View {
     static let minimumWidth: CGFloat = 300
 
     var body: some View {
-        let presentation = session.presentation
+        let _ = RenderCounter.tick("OverviewClusterBlock")
         let snapshot = session.isEnabled ? session.snapshot : nil
+        // Skipped while what it draws is the same: a refresh that changed
+        // none of the cluster's figures re-renders only the age line.
+        OverviewClusterBlockBody(
+            model: model,
+            session: session,
+            onConnect: onConnect,
+            presentation: session.presentation,
+            stats: snapshot.map { OverviewClusterStats(profile: session.profile, snapshot: $0, fleet: session.gpuFleet) },
+            displayName: session.displayName,
+            hostname: session.hostname,
+            isAnyLoginActive: model.isAnyLoginActive
+        )
+        .equatable()
+    }
+}
 
+/// "updated 12 s ago", "up 3 h 13 min" beside a block's state. It ticks and
+/// follows the session itself, so the block around it need not.
+private struct OverviewClusterAgeLine: View {
+    let model: AppModel
+    @ObservedObject var session: ClusterSession
+
+    var body: some View {
+        let isLive = session.presentation.phase == .live
+        let collectedAt = session.isEnabled ? session.snapshot?.collectedAt : nil
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            if let age = OverviewClusterAge.text(
+                isLive: isLive,
+                sessionSince: model.sharingReport.session(named: session.id.rawValue)?.since,
+                collectedAt: collectedAt,
+                now: context.date
+            ) {
+                Text(age)
+                    .font(AppFont.caption.monospacedDigit())
+                    .foregroundStyle(AppColor.textSecondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+/// A cluster's block: its header, then its figures or what stands in for
+/// them. Equatable over what it draws.
+private struct OverviewClusterBlockBody: View, Equatable {
+    /// For actions, and the age line, which observes the session itself.
+    let model: AppModel
+    let session: ClusterSession
+    let onConnect: () -> Void
+    let presentation: ClusterPresentation
+    let stats: OverviewClusterStats?
+    let displayName: String
+    let hostname: String
+    let isAnyLoginActive: Bool
+
+    /// The state as the block shows it. Its detail (the session's status
+    /// line, which names the time of each refresh) shows only in the
+    /// stand-in without figures, so it counts only there.
+    nonisolated static func == (lhs: OverviewClusterBlockBody, rhs: OverviewClusterBlockBody) -> Bool {
+        let (left, right) = (lhs.presentation, rhs.presentation)
+        return lhs.session === rhs.session && lhs.stats == rhs.stats
+            && left.phase == right.phase && left.title == right.title && left.tint == right.tint
+            && left.showsProgress == right.showsProgress && left.primaryAction == right.primaryAction
+            && (lhs.stats != nil || left.detail == right.detail)
+            && lhs.displayName == rhs.displayName && lhs.hostname == rhs.hostname
+            && lhs.isAnyLoginActive == rhs.isAnyLoginActive
+    }
+
+    var body: some View {
+        let _ = RenderCounter.tick("OverviewClusterBlockBody")
         VStack(alignment: .leading, spacing: Spacing.group) {
-            header(presentation, snapshot: snapshot)
-            if let snapshot {
-                OverviewClusterFigures(
-                    model: model,
-                    session: session,
-                    stats: OverviewClusterStats(profile: session.profile, snapshot: snapshot, fleet: session.gpuFleet)
-                )
+            header(presentation)
+            if let stats {
+                OverviewClusterFigures(model: model, session: session, stats: stats)
             } else {
                 placeholder(presentation)
             }
@@ -380,36 +529,24 @@ struct OverviewClusterBlock: View {
         .groupSurface(padding: Spacing.groupLarge)
         .animation(AppMotion.tabSwitch, value: presentation.phase)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(session.displayName) cluster")
+        .accessibilityLabel("\(displayName) cluster")
     }
 
     /// The login host the session actually uses: a blank host field in
     /// Settings falls back to the profile default, exactly like `settings`.
-    private var hostname: String {
-        let trimmed = session.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var loginHost: String {
+        let trimmed = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? session.profile.defaultHostname : trimmed
     }
 
-    private func header(_ presentation: ClusterPresentation, snapshot: ClusterSnapshot?) -> some View {
+    private func header(_ presentation: ClusterPresentation) -> some View {
         HStack(alignment: .center, spacing: Spacing.item) {
             ClusterBadge(profile: session.profile, size: 22)
-            Text(session.displayName)
+            Text(displayName)
                 .font(AppFont.sectionTitle)
             Spacer(minLength: Spacing.item)
             ConnectionStatePill(presentation: presentation)
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                if let age = OverviewClusterAge.text(
-                    isLive: presentation.phase == .live,
-                    sessionSince: model.sharingReport.session(named: session.id.rawValue)?.since,
-                    collectedAt: snapshot?.collectedAt,
-                    now: context.date
-                ) {
-                    Text(age)
-                        .font(AppFont.caption.monospacedDigit())
-                        .foregroundStyle(AppColor.textSecondary)
-                        .lineLimit(1)
-                }
-            }
+            OverviewClusterAgeLine(model: model, session: session)
         }
     }
 
@@ -419,7 +556,7 @@ struct OverviewClusterBlock: View {
     /// says what to expect rather than repeating it.
     @ViewBuilder
     private func placeholder(_ presentation: ClusterPresentation) -> some View {
-        let name = session.displayName
+        let name = displayName
         switch presentation.phase {
         case .off:
             OverviewCardPlaceholder(
@@ -434,7 +571,7 @@ struct OverviewClusterBlock: View {
                     Label("Turn on", systemImage: "power")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.isAnyLoginActive)
+                .disabled(isAnyLoginActive)
                 .help("Start monitoring \(name)")
             }
         case .signingIn, .queued:
@@ -467,7 +604,7 @@ struct OverviewClusterBlock: View {
             OverviewCardPlaceholder(
                 systemImage: "antenna.radiowaves.left.and.right",
                 title: "Checking for an open session…",
-                detail: "Looking for an SSH session to \(hostname) that is already open.",
+                detail: "Looking for an SSH session to \(loginHost) that is already open.",
                 showsProgress: true
             ) {
                 EmptyView()
@@ -476,7 +613,7 @@ struct OverviewClusterBlock: View {
             OverviewCardPlaceholder(
                 systemImage: "pause.circle",
                 title: "Nothing collected yet",
-                detail: "Monitoring is paused before the first snapshot. Resume to start polling \(hostname).",
+                detail: "Monitoring is paused before the first snapshot. Resume to start polling \(loginHost).",
                 showsProgress: false
             ) {
                 Button {
@@ -490,7 +627,7 @@ struct OverviewClusterBlock: View {
             OverviewCardPlaceholder(
                 systemImage: "bolt.horizontal.circle",
                 title: "Sign in to see \(name)",
-                detail: "Your jobs, idle GPUs and storage from \(hostname) appear after sign-in. No numbers are shown until a real snapshot arrives.",
+                detail: "Your jobs, idle GPUs and storage from \(loginHost) appear after sign-in. No numbers are shown until a real snapshot arrives.",
                 showsProgress: false
             ) {
                 Button(action: onConnect) {
@@ -513,6 +650,7 @@ private struct OverviewClusterFigures: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewClusterFigures")
         let counts = stats.counts
         VStack(alignment: .leading, spacing: Spacing.hairline) {
             OverviewFigureRow(label: "My jobs", help: "Open \(session.displayName)'s Jobs page", action: { open(.jobs) }) {

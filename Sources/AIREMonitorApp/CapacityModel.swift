@@ -306,6 +306,17 @@ struct NodeCell: Identifiable, Equatable {
         hasMyJob = busyNodes.contains(node.node)
     }
 
+    /// The same cell, tooltip and spoken value: the figures `summary` and
+    /// `spokenValue` are made of, compared as they are (cheaper than the
+    /// texts), and not the node's load, which moves every refresh.
+    func drawsSame(as other: NodeCell) -> Bool {
+        node.node == other.node.node && state == other.state && hasMyJob == other.hasMyJob && role == other.role
+            && node.state == other.node.state && node.gres == other.node.gres && node.gpuCount == other.node.gpuCount
+            && node.knownGPUAllocated == other.node.knownGPUAllocated && node.cpuTotal == other.node.cpuTotal
+            && node.cpuIdle == other.node.cpuIdle && node.cpuAllocated == other.node.cpuAllocated
+            && node.cpuOther == other.node.cpuOther && node.memoryMB == other.node.memoryMB
+    }
+
     /// "gpu003 · 2 of 3 L40S in use · 8 of 24 CPUs idle · 754 GiB · Mixed",
     /// the cell's tooltip.
     var summary: String {

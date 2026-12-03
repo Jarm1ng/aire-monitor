@@ -92,11 +92,13 @@ struct TrendTimeline {
     /// a minute between them is no gap.
     let thinnedBefore: Date
 
-    init(history: [TrendPoint]) {
+    /// `date` reads a point's collection time (parsed from its text by
+    /// default; `cached(for:)` passes one that remembers them).
+    init(history: [TrendPoint], date: (TrendPoint) -> Date? = { $0.collectionDate }) {
         var pairs: [(TrendPoint, Date)] = []
         pairs.reserveCapacity(history.count)
         for point in history {
-            if let date = point.collectionDate {
+            if let date = date(point) {
                 pairs.append((point, date))
             }
         }
@@ -156,6 +158,13 @@ struct TrendTimeline {
 
     @MainActor private static var cache: [String: (source: [TrendPoint], timeline: TrendTimeline)] = [:]
 
+    /// Collection times already parsed, by their text. Each refresh adds a
+    /// point, so a new history version is a new timeline; without this
+    /// every one of its ~1,740 times (a day per cluster) was parsed again
+    /// every 10 s, the largest part of a refresh's cost on a page with a
+    /// chart.
+    @MainActor private static var parsedDates: [String: Date] = [:]
+
     /// The timeline for `history`, parsed once per history version. Looked
     /// up by count and the first/last timestamps (which change whenever a
     /// point is appended or the oldest is dropped), but served only when
@@ -169,7 +178,18 @@ struct TrendTimeline {
         if let entry = cache[key], entry.source == history {
             return entry.timeline
         }
-        let timeline = TrendTimeline(history: history)
+        // Two clusters' days and then some; beyond that start over.
+        if parsedDates.count > 8_000 {
+            parsedDates.removeAll(keepingCapacity: true)
+        }
+        let timeline = TrendTimeline(history: history) { point in
+            if let date = parsedDates[point.collectedAt] {
+                return date
+            }
+            let date = point.collectionDate
+            parsedDates[point.collectedAt] = date
+            return date
+        }
         // Two clusters, a couple of versions each in flight; keep it tiny.
         if cache.count >= 8 {
             cache.removeAll(keepingCapacity: true)
@@ -229,6 +249,14 @@ struct TrendSlice {
     /// chart a few hundred points wide shows no more than this (Swift
     /// Charts, before the charts were drawn with shapes, took ~35 ms per
     /// render for 1,440 points in a 300 pt chart).
+    /// Whether `series(value)` would have a sample, without building it:
+    /// whether a chart drawing it gets a plot (`CaptionedTrendChart.drawsPlot`).
+    func hasPoints(_ value: (TrendPoint) -> Double?) -> Bool {
+        indices.contains { index in
+            value(timeline.points[index]).map(\.isFinite) ?? false
+        }
+    }
+
     func series(maxPoints: Int = 320, _ value: (TrendPoint) -> Double?) -> TrendSeries {
         var segments: [[TrendSample]] = []
         var current: [TrendSample] = []
@@ -547,6 +575,21 @@ struct CaptionedTrendChart: View {
         .accessibilityLabel(accessibilityLabel)
         // What, its window, latest, lowest and highest, then the coverage.
         .accessibilityValue("\(series.spokenSummary(isPercentage: isPercentage)); \(caption)")
+    }
+}
+
+/// A history chart that follows its session on its own: it re-renders
+/// with each new point, while the page around it, whose figures did not
+/// change, is left alone.
+struct SessionHistoryChart: View {
+    @ObservedObject var session: ClusterSession
+    let window: TrendWindow
+    /// The chart for this window's slice of the session's history.
+    let chart: (TrendSlice) -> CaptionedTrendChart
+
+    var body: some View {
+        let _ = RenderCounter.tick("SessionHistoryChart")
+        chart(TrendTimeline.cached(for: session.history).slice(window))
     }
 }
 

@@ -11,6 +11,7 @@ struct AppSidebar: View {
     @Environment(\.drawsSidebarSelection) private var drawsSelection
 
     var body: some View {
+        let _ = RenderCounter.tick("AppSidebar")
         List(selection: drawsSelection ? .constant(nil) : selection) {
             Label("Overview", systemImage: "square.grid.2x2")
                 .font(AppFont.bodyEmphasised)
@@ -66,6 +67,7 @@ private struct ClusterSidebarRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("ClusterSidebarRow")
         let presentation = session.presentation
         let mark = ClusterSidebarMark.make(phase: presentation.phase, hasDrop: hasDrop, isDegraded: session.schedulerIssue != nil)
         let summary = summary(presentation)

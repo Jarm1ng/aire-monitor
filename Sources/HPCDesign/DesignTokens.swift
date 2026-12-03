@@ -541,6 +541,51 @@ public enum TextContrast {
     }
 }
 
+/// `legibleText(in:)`'s answers by colour and scheme. They depend on the
+/// system's colours (the accent, Increase Contrast), so they are forgotten
+/// whenever those change.
+public final class LegibleTextCache: @unchecked Sendable {
+    public static let shared = LegibleTextCache()
+
+    private struct Key: Hashable {
+        let color: Color
+        let isDark: Bool
+    }
+
+    private let lock = NSLock()
+    private var answers: [Key: Color] = [:]
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.removeAll() })
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.removeAll() })
+    }
+
+    func value(for color: Color, isDark: Bool, make: () -> Color) -> Color {
+        let key = Key(color: color, isDark: isDark)
+        if let answer = lock.withLock({ answers[key] }) {
+            return answer
+        }
+        let answer = make()
+        lock.withLock {
+            // A few dozen colours in use; a bound in case of a runaway.
+            if answers.count > 512 {
+                answers.removeAll(keepingCapacity: true)
+            }
+            answers[key] = answer
+        }
+        return answer
+    }
+
+    public func removeAll() {
+        lock.withLock { answers.removeAll() }
+    }
+}
+
 extension Color {
     /// The colour to use for TEXT drawn in this tint: the tint itself where
     /// it reads at 4.5:1 or better on the selection fill (the strongest fill
@@ -549,8 +594,17 @@ extension Color {
     /// never translucent, so a paler tint (`AppColor.partlyInUse`) reads at
     /// full strength. Secondary text becomes `AppColor.textSecondary` in
     /// light mode. Fills, strokes, meters and icons keep the plain tint;
-    /// only text needs this.
+    /// only text needs this. Remembered per colour and scheme
+    /// (`LegibleTextCache`): every status word and toned figure asks on
+    /// every render.
     public func legibleText(in scheme: ColorScheme) -> Color {
+        LegibleTextCache.shared.value(for: self, isDark: scheme == .dark) {
+            computedLegibleText(in: scheme)
+        }
+    }
+
+    /// `legibleText(in:)` worked out afresh.
+    public func computedLegibleText(in scheme: ColorScheme) -> Color {
         // The text colours are legible as they are; making the secondary
         // one opaque would turn it into the primary.
         if self == .primary || self == AppColor.textPrimary || self == AppColor.textSecondary {

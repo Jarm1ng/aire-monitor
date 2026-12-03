@@ -255,6 +255,7 @@ struct SessionBar: View {
     @State private var showsErrorDetails = false
 
     var body: some View {
+        let _ = RenderCounter.tick("SessionBar")
         // Ages tick by themselves; model changes redraw it at once.
         TimelineView(.periodic(from: .now, by: 30)) { context in
             content(SessionBarPresentation(model: model, now: context.date))

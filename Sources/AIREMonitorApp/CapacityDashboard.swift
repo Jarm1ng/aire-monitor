@@ -6,27 +6,62 @@ import SwiftUI
 // the nodes that accept no work, with why. Each chart sits beside what it
 // describes. The rules live in CapacityModel.swift.
 
-struct CapacityDashboard: View {
+struct CapacityDashboard: View, Equatable {
     let profile: ClusterProfile
     let snapshot: ClusterSnapshot
     let fleet: GPUFleet
-    let history: [TrendPoint]
+    /// Not observed here: the history charts observe it themselves
+    /// (`SessionHistoryChart`), so a new point re-renders only them.
+    let session: ClusterSession
     let trendWindow: TrendWindow
+    /// Whether each chart has a point in the window, which decides whether
+    /// it gets a column of its own.
+    let drawsIdleHistory: Bool
+    let drawsUnavailableHistory: Bool
     @ObservedObject var dashboard: ClusterDashboardState
     /// Show the selected node in the inspector.
     var onOpenNode: () -> Void = {}
 
+    init(
+        profile: ClusterProfile,
+        snapshot: ClusterSnapshot,
+        fleet: GPUFleet,
+        session: ClusterSession,
+        trendWindow: TrendWindow,
+        dashboard: ClusterDashboardState,
+        onOpenNode: @escaping () -> Void = {}
+    ) {
+        self.profile = profile
+        self.snapshot = snapshot
+        self.fleet = fleet
+        self.session = session
+        self.trendWindow = trendWindow
+        let slice = TrendTimeline.cached(for: session.history).slice(trendWindow)
+        drawsIdleHistory = slice.hasPoints(gpuIdleCount)
+        drawsUnavailableHistory = slice.hasPoints { Double($0.unavailableGpuNodes) }
+        _dashboard = ObservedObject(wrappedValue: dashboard)
+        self.onOpenNode = onOpenNode
+    }
+
+    /// The snapshot's figures, not its times: a refresh that changed
+    /// nothing on the cluster leaves the page (and its hundred cells) alone.
+    nonisolated static func == (lhs: CapacityDashboard, rhs: CapacityDashboard) -> Bool {
+        lhs.profile.id == rhs.profile.id && lhs.snapshot.hasSameFigures(as: rhs.snapshot) && lhs.fleet == rhs.fleet
+            && lhs.trendWindow == rhs.trendWindow && lhs.drawsIdleHistory == rhs.drawsIdleHistory
+            && lhs.drawsUnavailableHistory == rhs.drawsUnavailableHistory && lhs.session === rhs.session
+    }
+
     var body: some View {
+        let _ = RenderCounter.tick("CapacityDashboard")
         let busy = busyNodeSet(for: snapshot.jobs)
         let cells = snapshot.nodes.map { NodeCell(node: $0, profile: profile, busyNodes: busy) }
         let rows = PartitionStartRow.rows(profile: profile, partitions: snapshot.partitions, nodes: snapshot.nodes)
-        let slice = TrendTimeline.cached(for: history).slice(trendWindow)
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
                 CapacityStartSection(rows: rows, selection: partitionSelection)
                 if !fleet.isEmpty {
-                    CapacityGPUSection(fleet: fleet, slice: slice, window: trendWindow)
+                    CapacityGPUSection(fleet: fleet, session: session, window: trendWindow, drawsHistory: drawsIdleHistory)
                 }
                 CapacityNodeMapSection(
                     cells: cells,
@@ -38,8 +73,9 @@ struct CapacityDashboard: View {
                 CapacityUnavailableSection(
                     nodes: UnavailableNode.list(snapshot.nodes),
                     total: snapshot.nodes.count,
-                    slice: slice,
+                    session: session,
                     window: trendWindow,
+                    drawsHistory: drawsUnavailableHistory,
                     isExpanded: $dashboard.unavailableExpanded
                 )
             }
@@ -129,6 +165,7 @@ struct CapacityStartSection: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityStartSection")
         let columns = CapacityStartColumn.visible(forWidth: width)
         let partitionWidth = CapacityStartColumn.partitionWidth(columns, totalWidth: width)
         VStack(alignment: .leading, spacing: Spacing.item) {
@@ -165,6 +202,7 @@ struct CapacityStartSection: View {
                             selection = selection == row.name ? nil : row.name
                         }
                     }
+                    .equatable()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,17 +211,25 @@ struct CapacityStartSection: View {
     }
 }
 
-private struct CapacityStartRowView: View {
+private struct CapacityStartRowView: View, Equatable {
     let row: PartitionStartRow
     let columns: [CapacityStartColumn]
     let partitionWidth: CGFloat
     let isSelected: Bool
     let onSelect: () -> Void
 
+    /// The action is left out: it selects the same partition whichever
+    /// closure carries it.
+    nonisolated static func == (lhs: CapacityStartRowView, rhs: CapacityStartRowView) -> Bool {
+        lhs.row == rhs.row && lhs.columns == rhs.columns && lhs.partitionWidth == rhs.partitionWidth
+            && lhs.isSelected == rhs.isSelected
+    }
+
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityStartRowView")
         // A button, so the keyboard reaches each row (Full Keyboard Access).
         Button(action: onSelect) {
             HStack(alignment: .firstTextBaseline, spacing: JobListColumn.spacing) {
@@ -318,24 +364,27 @@ private struct CapacityStartRowView: View {
 /// row's window. History points record idle GPUs for all models together.
 struct CapacityGPUSection: View {
     let fleet: GPUFleet
-    let slice: TrendSlice
+    /// The chart observes it; this section does not.
+    let session: ClusterSession
     let window: TrendWindow
+    /// The chart has a point in the window: it gets a column of its own.
+    let drawsHistory: Bool
 
     var body: some View {
-        let series = slice.series(gpuIdleCount)
+        let _ = RenderCounter.tick("CapacityGPUSection")
         VStack(alignment: .leading, spacing: Spacing.item) {
             CapacitySectionTitle(title: "GPU pools", detail: GPUFleetSummary.summaryText(fleet))
-            if CaptionedTrendChart.drawsPlot(series) {
+            if drawsHistory {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Spacing.section) {
                         pools
                             .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
-                        history(series)
+                        history
                             .frame(width: 320)
                     }
                     VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                         pools
-                        history(series)
+                        history
                     }
                 }
             } else {
@@ -344,7 +393,7 @@ struct CapacityGPUSection: View {
                 // page.
                 VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                     pools
-                    history(series)
+                    history
                 }
             }
         }
@@ -364,16 +413,19 @@ struct CapacityGPUSection: View {
         }
     }
 
-    private func history(_ series: TrendSeries) -> some View {
-        CaptionedTrendChart(
-            series: series,
-            color: AppColor.idle,
-            isCount: true,
-            caption: "Idle GPUs, all models · \(slice.coverageCaption(window, of: series))",
-            captionLineLimit: 2,
-            help: "Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.",
-            accessibilityLabel: "Idle GPU history"
-        )
+    private var history: some View {
+        SessionHistoryChart(session: session, window: window) { [window] slice in
+            let series = slice.series(gpuIdleCount)
+            return CaptionedTrendChart(
+                series: series,
+                color: AppColor.idle,
+                isCount: true,
+                caption: "Idle GPUs, all models · \(slice.coverageCaption(window, of: series))",
+                captionLineLimit: 2,
+                help: "Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.",
+                accessibilityLabel: "Idle GPU history"
+            )
+        }
     }
 }
 
@@ -396,6 +448,7 @@ struct CapacityNodeMapSection: View {
     @State private var mapWidth: CGFloat = 0
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityNodeMapSection")
         let shown = cells.filter(filter.matches)
         let unavailable = cells.filter { $0.state == .unavailable }.count
         VStack(alignment: .leading, spacing: Spacing.item) {
@@ -570,6 +623,7 @@ private struct NodeCellGrid: View {
         ) {
             ForEach(cells) { cell in
                 NodeCellView(cell: cell, isSelected: selection == cell.id, isCursor: cursor == cell.id)
+                    .equatable()
                     .onTapGesture {
                         onClick(cell.id)
                         selection = cell.id
@@ -585,7 +639,7 @@ private struct NodeCellGrid: View {
 /// One node: its fill says what it offers (idle green, partly used pale
 /// cyan, full cyan, unavailable grey with a slash, unknown outlined); the
 /// accent ring says one of my jobs runs there.
-struct NodeCellView: View {
+struct NodeCellView: View, Equatable {
     let cell: NodeCell
     var isSelected = false
     /// The keyboard's cell: the focus ring, in the accent colour.
@@ -595,7 +649,15 @@ struct NodeCellView: View {
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
+    /// What the cell draws, its tooltip and what VoiceOver hears, not the
+    /// whole node: a node's load moves every refresh, its cell does not.
+    nonisolated static func == (lhs: NodeCellView, rhs: NodeCellView) -> Bool {
+        lhs.cell.drawsSame(as: rhs.cell) && lhs.isSelected == rhs.isSelected
+            && lhs.isCursor == rhs.isCursor && lhs.forcesOccupancyMark == rhs.forcesOccupancyMark
+    }
+
     var body: some View {
+        let _ = RenderCounter.tick("NodeCellView")
         let shape = RoundedRectangle(cornerRadius: Radius.cell, style: .continuous)
         shape
             .fill(Self.fill(cell.state))
@@ -827,6 +889,7 @@ private struct CapacityNodeList: View {
     @FocusState private var listFocused: Bool
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityNodeList")
         let sorted = sort.sorted(cells)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: JobListColumn.spacing) {
@@ -912,6 +975,7 @@ private struct CapacityNodeListRow: View {
     @State private var isHovered = false
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityNodeListRow")
         let node = cell.node
         HStack(spacing: JobListColumn.spacing) {
             HStack(spacing: Spacing.iconToLabel) {
@@ -984,33 +1048,36 @@ private struct CapacityNodeListRow: View {
 struct CapacityUnavailableSection: View {
     let nodes: [UnavailableNode]
     let total: Int
-    let slice: TrendSlice
+    /// The chart observes it; this section does not.
+    let session: ClusterSession
     let window: TrendWindow
+    /// The chart has a point in the window: it gets a column of its own.
+    let drawsHistory: Bool
     @Binding var isExpanded: Bool
 
     var body: some View {
-        let series = slice.series { Double($0.unavailableGpuNodes) }
+        let _ = RenderCounter.tick("CapacityUnavailableSection")
         VStack(alignment: .leading, spacing: Spacing.item) {
-            if CaptionedTrendChart.drawsPlot(series) {
+            if drawsHistory {
                 ViewThatFits(in: .horizontal) {
                     // The heading on the chart's top line, as the GPU
                     // section's pools are, not centred against it.
                     HStack(alignment: .top, spacing: Spacing.section) {
                         heading
                         Spacer(minLength: 0)
-                        history(series)
+                        history
                             .frame(width: 320)
                     }
                     VStack(alignment: .leading, spacing: Spacing.item) {
                         heading
-                        history(series)
+                        history
                     }
                 }
             } else {
                 // No points: the caption goes under the count, as on a
                 // narrow page, instead of keeping a column for an empty chart.
                 heading
-                history(series)
+                history
             }
             if isExpanded {
                 if nodes.isEmpty {
@@ -1071,16 +1138,19 @@ struct CapacityUnavailableSection: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func history(_ series: TrendSeries) -> some View {
-        CaptionedTrendChart(
-            series: series,
-            color: StatusTone.unavailable.color,
-            isCount: true,
-            height: 64,
-            caption: "Unavailable GPU nodes · \(slice.coverageCaption(window, of: series))",
-            captionLineLimit: 2,
-            help: "History points record unavailable GPU nodes only, so the line leaves other nodes out.",
-            accessibilityLabel: "Unavailable GPU node history"
-        )
+    private var history: some View {
+        SessionHistoryChart(session: session, window: window) { [window] slice in
+            let series = slice.series { Double($0.unavailableGpuNodes) }
+            return CaptionedTrendChart(
+                series: series,
+                color: StatusTone.unavailable.color,
+                isCount: true,
+                height: 64,
+                caption: "Unavailable GPU nodes · \(slice.coverageCaption(window, of: series))",
+                captionLineLimit: 2,
+                help: "History points record unavailable GPU nodes only, so the line leaves other nodes out.",
+                accessibilityLabel: "Unavailable GPU node history"
+            )
+        }
     }
 }
