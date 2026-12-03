@@ -249,6 +249,14 @@ struct TrendSlice {
     /// chart a few hundred points wide shows no more than this (Swift
     /// Charts, before the charts were drawn with shapes, took ~35 ms per
     /// render for 1,440 points in a 300 pt chart).
+    /// Whether `series(value)` would have a sample, without building it:
+    /// whether a chart drawing it gets a plot (`CaptionedTrendChart.drawsPlot`).
+    func hasPoints(_ value: (TrendPoint) -> Double?) -> Bool {
+        indices.contains { index in
+            value(timeline.points[index]).map(\.isFinite) ?? false
+        }
+    }
+
     func series(maxPoints: Int = 320, _ value: (TrendPoint) -> Double?) -> TrendSeries {
         var segments: [[TrendSample]] = []
         var current: [TrendSample] = []

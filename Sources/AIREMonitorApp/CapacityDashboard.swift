@@ -37,8 +37,8 @@ struct CapacityDashboard: View, Equatable {
         self.session = session
         self.trendWindow = trendWindow
         let slice = TrendTimeline.cached(for: session.history).slice(trendWindow)
-        drawsIdleHistory = CaptionedTrendChart.drawsPlot(slice.series(gpuIdleCount))
-        drawsUnavailableHistory = CaptionedTrendChart.drawsPlot(slice.series { Double($0.unavailableGpuNodes) })
+        drawsIdleHistory = slice.hasPoints(gpuIdleCount)
+        drawsUnavailableHistory = slice.hasPoints { Double($0.unavailableGpuNodes) }
         _dashboard = ObservedObject(wrappedValue: dashboard)
         self.onOpenNode = onOpenNode
     }
@@ -652,8 +652,7 @@ struct NodeCellView: View, Equatable {
     /// What the cell draws, its tooltip and what VoiceOver hears, not the
     /// whole node: a node's load moves every refresh, its cell does not.
     nonisolated static func == (lhs: NodeCellView, rhs: NodeCellView) -> Bool {
-        lhs.cell.id == rhs.cell.id && lhs.cell.state == rhs.cell.state && lhs.cell.hasMyJob == rhs.cell.hasMyJob
-            && lhs.cell.summary == rhs.cell.summary && lhs.isSelected == rhs.isSelected
+        lhs.cell.drawsSame(as: rhs.cell) && lhs.isSelected == rhs.isSelected
             && lhs.isCursor == rhs.isCursor && lhs.forcesOccupancyMark == rhs.forcesOccupancyMark
     }
 

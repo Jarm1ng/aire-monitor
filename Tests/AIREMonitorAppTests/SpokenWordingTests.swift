@@ -124,3 +124,37 @@ struct OccupancyMarkTests {
         #expect(OccupancyMark.kind(for: .unknown) == nil)
     }
 }
+
+@MainActor
+@Suite("What a cell and a chart need")
+struct CellAndChartKeyTests {
+    @Test("A node's load does not change its cell; its CPUs do")
+    func cellKey() {
+        let node = NodeSummary(node: "n1", partitions: ["cpu"], state: "mix", cpuAllocated: 10, cpuIdle: 54, cpuTotal: 64, cpuLoad: 3.2)
+        let loaded = NodeSummary(node: "n1", partitions: ["cpu"], state: "mix", cpuAllocated: 10, cpuIdle: 54, cpuTotal: 64, cpuLoad: 9.7)
+        let busier = NodeSummary(node: "n1", partitions: ["cpu"], state: "mix", cpuAllocated: 20, cpuIdle: 44, cpuTotal: 64, cpuLoad: 3.2)
+        let cell = NodeCell(node: node, profile: .calder, busyNodes: [])
+        #expect(cell.drawsSame(as: NodeCell(node: loaded, profile: .calder, busyNodes: [])))
+        #expect(!cell.drawsSame(as: NodeCell(node: busier, profile: .calder, busyNodes: [])))
+        #expect(!cell.drawsSame(as: NodeCell(node: node, profile: .calder, busyNodes: ["n1"])))
+    }
+
+    @Test("hasPoints answers as the series would")
+    func hasPoints() {
+        let end = Date(timeIntervalSince1970: 1_790_000_000)
+        let stamp = { (date: Date) in ISO8601DateFormatter().string(from: date) }
+        let points = (0..<6).map { index in
+            TrendPoint(
+                collectedAt: stamp(end.addingTimeInterval(Double(index - 5) * 10)), totalJobs: 1, runningJobs: 1, pendingJobs: 0,
+                gpuTotal: 8, gpuAllocated: 4, gpuIdle: 4, unavailableGpuNodes: 0,
+                homeUsedPercent: nil, scratchUsedPercent: nil, homeAvailableGB: nil, scratchAvailableGB: nil,
+                flashUsedPercent: nil, flashAvailableGB: nil, gpuUnknown: index < 3 ? 2 : 0
+            )
+        }
+        let slice = TrendTimeline(history: points).slice(.hour, now: end)
+        #expect(slice.hasPoints(gpuIdleCount) == !slice.series(gpuIdleCount).isEmpty)
+        #expect(slice.hasPoints(gpuIdleCount))
+        #expect(!slice.hasPoints { $0.homeUsedPercent })
+        #expect(slice.series { $0.homeUsedPercent }.isEmpty)
+    }
+}
