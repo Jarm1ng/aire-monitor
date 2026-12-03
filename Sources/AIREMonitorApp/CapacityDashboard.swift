@@ -202,6 +202,7 @@ struct CapacityStartSection: View {
                             selection = selection == row.name ? nil : row.name
                         }
                     }
+                    .equatable()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -210,12 +211,19 @@ struct CapacityStartSection: View {
     }
 }
 
-private struct CapacityStartRowView: View {
+private struct CapacityStartRowView: View, Equatable {
     let row: PartitionStartRow
     let columns: [CapacityStartColumn]
     let partitionWidth: CGFloat
     let isSelected: Bool
     let onSelect: () -> Void
+
+    /// The action is left out: it selects the same partition whichever
+    /// closure carries it.
+    nonisolated static func == (lhs: CapacityStartRowView, rhs: CapacityStartRowView) -> Bool {
+        lhs.row == rhs.row && lhs.columns == rhs.columns && lhs.partitionWidth == rhs.partitionWidth
+            && lhs.isSelected == rhs.isSelected
+    }
 
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
@@ -615,6 +623,7 @@ private struct NodeCellGrid: View {
         ) {
             ForEach(cells) { cell in
                 NodeCellView(cell: cell, isSelected: selection == cell.id, isCursor: cursor == cell.id)
+                    .equatable()
                     .onTapGesture {
                         onClick(cell.id)
                         selection = cell.id
@@ -630,7 +639,7 @@ private struct NodeCellGrid: View {
 /// One node: its fill says what it offers (idle green, partly used pale
 /// cyan, full cyan, unavailable grey with a slash, unknown outlined); the
 /// accent ring says one of my jobs runs there.
-struct NodeCellView: View {
+struct NodeCellView: View, Equatable {
     let cell: NodeCell
     var isSelected = false
     /// The keyboard's cell: the focus ring, in the accent colour.
@@ -639,6 +648,14 @@ struct NodeCellView: View {
     var forcesOccupancyMark = false
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
+    /// What the cell draws, its tooltip and what VoiceOver hears, not the
+    /// whole node: a node's load moves every refresh, its cell does not.
+    nonisolated static func == (lhs: NodeCellView, rhs: NodeCellView) -> Bool {
+        lhs.cell.id == rhs.cell.id && lhs.cell.state == rhs.cell.state && lhs.cell.hasMyJob == rhs.cell.hasMyJob
+            && lhs.cell.summary == rhs.cell.summary && lhs.isSelected == rhs.isSelected
+            && lhs.isCursor == rhs.isCursor && lhs.forcesOccupancyMark == rhs.forcesOccupancyMark
+    }
 
     var body: some View {
         let _ = RenderCounter.tick("NodeCellView")
