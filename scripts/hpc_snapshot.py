@@ -337,6 +337,15 @@ class StorageSummary:
     # reported as "not-collected" with optional=True, so a consumer can show
     # it only where the volume had a real row before (AIRE has no Flash).
     optional: bool = False
+    # Over the soft quota: the grace period left, as quota or lfs prints it
+    # ('6days', '23:59', '6d23h59m59s'), or 'expired' once it ran out (the
+    # soft quota then blocks writes). None when no grace period runs.
+    grace: str | None = None
+    # The filesystem's own figures from df (already read), whatever the
+    # quota says: its size, free space and fullness.
+    filesystem_size_gb: float | None = None
+    filesystem_available_gb: float | None = None
+    filesystem_used_percent: float | None = None
 
 
 @dataclass(frozen=True)
@@ -2012,7 +2021,9 @@ def parse_quota_values(values: list[str]) -> dict[str, object]:
     if len(values) < 3 or not all(QUOTA_VALUE_RE.match(value) for value in values[:3]):
         return result
     used, soft, hard = values[:3]
+    block_grace: str | None = None
     if len(values) >= 8:
+        block_grace = values[3]
         rest = values[4:]
     else:
         rest = values[3:]
@@ -2020,6 +2031,7 @@ def parse_quota_values(values: list[str]) -> dict[str, object]:
             not QUOTA_VALUE_RE.match(rest[0])
             or (not has_size_suffix(used) and has_size_suffix(rest[0]))
         ):
+            block_grace = rest[0]
             rest = rest[1:]
     files = [value for value in rest[:3] if QUOTA_VALUE_RE.match(value)]
     if len(files) != 3:
@@ -2037,7 +2049,21 @@ def parse_quota_values(values: list[str]) -> dict[str, object]:
     )
     if any(bracketed for _, bracketed in unbracketed):
         result["inaccurate"] = True
+    grace = quota_grace(block_grace)
+    if grace is not None:
+        result["grace"] = grace
     return result
+
+
+def quota_grace(token: str | None) -> str | None:
+    """The block grace column: '-' or nothing is no grace period running,
+    'none' one that ran out ('expired'), anything else the time left."""
+    text = (token or "").strip()
+    if not text or text == "-":
+        return None
+    if text.lower() == "none":
+        return "expired"
+    return text
 
 
 def _quota_row(lines: list[str], index: int) -> list[str]:
@@ -2269,6 +2295,9 @@ def summarize_volume(
             project_id=None,
             mount=mount,
             optional=volume.optional,
+            filesystem_size_gb=df.get("total_gb"),  # type: ignore[arg-type]
+            filesystem_available_gb=df.get("available_gb"),  # type: ignore[arg-type]
+            filesystem_used_percent=df.get("used_percent"),  # type: ignore[arg-type]
         ), warnings
 
     if quota.get("inaccurate"):
@@ -2301,6 +2330,10 @@ def summarize_volume(
         project_id=project_id,
         mount=mount,
         optional=volume.optional,
+        grace=quota.get("grace"),  # type: ignore[arg-type]
+        filesystem_size_gb=df.get("total_gb"),  # type: ignore[arg-type]
+        filesystem_available_gb=df.get("available_gb"),  # type: ignore[arg-type]
+        filesystem_used_percent=df.get("used_percent"),  # type: ignore[arg-type]
     ), warnings
 
 

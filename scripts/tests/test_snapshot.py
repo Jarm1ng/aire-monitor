@@ -1116,8 +1116,26 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertEqual(list(asdict(scratch)), [
             "label", "path", "filesystem", "source", "used_gb", "quota_gb", "limit_gb", "available_gb",
             "used_percent", "file_count", "file_quota", "file_limit", "over_quota", "quota_type", "project_id",
-            "mount", "unavailable_reason", "optional"])
+            "mount", "unavailable_reason", "optional", "grace", "filesystem_size_gb", "filesystem_available_gb",
+            "filesystem_used_percent"])
         self.assertIsNone(scratch.unavailable_reason)
+        # The filesystem's own figures from df ride along; no grace runs.
+        self.assertEqual((home.filesystem_used_percent, scratch.filesystem_used_percent), (67.0, 21.0))
+        self.assertGreater(scratch.filesystem_size_gb, scratch.filesystem_available_gb)
+        self.assertEqual((home.grace, scratch.grace), (None, None))
+
+    def test_grace_period(self):
+        values = hs.parse_quota_values
+        # quota -s: over the soft quota with time left; the column is blank
+        # (not printed) while within it.
+        self.assertEqual(values("70000M* 66560M 76560M 6days 294k 1500k 1500k".split()).get("grace"), "6days")
+        self.assertIsNone(values("45455M 66560M 66560M 294k 1500k 1500k".split()).get("grace"))
+        # lfs: '-' while within the soft quota, 'none' once the grace ran out.
+        self.assertIsNone(values("1200 1000 1500 - 100 0 0 -".split()).get("grace"))
+        self.assertEqual(values("1200* 1000 1500 none 100 0 0 -".split()).get("grace"), "expired")
+        self.assertEqual(values("1200* 1000 1500 6d23h59m59s 100 0 0 -".split()).get("grace"), "6d23h59m59s")
+        self.assertEqual((hs.quota_grace(None), hs.quota_grace(" - "), hs.quota_grace("NONE"), hs.quota_grace("23:59")),
+                         (None, None, "expired", "23:59"))
 
     def test_aire_df_fallback_and_user_quota(self):
         volumes, _ = hs.parse_storage_spec(AIRE_SPEC)

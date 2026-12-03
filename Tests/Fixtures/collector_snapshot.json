@@ -492,7 +492,11 @@
       "project_id": null,
       "mount": "/users",
       "unavailable_reason": null,
-      "optional": false
+      "optional": false,
+      "grace": null,
+      "filesystem_size_gb": 100000.0,
+      "filesystem_available_gb": 33242.7978515625,
+      "filesystem_used_percent": 67.0
     },
     {
       "label": "Scratch",
@@ -512,7 +516,11 @@
       "project_id": 123456,
       "mount": "/scratch-calder",
       "unavailable_reason": null,
-      "optional": false
+      "optional": false,
+      "grace": null,
+      "filesystem_size_gb": 5668640.13671875,
+      "filesystem_available_gb": 4524230.95703125,
+      "filesystem_used_percent": 21.0
     }
   ],
   "errors": [],
