@@ -161,6 +161,7 @@ struct JobListRowView: View, Equatable {
     }
 
     var body: some View {
+        let _ = RenderCounter.tick("JobListRowView")
         HStack(spacing: JobListColumn.spacing) {
             ForEach(layout.columns) { column in
                 cell(column)
@@ -366,6 +367,7 @@ struct JobListSectionHeader: View {
     let section: JobListSection
 
     var body: some View {
+        let _ = RenderCounter.tick("JobListSectionHeader")
         HStack(alignment: .firstTextBaseline, spacing: Spacing.iconToLabel) {
             Text(section.title)
                 .font(AppFont.bodyEmphasised)
@@ -404,6 +406,7 @@ struct JobListRows<Menu: View>: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        let _ = RenderCounter.tick("JobListRows")
         let order = JobListNavigation.order(of: sections)
         // One clock for every row's "waiting 2 h 05", ticking each minute.
         TimelineView(.periodic(from: .now, by: 60)) { context in

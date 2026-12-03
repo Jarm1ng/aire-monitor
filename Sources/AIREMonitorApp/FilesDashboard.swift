@@ -50,6 +50,7 @@ struct FilesDashboard: View {
     private static let homeSafetyMargin: Int64 = 1_000_000_000
 
     var body: some View {
+        let _ = RenderCounter.tick("FilesDashboard")
         VStack(alignment: .leading, spacing: Spacing.group) {
             navigationRow
             content

@@ -26,6 +26,7 @@ struct JobsDashboard: View {
     @State private var listWidth: CGFloat = 0
 
     var body: some View {
+        let _ = RenderCounter.tick("JobsDashboard")
         // Built once per render: states, GPU requests and dates are read
         // many times by the rows, the sort and the summary.
         let items = JobListItem.items(for: jobs, profile: profile, usage: usage, collectedAt: collectedAt)
@@ -149,6 +150,7 @@ struct JobsSummaryLineView: View {
     let line: JobsSummaryLine
 
     var body: some View {
+        let _ = RenderCounter.tick("JobsSummaryLineView")
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let figures = figures(now: context.date)
             ViewThatFits(in: .horizontal) {
@@ -226,6 +228,7 @@ struct QueueHistoryChart: View {
     let window: TrendWindow
 
     var body: some View {
+        let _ = RenderCounter.tick("QueueHistoryChart")
         let slice = TrendTimeline.cached(for: history).slice(window)
         let series = Self.series(slice)
         CaptionedTrendChart(

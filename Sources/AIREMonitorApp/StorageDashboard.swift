@@ -23,6 +23,7 @@ struct StorageDashboard: View {
     }
 
     var body: some View {
+        let _ = RenderCounter.tick("StorageDashboard")
         // Parsed once per history version, windowed like Capacity's charts.
         let slice = TrendTimeline.cached(for: history).slice(window)
 
@@ -107,6 +108,7 @@ struct StorageCard: View {
     }
 
     var body: some View {
+        let _ = RenderCounter.tick("StorageCard")
         VStack(alignment: .leading, spacing: Spacing.group) {
             HStack(alignment: .top, spacing: Spacing.item) {
                 VStack(alignment: .leading, spacing: Spacing.tight) {

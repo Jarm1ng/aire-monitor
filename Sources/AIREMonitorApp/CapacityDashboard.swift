@@ -17,6 +17,7 @@ struct CapacityDashboard: View {
     var onOpenNode: () -> Void = {}
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityDashboard")
         let busy = busyNodeSet(for: snapshot.jobs)
         let cells = snapshot.nodes.map { NodeCell(node: $0, profile: profile, busyNodes: busy) }
         let rows = PartitionStartRow.rows(profile: profile, partitions: snapshot.partitions, nodes: snapshot.nodes)
@@ -129,6 +130,7 @@ struct CapacityStartSection: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityStartSection")
         let columns = CapacityStartColumn.visible(forWidth: width)
         let partitionWidth = CapacityStartColumn.partitionWidth(columns, totalWidth: width)
         VStack(alignment: .leading, spacing: Spacing.item) {
@@ -184,6 +186,7 @@ private struct CapacityStartRowView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityStartRowView")
         // A button, so the keyboard reaches each row (Full Keyboard Access).
         Button(action: onSelect) {
             HStack(alignment: .firstTextBaseline, spacing: JobListColumn.spacing) {
@@ -322,6 +325,7 @@ struct CapacityGPUSection: View {
     let window: TrendWindow
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityGPUSection")
         let series = slice.series(gpuIdleCount)
         VStack(alignment: .leading, spacing: Spacing.item) {
             CapacitySectionTitle(title: "GPU pools", detail: GPUFleetSummary.summaryText(fleet))
@@ -396,6 +400,7 @@ struct CapacityNodeMapSection: View {
     @State private var mapWidth: CGFloat = 0
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityNodeMapSection")
         let shown = cells.filter(filter.matches)
         let unavailable = cells.filter { $0.state == .unavailable }.count
         VStack(alignment: .leading, spacing: Spacing.item) {
@@ -596,6 +601,7 @@ struct NodeCellView: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     var body: some View {
+        let _ = RenderCounter.tick("NodeCellView")
         let shape = RoundedRectangle(cornerRadius: Radius.cell, style: .continuous)
         shape
             .fill(Self.fill(cell.state))
@@ -827,6 +833,7 @@ private struct CapacityNodeList: View {
     @FocusState private var listFocused: Bool
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityNodeList")
         let sorted = sort.sorted(cells)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: JobListColumn.spacing) {
@@ -912,6 +919,7 @@ private struct CapacityNodeListRow: View {
     @State private var isHovered = false
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityNodeListRow")
         let node = cell.node
         HStack(spacing: JobListColumn.spacing) {
             HStack(spacing: Spacing.iconToLabel) {
@@ -989,6 +997,7 @@ struct CapacityUnavailableSection: View {
     @Binding var isExpanded: Bool
 
     var body: some View {
+        let _ = RenderCounter.tick("CapacityUnavailableSection")
         let series = slice.series { Double($0.unavailableGpuNodes) }
         VStack(alignment: .leading, spacing: Spacing.item) {
             if CaptionedTrendChart.drawsPlot(series) {

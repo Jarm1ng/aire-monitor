@@ -36,6 +36,7 @@ struct OverviewDashboard: View {
     }
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewDashboard")
         // One pass over every session per render; each section below reads
         // from this digest instead of re-filtering the snapshots itself.
         let digest = OverviewDigest(sessions: model.sessions)
@@ -314,6 +315,7 @@ private struct OverviewAttentionRowView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewAttentionRowView")
         let item = row.item
         HStack(alignment: .center, spacing: Spacing.item) {
             Image(systemName: item.systemImage)
@@ -359,6 +361,7 @@ struct OverviewClusterBlock: View {
     static let minimumWidth: CGFloat = 300
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewClusterBlock")
         let presentation = session.presentation
         let snapshot = session.isEnabled ? session.snapshot : nil
 
@@ -513,6 +516,7 @@ private struct OverviewClusterFigures: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("OverviewClusterFigures")
         let counts = stats.counts
         VStack(alignment: .leading, spacing: Spacing.hairline) {
             OverviewFigureRow(label: "My jobs", help: "Open \(session.displayName)'s Jobs page", action: { open(.jobs) }) {

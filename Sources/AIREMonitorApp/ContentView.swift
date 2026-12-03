@@ -261,6 +261,7 @@ struct ClusterDashboardView: View {
     }
 
     var body: some View {
+        let _ = RenderCounter.tick("ClusterDashboardView")
         let presentation = session.presentation
         let showsTabs = showsTabs
 
@@ -664,6 +665,7 @@ struct ClusterToolbarSubtitle: View {
     @ObservedObject var session: ClusterSession
 
     var body: some View {
+        let _ = RenderCounter.tick("ClusterToolbarSubtitle")
         TimelineView(.periodic(from: .now, by: 15)) { context in
             Color.clear
                 .navigationSubtitle(Self.text(session: session, now: context.date))
@@ -700,6 +702,7 @@ private struct HeaderGPUChips: View {
     let isCompact: Bool
 
     var body: some View {
+        let _ = RenderCounter.tick("HeaderGPUChips")
         let shown = Array(fleet.pools.prefix(limit))
         let hidden = fleet.pools.count - shown.count
         HStack(spacing: Spacing.iconToLabel) {
@@ -851,6 +854,7 @@ private struct DashboardTabPill: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = RenderCounter.tick("DashboardTabPill")
         Button(action: action) {
             HStack(spacing: Spacing.iconToLabel) {
                 if showsTitle {

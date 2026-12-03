@@ -23,6 +23,7 @@ struct TerminalDashboard: View {
     private var clusterName: String { session.displayName }
 
     var body: some View {
+        let _ = RenderCounter.tick("TerminalDashboard")
         VStack(alignment: .leading, spacing: Spacing.item) {
             if !manager.sessions.isEmpty {
                 sessionStrip

@@ -37,6 +37,8 @@ enum PerformanceSoak {
 /// `malloc_zone_statistics`, `proc_pid_rusage`).
 struct ProcessFigures {
     var cpu: TimeInterval
+    /// The main thread's CPU time: what rendering and the model cost the UI.
+    var mainCPU: TimeInterval
     var footprint: UInt64
     var footprintPeak: UInt64
     var mallocInUse: Int
@@ -66,6 +68,7 @@ struct ProcessFigures {
         }
         return ProcessFigures(
             cpu: cpu,
+            mainCPU: mainThreadCPU(),
             footprint: info.phys_footprint,
             footprintPeak: UInt64(clamping: info.ledger_phys_footprint_peak),
             mallocInUse: Int(stats.size_in_use),
@@ -74,6 +77,41 @@ struct ProcessFigures {
             wakeups: resources.ri_pkg_idle_wkups + resources.ri_interrupt_wkups
         )
     }
+}
+
+extension ProcessFigures {
+    /// The main thread's port: taken on first use, which is on the main
+    /// thread (the soak runs on the main actor and reads its figures first).
+    private static let mainThread: mach_port_t = {
+        precondition(Thread.isMainThread, "first read off the main thread")
+        return mach_thread_self()
+    }()
+
+    /// The main thread's user and system time (`thread_info`).
+    static func mainThreadCPU() -> TimeInterval {
+        let thread = mainThread
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else {
+            return 0
+        }
+        return TimeInterval(info.user_time.seconds + info.system_time.seconds)
+            + TimeInterval(info.user_time.microseconds + info.system_time.microseconds) / 1e6
+    }
+}
+
+/// What a refresh brings: snapshots that change as the real ones do, the
+/// same snapshot again (only its times move), or the same snapshot with
+/// one job's elapsed time moved on.
+enum SoakContent: Sendable {
+    case changing
+    case identical
+    case oneJob
 }
 
 /// Snapshots as large as the real clusters' and changing the way theirs
@@ -153,6 +191,18 @@ struct SoakSnapshots: @unchecked Sendable {
             .utf8)
     }
 
+    /// The first template with only job 3's elapsed time moved on by
+    /// `step` minutes: one row's figure changes, nothing else.
+    func oneJobData(cluster: ClusterID, at date: Date, step: Int) throws -> Data {
+        let data = try self.data(cluster: cluster, at: date, index: 0)
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var jobs = try #require(json["jobs"] as? [[String: Any]])
+        let seconds = 7200 + step * 60
+        jobs[3]["elapsed"] = String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        json["jobs"] = jobs
+        return try JSONSerialization.data(withJSONObject: json)
+    }
+
     /// A day of history, as a long-running install keeps: the last hour
     /// every 10 s, one point a minute before that.
     static func seedHistory(root: TemporaryProjectRoot, cluster: ClusterID, end: Date) throws {
@@ -188,7 +238,14 @@ final class SoakBackend: ClusterBackend, @unchecked Sendable {
     private let clock: TestClock
     private let lock = NSLock()
     private var index = 0
+    private var mode: SoakContent = .changing
     private(set) var collections = 0
+
+    /// What the following refreshes bring.
+    var content: SoakContent {
+        get { lock.withLock { mode } }
+        set { lock.withLock { mode = newValue } }
+    }
 
     init(cluster: ClusterID, snapshots: SoakSnapshots, clock: TestClock) {
         self.cluster = cluster
@@ -202,11 +259,19 @@ final class SoakBackend: ClusterBackend, @unchecked Sendable {
     }
 
     func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool) async throws -> ClusterSnapshot {
-        let number = lock.withLock { () -> Int in
+        let (number, content) = lock.withLock { () -> (Int, SoakContent) in
             index += 1
-            return index
+            return (index, mode)
         }
-        let data = try snapshots.data(cluster: cluster, at: clock.now, index: number)
+        let data: Data
+        switch content {
+        case .changing:
+            data = try snapshots.data(cluster: cluster, at: clock.now, index: number)
+        case .identical:
+            data = try snapshots.data(cluster: cluster, at: clock.now, index: 0)
+        case .oneJob:
+            data = try snapshots.oneJobData(cluster: cluster, at: clock.now, step: number)
+        }
         let snapshot = try JSONDecoder().decode(ClusterSnapshot.self, from: data)
         lock.withLock { collections += 1 }
         return snapshot
@@ -289,7 +354,7 @@ struct PerformanceSoakTests {
         var digests = 0
     }
 
-    @Test("Refreshes of both clusters: launch, window closed, Overview open, Trends open")
+    @Test("Refreshes of both clusters: launch, window closed, Overview, Jobs and Capacity open")
     func soak() async throws {
         let cycles = PerformanceSoak.cycles
         let root = try TemporaryProjectRoot()
@@ -363,7 +428,25 @@ struct PerformanceSoakTests {
         let diagnoseFootprint = ProcessInfo.processInfo.environment["HPC_PERF_SOAK_FOOTPRINT"] == "1"
         var rewrites: [String: (count: Int, bytes: Int)] = [:]
 
-        func runPhase(_ name: String, rendering: Bool) async throws {
+        func runPhase(_ name: String, rendering: Bool, content: SoakContent = .changing) async throws {
+            for backend in backends.values {
+                backend.content = content
+            }
+            // One refresh to reach the content, not counted.
+            if content != .changing {
+                clock.advance(10)
+                let counts = backends.mapValues(\.completed)
+                for scheduler in schedulers.values {
+                    scheduler.fire()
+                }
+                try await waitUntil("settling refresh") {
+                    backends.allSatisfy { $0.value.completed > counts[$0.key, default: 0] }
+                        && sessions.allSatisfy { !$0.refreshInFlight }
+                }
+                await settle(4)
+                Self.spinRunLoop(0.05)
+            }
+            RenderCounter.reset()
             counter.model = 0
             counter.sessions = 0
             let digestsBefore = menuBar.builds
@@ -426,8 +509,14 @@ struct PerformanceSoakTests {
         defer { hosted.window.orderOut(nil) }
         model.selection = .overview
         try await runPhase("window open: Overview", rendering: true)
+        try await runPhase("window open: Overview, identical snapshots", rendering: true, content: .identical)
         model.selection = .cluster(.aire)
-        // `HPC_PERF_SOAK_TABS=jobs,nodes` adds a phase per tab before Trends.
+        sessions[0].dashboard.selectedTab = .jobs
+        Self.spinRunLoop(0.3)
+        try await runPhase("window open: AIRE Jobs", rendering: true)
+        try await runPhase("window open: AIRE Jobs, identical snapshots", rendering: true, content: .identical)
+        try await runPhase("window open: AIRE Jobs, one job changing", rendering: true, content: .oneJob)
+        // `HPC_PERF_SOAK_TABS=storage,files` adds a phase per tab.
         let extraTabs = (ProcessInfo.processInfo.environment["HPC_PERF_SOAK_TABS"] ?? "")
             .split(separator: ",").compactMap { DashboardTab(rawValue: String($0)) }
         for tab in extraTabs {
@@ -437,7 +526,9 @@ struct PerformanceSoakTests {
         }
         sessions[0].dashboard.selectedTab = .capacity
         Self.spinRunLoop(0.3)
-        try await runPhase("window open: AIRE Trends", rendering: true)
+        try await runPhase("window open: AIRE Capacity", rendering: true)
+        try await runPhase("window open: AIRE Capacity, identical snapshots", rendering: true, content: .identical)
+        lines.append(try Self.openPages(model: model, session: sessions[0]))
         gate.isRendering = false
         hosted.window.orderOut(nil)
         Self.spinRunLoop(0.3)
@@ -494,6 +585,38 @@ struct PerformanceSoakTests {
 
     /// Lets SwiftUI and AppKit render: their updates run from the main run
     /// loop, which an async test does not turn by itself.
+    /// What opening each page costs: the main thread's time and the bodies
+    /// it evaluates, from the tab switch until the run loop is quiet,
+    /// averaged over ten openings of each.
+    @MainActor
+    static func openPages(model: AppModel, session: ClusterSession) throws -> String {
+        var parts: [String] = []
+        let pages: [(String, () -> Void)] = [
+            ("Overview", { model.selection = .overview }),
+            ("Jobs", { model.selection = .cluster(session.id); session.dashboard.selectedTab = .jobs }),
+            ("Capacity", { model.selection = .cluster(session.id); session.dashboard.selectedTab = .capacity }),
+            ("Storage", { model.selection = .cluster(session.id); session.dashboard.selectedTab = .storage })
+        ]
+        for (name, open) in pages {
+            var main: TimeInterval = 0
+            var bodies = 0
+            for _ in 0..<10 {
+                // From another page each time.
+                model.selection = .cluster(session.id)
+                session.dashboard.selectedTab = .terminal
+                spinRunLoop(0.2)
+                RenderCounter.reset()
+                let before = ProcessFigures.mainThreadCPU()
+                open()
+                spinRunLoop(0.3)
+                main += ProcessFigures.mainThreadCPU() - before
+                bodies += RenderCounter.all.values.reduce(0, +)
+            }
+            parts.append(String(format: "%@ %.1f ms, %.0f bodies", name, main * 100, Double(bodies) / 10))
+        }
+        return "opening a page (main thread, counted bodies; mean of 10): " + parts.joined(separator: "; ")
+    }
+
     static func spinRunLoop(_ seconds: TimeInterval) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
@@ -503,6 +626,7 @@ struct PerformanceSoakTests {
         func mb(_ bytes: Double) -> String { String(format: "%.1f MB", bytes / 1_048_576) }
         var parts = [
             String(format: "cpu %.2f ms/cycle", (after.cpu - before.cpu) * 1000 / perCycle),
+            String(format: "main thread %.2f ms/cycle", (after.mainCPU - before.mainCPU) * 1000 / perCycle),
             String(format: "written %.1f KB/cycle (logical), %.1f KB/cycle (disk)", Double(after.logicalWrites &- before.logicalWrites) / 1024 / perCycle, Double(after.diskWrites &- before.diskWrites) / 1024 / perCycle),
             String(format: "wakeups %.1f/cycle", Double(after.wakeups &- before.wakeups) / perCycle),
             "malloc in use \(mb(Double(before.mallocInUse))) -> \(mb(Double(after.mallocInUse)))",
@@ -510,6 +634,10 @@ struct PerformanceSoakTests {
         ]
         if let counter {
             parts.append(String(format: "objectWillChange %.1f model + %.1f sessions per cycle; menu bar digests %.1f/cycle", Double(counter.model) / perCycle, Double(counter.sessions) / perCycle, Double(counter.digests) / perCycle))
+        }
+        let bodies = RenderCounter.all.filter { $0.value > 0 }.sorted { $0.key < $1.key }
+        if !bodies.isEmpty {
+            parts.append("bodies per cycle: " + bodies.map { String(format: "%@ %.1f", $0.key, Double($0.value) / perCycle) }.joined(separator: ", "))
         }
         return "\(name): " + parts.joined(separator: "; ")
     }
