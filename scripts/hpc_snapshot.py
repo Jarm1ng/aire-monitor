@@ -54,7 +54,7 @@ import subprocess
 import sys
 import time
 import traceback
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Iterable
 
@@ -207,6 +207,28 @@ class Job:
     # Pending remainder only: how many tasks array_pending_tasks stands for
     # (None when it could not be counted).
     pending_task_count: int | None = None
+    # How Slurm schedules the job, from the same record (squeue --json; the
+    # pipe fallback's scontrol show job). None wherever Slurm did not say.
+    account: str | None = None
+    qos: str | None = None
+    priority: int | None = None
+    dependency: str | None = None
+    eligible_time: str | None = None
+    # The job's constraint (--constraint), e.g. 'h200&nvlink'.
+    features: str | None = None
+    reservation: str | None = None
+    requeue: bool | None = None
+    restart_count: int | None = None
+    # A pending job: the nodes the scheduler plans to start it on.
+    scheduled_nodes: str | None = None
+    # Memory asked for per node or per CPU (one of them), in MB.
+    memory_per_node_mb: int | None = None
+    memory_per_cpu_mb: int | None = None
+    cpus_per_task: int | None = None
+    # squeue --json only: the state's flags after its base state
+    # ('REQUEUED', 'RESV_DEL_HOLD'), and Slurm's own description of it.
+    state_flags: list[str] | None = None
+    state_description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -225,6 +247,11 @@ class PartitionSummary:
     # Slurm's default partition (sinfo's '*' suffix on %P): where a job
     # submitted without --partition goes.
     is_default: bool = False
+    # sinfo %L, the default time limit ("1:00:00"; None for 'n/a'), and %s,
+    # the job size in nodes ("1-infinite"). None when the remote output
+    # predates them.
+    default_time: str | None = None
+    job_size: str | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +279,26 @@ class NodeSummary:
     cpu_load: float | None
     current_watts: int | None
     average_watts: int | None
+    # What the node's scontrol show node record (already fetched) says
+    # besides. None wherever it does not.
+    # Slurm's whole state with its flags, e.g. 'IDLE+DRAIN'.
+    state_long: str | None = None
+    # Who set the reason and when: the '[user@time]' scontrol appends to it.
+    reason_user: str | None = None
+    reason_time: str | None = None
+    boot_time: str | None = None
+    last_busy_time: str | None = None
+    sockets: int | None = None
+    cores_per_socket: int | None = None
+    threads_per_core: int | None = None
+    real_memory_mb: int | None = None
+    tmp_disk_mb: int | None = None
+    active_features: str | None = None
+    # GPUs per model as the TRES lists name them ('nvidia_h200': 8): the
+    # configured count, and the allocated one (a model the AllocTRES list
+    # leaves out has 0 allocated). None when the TRES lists name no model.
+    gpu_total_by_model: dict[str, int] | None = None
+    gpu_allocated_by_model: dict[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -290,6 +337,15 @@ class StorageSummary:
     # reported as "not-collected" with optional=True, so a consumer can show
     # it only where the volume had a real row before (AIRE has no Flash).
     optional: bool = False
+    # Over the soft quota: the grace period left, as quota or lfs prints it
+    # ('6days', '23:59', '6d23h59m59s'), or 'expired' once it ran out (the
+    # soft quota then blocks writes). None when no grace period runs.
+    grace: str | None = None
+    # The filesystem's own figures from df (already read), whatever the
+    # quota says: its size, free space and fullness.
+    filesystem_size_gb: float | None = None
+    filesystem_available_gb: float | None = None
+    filesystem_used_percent: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1075,6 +1131,19 @@ def parse_jobs(output: str, details_output: str = "", rejects: list[str] | None 
                 array_pending_tasks=identity.array_pending_tasks,
                 array_throttle=identity.array_throttle,
                 pending_task_count=identity.pending_task_count,
+                account=clean_optional(details.get("Account")),
+                qos=clean_optional(details.get("QOS")),
+                priority=parse_int(details.get("Priority", "")),
+                dependency=clean_optional(details.get("Dependency")),
+                eligible_time=clean_optional(details.get("EligibleTime")),
+                features=clean_optional(details.get("Features")),
+                reservation=clean_optional(details.get("Reservation")),
+                requeue=parse_flag(details.get("Requeue")),
+                restart_count=parse_int(details.get("Restarts", "")),
+                scheduled_nodes=clean_optional(details.get("SchedNodeList")),
+                memory_per_node_mb=parse_memory_mb(details.get("MinMemoryNode")),
+                memory_per_cpu_mb=parse_memory_mb(details.get("MinMemoryCPU")),
+                cpus_per_task=parse_int(details.get("CPUs/Task", "")),
             )
         )
     return jobs
@@ -1203,6 +1272,43 @@ def _epoch_to_local_iso(epoch: int | None) -> str | None:
 def _json_str(value: object) -> str | None:
     if isinstance(value, str):
         return clean_optional(value)
+    return None
+
+
+def _json_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _json_state_flags(value: object) -> list[str] | None:
+    """job_state's entries after the base state: ['PENDING', 'REQUEUED'] ->
+    ['REQUEUED']; None when there are none."""
+    if not isinstance(value, list):
+        return None
+    flags = [flag for flag in value[1:] if isinstance(flag, str) and flag.strip()]
+    return flags or None
+
+
+MEMORY_RE = re.compile(r"^(\d+(?:\.\d+)?)([KMGTP]?)$", re.IGNORECASE)
+MEMORY_FACTORS_MB = {"": 1, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2, "P": 1024**3}
+
+
+def parse_memory_mb(value: str | None) -> int | None:
+    """scontrol's memory ('180G', '4000M', '2T'; MB without a suffix) in MB;
+    None for anything else or zero."""
+    match = MEMORY_RE.match((value or "").strip())
+    if not match:
+        return None
+    megabytes = int(round(float(match.group(1)) * MEMORY_FACTORS_MB[match.group(2).upper()]))
+    return megabytes if megabytes > 0 else None
+
+
+def parse_flag(value: str | None) -> bool | None:
+    """scontrol's 1 / 0 flags (Requeue=1)."""
+    text = (value or "").strip()
+    if text == "1":
+        return True
+    if text == "0":
+        return False
     return None
 
 
@@ -1337,6 +1443,21 @@ def parse_jobs_json_checked(
                     array_pending_tasks=identity.array_pending_tasks,
                     array_throttle=identity.array_throttle,
                     pending_task_count=identity.pending_task_count,
+                    account=_json_str(item.get("account")),
+                    qos=_json_str(item.get("qos")),
+                    priority=_json_number(item.get("priority")),
+                    dependency=_json_str(item.get("dependency")),
+                    eligible_time=_epoch_to_local_iso(_json_number(item.get("eligible_time"))),
+                    features=_json_str(item.get("features")),
+                    reservation=_json_str(item.get("resv_name")),
+                    requeue=_json_bool(item.get("requeue")),
+                    restart_count=_json_number(item.get("restart_cnt")),
+                    scheduled_nodes=_json_str(item.get("scheduled_nodes")),
+                    memory_per_node_mb=_json_number(item.get("memory_per_node")) or None,
+                    memory_per_cpu_mb=_json_number(item.get("memory_per_cpu")) or None,
+                    cpus_per_task=_json_number(item.get("cpus_per_task")),
+                    state_flags=_json_state_flags(item.get("job_state")),
+                    state_description=_json_str(item.get("state_description")),
                 )
             )
     except (TypeError, ValueError, AttributeError):
@@ -1350,21 +1471,24 @@ def parse_jobs_json(output: str, now: datetime | None = None, user: str | None =
 
 
 def parse_partitions(output: str, rejects: list[str] | None = None) -> list[PartitionSummary]:
-    """Parse `sinfo -o '%P|%a|%D|%t|%G|%c|%m|%f|%l'` lines.
+    """Parse `sinfo -o '%P|%a|%D|%t|%G|%c|%m|%f|%l|%L|%s'` lines.
 
-    %l (time limit) is the LAST column so the older 8-column layout is a
-    strict prefix: both are accepted, the older one yields time_limit=None.
+    %l (time limit), %L (default time) and %s (job size) come last, so the
+    older 9- and 8-column layouts are strict prefixes: all three are
+    accepted, the older ones yield None for what they lack.
     sinfo marks the default partition with a trailing '*' on every one of its
     rows; the name is kept without it and the mark becomes is_default.
     """
     partitions: list[PartitionSummary] = []
     for line in nonempty_lines(output):
-        fields = split_fields(line, 9) or split_fields(line, 8)
+        fields = split_fields(line, 11) or split_fields(line, 9) or split_fields(line, 8)
         if not fields:
             if rejects is not None:
                 rejects.append(line)
             continue
-        time_limit = fields[8] if len(fields) == 9 and fields[8] else None
+        time_limit = fields[8] if len(fields) >= 9 and fields[8] else None
+        default_time = clean_optional(fields[9]) if len(fields) == 11 else None
+        job_size = clean_optional(fields[10]) if len(fields) == 11 else None
         partitions.append(
             PartitionSummary(
                 partition=fields[0].rstrip("*"),
@@ -1377,6 +1501,8 @@ def parse_partitions(output: str, rejects: list[str] | None = None) -> list[Part
                 memory_mb_per_node=parse_int(fields[6]),
                 features=fields[7],
                 time_limit=time_limit,
+                default_time=default_time,
+                job_size=job_size,
             )
         )
     return partitions
@@ -1399,6 +1525,66 @@ def node_gpu_figures(details: dict[str, str] | None, gres: str) -> tuple[int | N
     total = configured if configured is not None else parse_gres_gpu_total(gres)
     idle = max(total - allocated, 0) if total is not None and allocated is not None else None
     return total, allocated, idle
+
+
+# scontrol show node appends who set a reason and when: 'Kill task failed
+# [root@2026-10-11T22:14:03]'.
+REASON_AUTHOR_RE = re.compile(r"\[([^\]@\s]+)@([^\]\s]+)\]\s*$")
+
+
+def reason_author(reason: str | None) -> tuple[str | None, str | None]:
+    """(user, time) from the '[user@time]' at the end of a scontrol Reason."""
+    match = REASON_AUTHOR_RE.search(reason or "")
+    if not match:
+        return None, None
+    return match.group(1), clean_time(match.group(2))
+
+
+def clean_time(value: str | None) -> str | None:
+    """A scontrol time, or None for its 'None' and 'Unknown' and the like."""
+    text = clean_optional(value)
+    if text is None or text in {"None", "none", "0"}:
+        return None
+    return text
+
+
+def tres_gpus_by_model(tres: str) -> dict[str, int] | None:
+    """Typed GPU entries of a TRES list: 'gres/gpu:nvidia_h200=8' ->
+    {'nvidia_h200': 8}. None when the list names no model."""
+    models: dict[str, int] = {}
+    for item in (tres or "").split(","):
+        key, separator, value = item.strip().partition("=")
+        if separator and key.startswith("gres/gpu:"):
+            count = parse_int(value)
+            if count is not None:
+                model = key[len("gres/gpu:"):]
+                models[model] = models.get(model, 0) + count
+    return models or None
+
+
+def node_detail_fields(details: dict[str, str]) -> dict[str, object]:
+    """The NodeSummary fields read straight from a scontrol record."""
+    user, time = reason_author(details.get("Reason"))
+    total_by_model = tres_gpus_by_model(details.get("CfgTRES", ""))
+    allocated_by_model = None
+    if total_by_model is not None:
+        listed = tres_gpus_by_model(details.get("AllocTRES", "")) or {}
+        allocated_by_model = {model: listed.get(model, 0) for model in total_by_model}
+    return {
+        "state_long": clean_optional(details.get("State")),
+        "reason_user": user,
+        "reason_time": time,
+        "boot_time": clean_time(details.get("BootTime")),
+        "last_busy_time": clean_time(details.get("LastBusyTime")),
+        "sockets": parse_int(details.get("Sockets", "")),
+        "cores_per_socket": parse_int(details.get("CoresPerSocket", "")),
+        "threads_per_core": parse_int(details.get("ThreadsPerCore", "")),
+        "real_memory_mb": parse_int(details.get("RealMemory", "")),
+        "tmp_disk_mb": parse_int(details.get("TmpDisk", "")),
+        "active_features": clean_optional(details.get("ActiveFeatures")),
+        "gpu_total_by_model": total_by_model,
+        "gpu_allocated_by_model": allocated_by_model,
+    }
 
 
 def parse_nodes(output: str, details_output: str = "", rejects: list[str] | None = None) -> list[NodeSummary]:
@@ -1435,6 +1621,7 @@ def parse_nodes(output: str, details_output: str = "", rejects: list[str] | None
             cpu_load=parse_float(details.get("CPULoad", "")),
             current_watts=parse_int(details.get("CurrentWatts", "")),
             average_watts=parse_int(details.get("AveWatts", "")),
+            **node_detail_fields(details),
         )
         if node_name in nodes_by_name:
             current = merge_node_summary(nodes_by_name[node_name], current)
@@ -1443,28 +1630,9 @@ def parse_nodes(output: str, details_output: str = "", rejects: list[str] | None
 
 
 def merge_node_summary(left: NodeSummary, right: NodeSummary) -> NodeSummary:
-    partitions = sorted(set(left.partitions) | set(right.partitions))
-    return NodeSummary(
-        node=left.node,
-        partitions=partitions,
-        state=left.state,
-        cpu_allocated=left.cpu_allocated,
-        cpu_idle=left.cpu_idle,
-        cpu_other=left.cpu_other,
-        cpu_total=left.cpu_total,
-        memory_mb=left.memory_mb,
-        gres=left.gres,
-        features=left.features,
-        reason=left.reason,
-        gpu_total=left.gpu_total,
-        gpu_allocated=left.gpu_allocated,
-        gpu_idle=left.gpu_idle,
-        memory_allocated_mb=left.memory_allocated_mb,
-        memory_free_mb=left.memory_free_mb,
-        cpu_load=left.cpu_load,
-        current_watts=left.current_watts,
-        average_watts=left.average_watts,
-    )
+    """One node listed under several partitions: the first row, with every
+    partition."""
+    return replace(left, partitions=sorted(set(left.partitions) | set(right.partitions)))
 
 
 # ---------------------------------------------------------------------------
@@ -1853,7 +2021,9 @@ def parse_quota_values(values: list[str]) -> dict[str, object]:
     if len(values) < 3 or not all(QUOTA_VALUE_RE.match(value) for value in values[:3]):
         return result
     used, soft, hard = values[:3]
+    block_grace: str | None = None
     if len(values) >= 8:
+        block_grace = values[3]
         rest = values[4:]
     else:
         rest = values[3:]
@@ -1861,6 +2031,7 @@ def parse_quota_values(values: list[str]) -> dict[str, object]:
             not QUOTA_VALUE_RE.match(rest[0])
             or (not has_size_suffix(used) and has_size_suffix(rest[0]))
         ):
+            block_grace = rest[0]
             rest = rest[1:]
     files = [value for value in rest[:3] if QUOTA_VALUE_RE.match(value)]
     if len(files) != 3:
@@ -1878,7 +2049,21 @@ def parse_quota_values(values: list[str]) -> dict[str, object]:
     )
     if any(bracketed for _, bracketed in unbracketed):
         result["inaccurate"] = True
+    grace = quota_grace(block_grace)
+    if grace is not None:
+        result["grace"] = grace
     return result
+
+
+def quota_grace(token: str | None) -> str | None:
+    """The block grace column: '-' or nothing is no grace period running,
+    'none' one that ran out ('expired'), anything else the time left."""
+    text = (token or "").strip()
+    if not text or text == "-":
+        return None
+    if text.lower() == "none":
+        return "expired"
+    return text
 
 
 def _quota_row(lines: list[str], index: int) -> list[str]:
@@ -2110,6 +2295,9 @@ def summarize_volume(
             project_id=None,
             mount=mount,
             optional=volume.optional,
+            filesystem_size_gb=df.get("total_gb"),  # type: ignore[arg-type]
+            filesystem_available_gb=df.get("available_gb"),  # type: ignore[arg-type]
+            filesystem_used_percent=df.get("used_percent"),  # type: ignore[arg-type]
         ), warnings
 
     if quota.get("inaccurate"):
@@ -2142,6 +2330,10 @@ def summarize_volume(
         project_id=project_id,
         mount=mount,
         optional=volume.optional,
+        grace=quota.get("grace"),  # type: ignore[arg-type]
+        filesystem_size_gb=df.get("total_gb"),  # type: ignore[arg-type]
+        filesystem_available_gb=df.get("available_gb"),  # type: ignore[arg-type]
+        filesystem_used_percent=df.get("used_percent"),  # type: ignore[arg-type]
     ), warnings
 
 
@@ -2465,8 +2657,9 @@ printf '%s|%s|%s|%s\n' "$(hostname -f 2>/dev/null || hostname)" "$(whoami)" "$PW
 finish remote $?
 
 section partitions
-# %l (partition time limit) is last so older parsers see an 8-field prefix.
-sinfo -h -o '%P|%a|%D|%t|%G|%c|%m|%f|%l'
+# %l (time limit), %L (default time) and %s (job size) are last, so older
+# parsers see an 8- or 9-field prefix.
+sinfo -h -o '%P|%a|%D|%t|%G|%c|%m|%f|%l|%L|%s'
 finish partitions $?
 
 section nodes

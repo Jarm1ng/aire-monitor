@@ -1,6 +1,52 @@
 import HPCCore
 import SwiftUI
 
+/// What a Storage card's history charts: the share used (with the 75 % and
+/// 90 % lines) or the space free, from the same stored points.
+enum StorageChartMeasure: String, CaseIterable, Identifiable {
+    case used
+    case free
+
+    static let storageKey = "storageChartMeasure"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .used: return "% used"
+        case .free: return "GiB free"
+        }
+    }
+}
+
+/// The Storage page's choice between the two, beside the trend window.
+struct StorageMeasurePicker: View {
+    @Binding var measure: StorageChartMeasure
+    var isMenu = false
+
+    var body: some View {
+        Group {
+            if isMenu {
+                picker.pickerStyle(.menu)
+            } else {
+                picker.pickerStyle(.segmented)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .help("Chart the share used or the space free")
+        .accessibilityLabel("Storage chart")
+    }
+
+    private var picker: some View {
+        Picker("Storage chart", selection: $measure) {
+            ForEach(StorageChartMeasure.allCases) { option in
+                Text(option.title).tag(option)
+            }
+        }
+    }
+}
+
 /// One cluster's Storage tab. `storage` arrives pre-sorted (home, scratch,
 /// flash, others). Icons and identity colours come from
 /// `StorageSummary.kind`, never from a particular cluster's labels or mount
@@ -25,6 +71,7 @@ struct StorageDashboard: View, Equatable {
     /// Shared with the Jobs and Capacity pages, so every chart covers the
     /// same period.
     @AppStorage(TrendWindow.storageKey) private var window: TrendWindow = .hour
+    @AppStorage(StorageChartMeasure.storageKey) private var measure: StorageChartMeasure = .used
 
     private var overQuotaCount: Int {
         storage.filter { $0.overQuota == true }.count
@@ -50,7 +97,7 @@ struct StorageDashboard: View, Equatable {
             } else {
                 StorageColumnsLayout(minimumColumnWidth: 290, spacing: Spacing.group) {
                     ForEach(storage) { item in
-                        StorageCard(item: item, history: historyKind(for: item), session: session, window: window)
+                        StorageCard(item: item, history: historyKind(for: item), session: session, window: window, measure: measure)
                             .equatable()
                     }
                 }
@@ -80,22 +127,30 @@ struct StorageCard: View, Equatable {
     /// The chart observes it; the card does not.
     var session: ClusterSession? = nil
     var window: TrendWindow = .hour
+    var measure: StorageChartMeasure = .used
 
     nonisolated static func == (lhs: StorageCard, rhs: StorageCard) -> Bool {
-        lhs.item == rhs.item && lhs.history == rhs.history && lhs.window == rhs.window && lhs.session === rhs.session
+        lhs.item == rhs.item && lhs.history == rhs.history && lhs.window == rhs.window && lhs.measure == rhs.measure
+            && lhs.session === rhs.session
     }
 
     /// The space's share in use over the window (empty when it has no
     /// points: the card then shows the caption alone).
-    nonisolated static func series(_ kind: StorageKind, in slice: TrendSlice) -> TrendSeries? {
-        switch kind {
-        case .home:
+    nonisolated static func series(_ kind: StorageKind, in slice: TrendSlice, measure: StorageChartMeasure = .used) -> TrendSeries? {
+        switch (kind, measure) {
+        case (.home, .used):
             return slice.series(maxPoints: 240, \.homeUsedPercent)
-        case .scratch:
+        case (.scratch, .used):
             return slice.series(maxPoints: 240, \.scratchUsedPercent)
-        case .flash:
+        case (.flash, .used):
             return slice.series(maxPoints: 240, \.flashUsedPercent)
-        case .other:
+        case (.home, .free):
+            return slice.series(maxPoints: 240, \.homeAvailableGB)
+        case (.scratch, .free):
+            return slice.series(maxPoints: 240, \.scratchAvailableGB)
+        case (.flash, .free):
+            return slice.series(maxPoints: 240, \.flashAvailableGB)
+        case (.other, _):
             return nil
         }
     }
@@ -158,6 +213,24 @@ struct StorageCard: View, Equatable {
                             .fixedSize(horizontal: false, vertical: true)
                             .help(StorageCard.quotaHelp(for: item))
                     }
+                    if let softQuota = StorageDetailText.softQuota(item) {
+                        Text(softQuota)
+                            .font(AppFont.caption)
+                            .foregroundStyle(AppColor.textSecondary)
+                            .help("Past the soft quota the grace period starts; at the hard limit writes stop")
+                    }
+                    if let filesystem = StorageDetailText.filesystem(item) {
+                        Text(filesystem)
+                            .font(AppFont.caption.monospacedDigit())
+                            .foregroundStyle(AppColor.textSecondary)
+                            .help("The whole filesystem behind this quota, from df: when it fills, writes fail whatever the quota says")
+                    }
+                    if let grace = StorageDetailText.grace(item) {
+                        Label(grace, systemImage: "hourglass")
+                            .font(AppFont.caption)
+                            .legibleForeground(item.grace == "expired" ? StatusTone.critical.color : StatusTone.warning.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if item.kind.isSharedAcrossClusters {
                         Label("Shared by all Leeds clusters", systemImage: "link")
                             .font(AppFont.caption)
@@ -178,21 +251,37 @@ struct StorageCard: View, Equatable {
             }
 
             if let history, let session {
-                SessionHistoryChart(session: session, window: window) { [window, statusColor] slice in
-                    let trend = Self.series(history, in: slice) ?? TrendSeries(samples: [], latest: nil, start: slice.start, end: slice.end)
-                    return CaptionedTrendChart(
-                        series: trend,
-                        color: statusColor,
-                        isPercentage: true,
-                        thresholds: storageThresholds,
-                        height: 86,
-                        caption: trend.isEmpty
-                            ? "Space used · no points in \(window.phrase)"
-                            : "Space used, \(window.phrase) · warning from 75 %, critical from 90 %",
-                        captionLineLimit: 2,
-                        help: "The space's share in use at each refresh, with the warning (75 %) and critical (90 %) lines.",
-                        accessibilityLabel: "Usage history"
-                    )
+                SessionHistoryChart(session: session, window: window) { [window, statusColor, measure] slice in
+                    let trend = Self.series(history, in: slice, measure: measure)
+                        ?? TrendSeries(samples: [], latest: nil, start: slice.start, end: slice.end)
+                    switch measure {
+                    case .used:
+                        return CaptionedTrendChart(
+                            series: trend,
+                            color: statusColor,
+                            isPercentage: true,
+                            thresholds: storageThresholds,
+                            height: 86,
+                            caption: trend.isEmpty
+                                ? "Space used · no points in \(window.phrase)"
+                                : "Space used, \(window.phrase) · warning from 75 %, critical from 90 %",
+                            captionLineLimit: 2,
+                            help: "The space's share in use at each refresh, with the warning (75 %) and critical (90 %) lines.",
+                            accessibilityLabel: "Usage history"
+                        )
+                    case .free:
+                        return CaptionedTrendChart(
+                            series: trend,
+                            color: statusColor,
+                            height: 86,
+                            caption: trend.isEmpty
+                                ? "Space free · no points in \(window.phrase)"
+                                : "Space free in GiB, \(window.phrase)",
+                            captionLineLimit: 2,
+                            help: "The space left under the quota at each refresh, in GiB.",
+                            accessibilityLabel: "Free space history"
+                        )
+                    }
                 }
             }
         }

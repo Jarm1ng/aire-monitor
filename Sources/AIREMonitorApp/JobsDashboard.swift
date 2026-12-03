@@ -265,19 +265,83 @@ struct QueueHistoryChart: View {
     var body: some View {
         let _ = RenderCounter.tick("QueueHistoryChart")
         let slice = TrendTimeline.cached(for: history).slice(window)
-        let series = Self.series(slice)
-        CaptionedTrendChart(
-            series: series,
-            color: AppColor.yours,
-            isCount: true,
-            caption: "Running and queued jobs · \(slice.coverageCaption(window, of: series))",
-            help: "Your running and queued jobs on this cluster, held ones included (array tasks counted individually), one point per refresh.",
-            accessibilityLabel: "Queue history"
-        )
+        let total = Self.series(slice)
+        let running = slice.series { Double($0.runningJobs) }
+        let queued = slice.series { Double($0.pendingJobs) }
+        // Named for what the points hold: their pending count includes
+        // held jobs (new points also keep the held count apart).
+        let caption = "Running and queued jobs (queued counts pending and held together) · \(slice.coverageCaption(window, of: total))"
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+            if CaptionedTrendChart.drawsPlot(total) {
+                QueueTrendChart(running: running, queued: queued)
+                    .frame(height: 104)
+            }
+            Text(caption)
+                .font(AppFont.caption)
+                .foregroundStyle(AppColor.textSecondary)
+                .lineLimit(2)
+                .help("Your running and queued jobs on this cluster at each refresh: queued counts pending and held jobs together, array tasks one by one.")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Queue history")
+        .accessibilityValue("Running: \(running.spokenSummary(isPercentage: false)). Queued: \(queued.spokenSummary(isPercentage: false)); \(caption)")
     }
 
+    /// Every job in the queue at each point: whether the window has points.
     nonisolated static func series(_ slice: TrendSlice) -> TrendSeries {
         slice.series { Double($0.runningJobs + $0.pendingJobs) }
+    }
+}
+
+/// Running and queued jobs as two lines over the window, a line's runs
+/// never joined across a gap, on a count axis, with a legend.
+struct QueueTrendChart: View {
+    let running: TrendSeries
+    let queued: TrendSeries
+
+    nonisolated static func lines(running: TrendSeries, queued: TrendSeries) -> [ChartLine] {
+        [line("Running", StatusTone.normal.color, running), line("Queued", AppColor.textSecondary, queued)]
+    }
+
+    nonisolated static func line(_ name: String, _ color: Color, _ series: TrendSeries) -> ChartLine {
+        let runs = Dictionary(grouping: series.samples, by: \.segment)
+            .sorted { $0.key < $1.key }
+            .map { group in group.value.map { (date: $0.date, value: $0.value) } }
+        return ChartLine(id: name, color: color, monotone: false, runs: runs)
+    }
+
+    var body: some View {
+        let lines = Self.lines(running: running, queued: queued)
+        let highest = (running.samples + queued.samples).map(\.value).max() ?? 1
+        let domain = 0...max(highest * 1.15, 1)
+        VStack(alignment: .leading, spacing: Spacing.iconToLabel) {
+            GeometryReader { geometry in
+                let valueTicks = AxisTicks.values(in: domain, desiredCount: 3, wholeNumbers: true)
+                let labelWidth = valueTicks.map { ChartLabelMetrics.width(of: AxisTicks.label($0, among: valueTicks)) }.max() ?? 0
+                let mapping = PlotMapping(
+                    plot: ChartLabelMetrics.plot(in: geometry.size, trailing: labelWidth, timeLabels: true),
+                    start: running.start,
+                    end: running.end,
+                    values: domain
+                )
+                ZStack(alignment: .topLeading) {
+                    ChartAxes(
+                        mapping: mapping,
+                        timeTicks: AxisTicks.dates(from: running.start, to: running.end, desiredCount: 3),
+                        valueTicks: valueTicks,
+                        valueText: { AxisTicks.label($0, among: valueTicks) },
+                        timeGridOpacity: Opacity.selectionStrong,
+                        valueGridOpacity: Opacity.selection,
+                        labelsAfterDashedLines: true
+                    )
+                    ForEach(lines) { line in
+                        line.path(in: mapping)
+                            .stroke(line.color, style: StrokeStyle(lineWidth: line.lineWidth, lineCap: .round, lineJoin: .round))
+                    }
+                }
+            }
+            ChartLegend(entries: lines.map { ($0.id, $0.color) })
+        }
     }
 }
 

@@ -32,6 +32,10 @@ struct TrendPoint: Codable, Identifiable, Equatable, Sendable {
     /// known: a missing model is a gap, never a dip. nil in history written
     /// before it was recorded, and on a cluster without GPUs.
     var gpuIdleByModel: [String: Int]? = nil
+    /// Held jobs (array tasks one by one), which `pendingJobs` counts too:
+    /// kept apart from this build on, so a later chart can separate them.
+    /// nil in history written before.
+    var heldJobs: Int? = nil
 
     var id: String { collectedAt }
 }
@@ -885,6 +889,7 @@ extension TrendPoint {
         gpuUnknown = fleet.unknown
         let known = fleet.pools.filter { $0.unknown == 0 }
         gpuIdleByModel = known.isEmpty ? nil : Dictionary(known.map { ($0.label, $0.idle) }, uniquingKeysWith: +)
+        heldJobs = snapshot.jobs.filter(\.isHeld).reduce(0) { $0 + $1.taskMultiplicity }
     }
 }
 

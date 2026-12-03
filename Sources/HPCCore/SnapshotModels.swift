@@ -73,6 +73,36 @@ public struct Job: Codable, Identifiable, Equatable, Sendable {
     public let arrayThrottle: Int?
     /// How many queued tasks the pending remainder stands for.
     public let pendingTaskCount: Int?
+    /// The Slurm account the job is charged to.
+    public let account: String?
+    /// Its quality of service.
+    public let qos: String?
+    /// Slurm's priority for it (0 while held).
+    public let priority: Int?
+    /// What it waits on, as Slurm writes it ("afterok:123(unfulfilled)").
+    public let dependency: String?
+    /// When it became, or becomes, eligible to start.
+    public let eligibleTime: String?
+    /// Its constraint (`--constraint`), e.g. "h200&nvlink".
+    public let features: String?
+    /// The reservation it runs in.
+    public let reservation: String?
+    /// Whether Slurm may requeue it.
+    public let requeue: Bool?
+    /// How many times it was restarted.
+    public let restartCount: Int?
+    /// A pending job: the nodes the scheduler plans to start it on.
+    public let scheduledNodes: String?
+    /// Memory asked for per node, in MB.
+    public let memoryPerNodeMB: Int?
+    /// Memory asked for per CPU, in MB.
+    public let memoryPerCPUMB: Int?
+    /// CPUs per task.
+    public let cpusPerTask: Int?
+    /// The state's flags after its base state ("REQUEUED").
+    public let stateFlags: [String]?
+    /// Slurm's own description of the state.
+    public let stateDescription: String?
 
     public var id: String { jobId }
 
@@ -104,6 +134,21 @@ public struct Job: Codable, Identifiable, Equatable, Sendable {
         case arrayPendingTasks = "array_pending_tasks"
         case arrayThrottle = "array_throttle"
         case pendingTaskCount = "pending_task_count"
+        case account
+        case qos
+        case priority
+        case dependency
+        case eligibleTime = "eligible_time"
+        case features
+        case reservation
+        case requeue
+        case restartCount = "restart_count"
+        case scheduledNodes = "scheduled_nodes"
+        case memoryPerNodeMB = "memory_per_node_mb"
+        case memoryPerCPUMB = "memory_per_cpu_mb"
+        case cpusPerTask = "cpus_per_task"
+        case stateFlags = "state_flags"
+        case stateDescription = "state_description"
     }
 
     public init(
@@ -133,7 +178,22 @@ public struct Job: Codable, Identifiable, Equatable, Sendable {
         arrayJobID: Int? = nil,
         arrayPendingTasks: String? = nil,
         arrayThrottle: Int? = nil,
-        pendingTaskCount: Int? = nil
+        pendingTaskCount: Int? = nil,
+        account: String? = nil,
+        qos: String? = nil,
+        priority: Int? = nil,
+        dependency: String? = nil,
+        eligibleTime: String? = nil,
+        features: String? = nil,
+        reservation: String? = nil,
+        requeue: Bool? = nil,
+        restartCount: Int? = nil,
+        scheduledNodes: String? = nil,
+        memoryPerNodeMB: Int? = nil,
+        memoryPerCPUMB: Int? = nil,
+        cpusPerTask: Int? = nil,
+        stateFlags: [String]? = nil,
+        stateDescription: String? = nil
     ) {
         self.jobId = jobId
         self.partition = partition
@@ -162,6 +222,21 @@ public struct Job: Codable, Identifiable, Equatable, Sendable {
         self.arrayPendingTasks = arrayPendingTasks
         self.arrayThrottle = arrayThrottle
         self.pendingTaskCount = pendingTaskCount
+        self.account = account
+        self.qos = qos
+        self.priority = priority
+        self.dependency = dependency
+        self.eligibleTime = eligibleTime
+        self.features = features
+        self.reservation = reservation
+        self.requeue = requeue
+        self.restartCount = restartCount
+        self.scheduledNodes = scheduledNodes
+        self.memoryPerNodeMB = memoryPerNodeMB
+        self.memoryPerCPUMB = memoryPerCPUMB
+        self.cpusPerTask = cpusPerTask
+        self.stateFlags = stateFlags
+        self.stateDescription = stateDescription
     }
 
     public init(from decoder: Decoder) throws {
@@ -194,6 +269,21 @@ public struct Job: Codable, Identifiable, Equatable, Sendable {
         arrayPendingTasks = container.lenientOptional(String.self, .arrayPendingTasks)
         arrayThrottle = container.lenientOptional(Int.self, .arrayThrottle)
         pendingTaskCount = container.lenientOptional(Int.self, .pendingTaskCount)
+        account = container.lenientOptional(String.self, .account)
+        qos = container.lenientOptional(String.self, .qos)
+        priority = container.lenientOptional(Int.self, .priority)
+        dependency = container.lenientOptional(String.self, .dependency)
+        eligibleTime = container.lenientOptional(String.self, .eligibleTime)
+        features = container.lenientOptional(String.self, .features)
+        reservation = container.lenientOptional(String.self, .reservation)
+        requeue = container.lenientOptional(Bool.self, .requeue)
+        restartCount = container.lenientOptional(Int.self, .restartCount)
+        scheduledNodes = container.lenientOptional(String.self, .scheduledNodes)
+        memoryPerNodeMB = container.lenientOptional(Int.self, .memoryPerNodeMB)
+        memoryPerCPUMB = container.lenientOptional(Int.self, .memoryPerCPUMB)
+        cpusPerTask = container.lenientOptional(Int.self, .cpusPerTask)
+        stateFlags = container.lenientOptional([String].self, .stateFlags)
+        stateDescription = container.lenientOptional(String.self, .stateDescription)
     }
 }
 
@@ -211,6 +301,10 @@ public struct PartitionSummary: Codable, Identifiable, Equatable, Sendable {
     /// Slurm's default partition (sinfo's `*`): where a job submitted without
     /// `--partition` goes. nil in caches from before the collector kept it.
     public let isDefault: Bool?
+    /// sinfo %L, the default time limit ("1:00:00").
+    public let defaultTime: String?
+    /// sinfo %s, the job size in nodes ("1-infinite").
+    public let jobSize: String?
 
     // sinfo summary output can emit multiple rows sharing partition/state/gres
     // (differing only in features or node count); include those so SwiftUI
@@ -228,6 +322,8 @@ public struct PartitionSummary: Codable, Identifiable, Equatable, Sendable {
         case features
         case timeLimit = "time_limit"
         case isDefault = "is_default"
+        case defaultTime = "default_time"
+        case jobSize = "job_size"
     }
 
     public init(
@@ -240,7 +336,9 @@ public struct PartitionSummary: Codable, Identifiable, Equatable, Sendable {
         memoryMBPerNode: Int? = nil,
         features: String = "(null)",
         timeLimit: String? = nil,
-        isDefault: Bool? = nil
+        isDefault: Bool? = nil,
+        defaultTime: String? = nil,
+        jobSize: String? = nil
     ) {
         self.partition = partition
         self.availability = availability
@@ -252,6 +350,8 @@ public struct PartitionSummary: Codable, Identifiable, Equatable, Sendable {
         self.features = features
         self.timeLimit = timeLimit
         self.isDefault = isDefault
+        self.defaultTime = defaultTime
+        self.jobSize = jobSize
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +366,8 @@ public struct PartitionSummary: Codable, Identifiable, Equatable, Sendable {
         features = container.lenientString(.features)
         timeLimit = container.lenientOptional(String.self, .timeLimit)
         isDefault = container.lenientOptional(Bool.self, .isDefault)
+        defaultTime = container.lenientOptional(String.self, .defaultTime)
+        jobSize = container.lenientOptional(String.self, .jobSize)
     }
 }
 
@@ -289,6 +391,32 @@ public struct NodeSummary: Codable, Identifiable, Equatable, Sendable {
     public let cpuLoad: Double?
     public let currentWatts: Int?
     public let averageWatts: Int?
+    /// Slurm's whole state with its flags, e.g. "IDLE+DRAIN".
+    public let stateLong: String?
+    /// Who set the reason.
+    public let reasonUser: String?
+    /// When the reason was set.
+    public let reasonTime: String?
+    /// When the node booted.
+    public let bootTime: String?
+    /// When it last ran a job.
+    public let lastBusyTime: String?
+    /// CPU sockets.
+    public let sockets: Int?
+    /// Cores per socket.
+    public let coresPerSocket: Int?
+    /// Hardware threads per core.
+    public let threadsPerCore: Int?
+    /// Its memory, in MB.
+    public let realMemoryMB: Int?
+    /// Its local temporary disk, in MB.
+    public let tmpDiskMB: Int?
+    /// Its active features, comma separated.
+    public let activeFeatures: String?
+    /// GPUs per model as the TRES lists name them ("nvidia_h200": 8).
+    public let gpuTotalByModel: [String: Int]?
+    /// Allocated GPUs per model.
+    public let gpuAllocatedByModel: [String: Int]?
 
     public var id: String { node }
 
@@ -312,6 +440,19 @@ public struct NodeSummary: Codable, Identifiable, Equatable, Sendable {
         case cpuLoad = "cpu_load"
         case currentWatts = "current_watts"
         case averageWatts = "average_watts"
+        case stateLong = "state_long"
+        case reasonUser = "reason_user"
+        case reasonTime = "reason_time"
+        case bootTime = "boot_time"
+        case lastBusyTime = "last_busy_time"
+        case sockets
+        case coresPerSocket = "cores_per_socket"
+        case threadsPerCore = "threads_per_core"
+        case realMemoryMB = "real_memory_mb"
+        case tmpDiskMB = "tmp_disk_mb"
+        case activeFeatures = "active_features"
+        case gpuTotalByModel = "gpu_total_by_model"
+        case gpuAllocatedByModel = "gpu_allocated_by_model"
     }
 
     public init(
@@ -333,7 +474,20 @@ public struct NodeSummary: Codable, Identifiable, Equatable, Sendable {
         memoryFreeMB: Int? = nil,
         cpuLoad: Double? = nil,
         currentWatts: Int? = nil,
-        averageWatts: Int? = nil
+        averageWatts: Int? = nil,
+        stateLong: String? = nil,
+        reasonUser: String? = nil,
+        reasonTime: String? = nil,
+        bootTime: String? = nil,
+        lastBusyTime: String? = nil,
+        sockets: Int? = nil,
+        coresPerSocket: Int? = nil,
+        threadsPerCore: Int? = nil,
+        realMemoryMB: Int? = nil,
+        tmpDiskMB: Int? = nil,
+        activeFeatures: String? = nil,
+        gpuTotalByModel: [String: Int]? = nil,
+        gpuAllocatedByModel: [String: Int]? = nil
     ) {
         self.node = node
         self.partitions = partitions
@@ -354,6 +508,19 @@ public struct NodeSummary: Codable, Identifiable, Equatable, Sendable {
         self.cpuLoad = cpuLoad
         self.currentWatts = currentWatts
         self.averageWatts = averageWatts
+        self.stateLong = stateLong
+        self.reasonUser = reasonUser
+        self.reasonTime = reasonTime
+        self.bootTime = bootTime
+        self.lastBusyTime = lastBusyTime
+        self.sockets = sockets
+        self.coresPerSocket = coresPerSocket
+        self.threadsPerCore = threadsPerCore
+        self.realMemoryMB = realMemoryMB
+        self.tmpDiskMB = tmpDiskMB
+        self.activeFeatures = activeFeatures
+        self.gpuTotalByModel = gpuTotalByModel
+        self.gpuAllocatedByModel = gpuAllocatedByModel
     }
 
     public init(from decoder: Decoder) throws {
@@ -377,6 +544,19 @@ public struct NodeSummary: Codable, Identifiable, Equatable, Sendable {
         cpuLoad = container.lenientOptional(Double.self, .cpuLoad)
         currentWatts = container.lenientOptional(Int.self, .currentWatts)
         averageWatts = container.lenientOptional(Int.self, .averageWatts)
+        stateLong = container.lenientOptional(String.self, .stateLong)
+        reasonUser = container.lenientOptional(String.self, .reasonUser)
+        reasonTime = container.lenientOptional(String.self, .reasonTime)
+        bootTime = container.lenientOptional(String.self, .bootTime)
+        lastBusyTime = container.lenientOptional(String.self, .lastBusyTime)
+        sockets = container.lenientOptional(Int.self, .sockets)
+        coresPerSocket = container.lenientOptional(Int.self, .coresPerSocket)
+        threadsPerCore = container.lenientOptional(Int.self, .threadsPerCore)
+        realMemoryMB = container.lenientOptional(Int.self, .realMemoryMB)
+        tmpDiskMB = container.lenientOptional(Int.self, .tmpDiskMB)
+        activeFeatures = container.lenientOptional(String.self, .activeFeatures)
+        gpuTotalByModel = container.lenientOptional([String: Int].self, .gpuTotalByModel)
+        gpuAllocatedByModel = container.lenientOptional([String: Int].self, .gpuAllocatedByModel)
     }
 }
 
@@ -407,6 +587,14 @@ public struct StorageSummary: Codable, Identifiable, Equatable, Sendable {
     /// not have (AIRE's Flash). Such a row is only worth showing when it
     /// carries figures or the label had a real row before.
     public let optional: Bool
+    /// Over the soft quota: the grace left ("6days"), or "expired".
+    public let grace: String?
+    /// The filesystem's own size, from df.
+    public let filesystemSizeGB: Double?
+    /// The filesystem's own free space, from df.
+    public let filesystemAvailableGB: Double?
+    /// How full the filesystem itself is, from df.
+    public let filesystemUsedPercent: Double?
 
     public var id: String { label }
     public var kind: StorageKind { StorageKind(label: label) }
@@ -451,6 +639,10 @@ public struct StorageSummary: Codable, Identifiable, Equatable, Sendable {
         case mount
         case unavailableReason = "unavailable_reason"
         case optional
+        case grace
+        case filesystemSizeGB = "filesystem_size_gb"
+        case filesystemAvailableGB = "filesystem_available_gb"
+        case filesystemUsedPercent = "filesystem_used_percent"
     }
 
     public init(
@@ -471,7 +663,11 @@ public struct StorageSummary: Codable, Identifiable, Equatable, Sendable {
         projectID: Int? = nil,
         mount: String? = nil,
         unavailableReason: String? = nil,
-        optional: Bool = false
+        optional: Bool = false,
+        grace: String? = nil,
+        filesystemSizeGB: Double? = nil,
+        filesystemAvailableGB: Double? = nil,
+        filesystemUsedPercent: Double? = nil
     ) {
         self.label = label
         self.path = path
@@ -491,6 +687,10 @@ public struct StorageSummary: Codable, Identifiable, Equatable, Sendable {
         self.mount = mount
         self.unavailableReason = unavailableReason
         self.optional = optional
+        self.grace = grace
+        self.filesystemSizeGB = filesystemSizeGB
+        self.filesystemAvailableGB = filesystemAvailableGB
+        self.filesystemUsedPercent = filesystemUsedPercent
     }
 
     public init(from decoder: Decoder) throws {
@@ -513,6 +713,10 @@ public struct StorageSummary: Codable, Identifiable, Equatable, Sendable {
         mount = container.lenientOptional(String.self, .mount)
         unavailableReason = container.lenientOptional(String.self, .unavailableReason)
         optional = container.lenientOptional(Bool.self, .optional) ?? false
+        grace = container.lenientOptional(String.self, .grace)
+        filesystemSizeGB = container.lenientOptional(Double.self, .filesystemSizeGB)
+        filesystemAvailableGB = container.lenientOptional(Double.self, .filesystemAvailableGB)
+        filesystemUsedPercent = container.lenientOptional(Double.self, .filesystemUsedPercent)
     }
 }
 

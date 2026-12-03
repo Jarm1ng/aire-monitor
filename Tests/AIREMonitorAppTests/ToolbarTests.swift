@@ -100,11 +100,14 @@ struct ToolbarStatusTests {
         samplesUsage: Bool = true,
         isSharing: Bool = true,
         isShared: Bool = true,
-        isStorageOpen: Bool = false
+        isStorageOpen: Bool = false,
+        sessionAge: TimeInterval? = 3 * 3600 + 14 * 60
     ) -> ClusterStatusDetails.Input {
-        ClusterStatusDetails.Input(
+        let now = since.addingTimeInterval(5 * 3600)
+        return ClusterStatusDetails.Input(
             clusterName: "Calder",
-            sessionLine: SessionBarPresentation.Line(id: "calder", name: "Calder", detail: "up 3 h 14 min", tone: .live, help: ""),
+            sessionSince: sessionAge.map { now.addingTimeInterval(-$0) },
+            now: now,
             route: "rash jump",
             isSharing: isSharing,
             isShared: isShared,
@@ -126,14 +129,27 @@ struct ToolbarStatusTests {
     func popoverRows() {
         let details = ClusterStatusDetails(input())
         // Automatic sign-in and quiet hours stay in the session bar.
-        #expect(details.session.map(\.label) == ["Session", "Route", "Shared"])
-        #expect(details.session.map(\.value) == ["Up 3 h 14 min", "rash jump", "With Terminal and Claude sessions"])
+        #expect(details.session.map(\.label) == ["Up", "Route", "Shared"])
+        #expect(details.session.map(\.value) == ["3 h 14 min", "rash jump", "With Terminal and Claude sessions"])
+        #expect(details.session[0].isWarning == false)
         #expect(details.refresh.map(\.label) == ["Last", "Cadence"])
         #expect(details.refresh[0].value.hasSuffix(" · took 2.3 s"))
         #expect(details.refresh[1].value == "Figures every 10 s · storage every 5 min, and with each refresh while Storage is open · usage every minute while a job runs")
 
         #expect(ClusterStatusDetails(input(isSharing: false)).session[2].value == "Off")
         #expect(ClusterStatusDetails(input(isShared: false)).session[2].value == "Once signed in")
+    }
+
+    @Test("Up: the master's age, orange from when renewing is suggested, left out when unknown")
+    func upRow() {
+        // Unknown start, or not live (the Input's own init passes nil then):
+        // no row, since the popover's first line already says live or not.
+        #expect(ClusterStatusDetails(input(sessionAge: nil)).session.map(\.label) == ["Route", "Shared"])
+        let aging = ClusterStatusDetails(input(sessionAge: 19 * 3600 + 57 * 60)).session[0]
+        #expect(aging.label == "Up")
+        #expect(aging.value == "19 h 57 min")
+        #expect(aging.isWarning)
+        #expect(ClusterStatusDetails(input(sessionAge: SessionAge.renewSuggestedAfter - 60)).session[0].isWarning == false)
     }
 
     @Test("Cadence: the backed-off interval, Storage open, a pause, sampling off")

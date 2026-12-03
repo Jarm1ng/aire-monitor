@@ -175,6 +175,15 @@ struct JobInspectorContent: View {
                 }
                 // Rows with no value are left out, and a section left with
                 // none goes too; the timeline keeps its rows.
+                let schedulingFields = JobSchedulingText.fields(for: job, isPending: row.state.isPending)
+                if !schedulingFields.isEmpty {
+                    Divider()
+                    InspectorSection("Scheduling") {
+                        ForEach(schedulingFields) { field in
+                            InspectorRow(label: field.label, value: field.value, help: field.help, monospaced: field.monospaced)
+                        }
+                    }
+                }
                 let resourceFields = Self.resourceFields(for: job, row: row, runningSiblings: runningSiblings)
                 if !resourceFields.isEmpty {
                     Divider()
@@ -434,6 +443,14 @@ struct JobInspectorContent: View {
         if let gpu = row.gpu {
             fields.append(.present(job.isArrayRemainder ? "GPUs per task" : "GPUs", gpu.summary, monospaced: false))
         }
+        fields.append(.present("Memory", JobSchedulingText.memory(job), monospaced: false))
+        // Slurm's --cpus-per-task. On an array remainder "CPUs per task"
+        // above already names each array task's CPUs.
+        fields.append(.present(
+            job.isArrayRemainder ? "CPUs per Slurm task" : "CPUs per task",
+            job.cpusPerTask.map(String.init),
+            help: "Slurm's --cpus-per-task"
+        ))
         fields.append(.present(slurmTasksLabel(for: job), job.numTasks.map(String.init), help: slurmTasksHelp(for: job)))
         if job.arrayJobID != nil || job.isArrayRemainder {
             fields.append(.present("Array", job.arrayJobID.map(String.init) ?? job.jobId))

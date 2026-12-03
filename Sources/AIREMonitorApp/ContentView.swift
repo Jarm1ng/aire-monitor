@@ -238,6 +238,8 @@ struct ClusterDashboardView: View {
     /// Shared by the Jobs queue chart, Capacity and Storage, so all chart the
     /// same period.
     @AppStorage(TrendWindow.storageKey) private var trendWindow: TrendWindow = .hour
+    /// The Storage page's charts: share used or space free.
+    @AppStorage(StorageChartMeasure.storageKey) private var storageMeasure: StorageChartMeasure = .used
 
     init(model: AppModel, session: ClusterSession) {
         self.model = model
@@ -370,8 +372,13 @@ struct ClusterDashboardView: View {
         switch dashboard.selectedTab {
         case .jobs:
             JobsTabActions(filter: $dashboard.jobFilter, window: $trendWindow, compact: compact)
-        case .capacity, .storage:
+        case .capacity:
             TrendWindowPicker(window: $trendWindow, isMenu: compact)
+        case .storage:
+            HStack(spacing: Spacing.item) {
+                StorageMeasurePicker(measure: $storageMeasure, isMenu: compact)
+                TrendWindowPicker(window: $trendWindow, isMenu: compact)
+            }
         case .files:
             FilesTabActions(
                 session: session,

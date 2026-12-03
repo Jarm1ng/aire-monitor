@@ -40,7 +40,22 @@
       "array_job_id": null,
       "array_pending_tasks": null,
       "array_throttle": null,
-      "pending_task_count": null
+      "pending_task_count": null,
+      "account": "arc-users",
+      "qos": "normal",
+      "priority": 8200,
+      "dependency": null,
+      "eligible_time": "2026-10-12T08:00:00",
+      "features": null,
+      "reservation": "gpu-course",
+      "requeue": true,
+      "restart_count": 1,
+      "scheduled_nodes": null,
+      "memory_per_node_mb": 184320,
+      "memory_per_cpu_mb": null,
+      "cpus_per_task": 12,
+      "state_flags": null,
+      "state_description": null
     },
     {
       "job_id": "35796_1",
@@ -69,7 +84,22 @@
       "array_job_id": 35796,
       "array_pending_tasks": null,
       "array_throttle": null,
-      "pending_task_count": null
+      "pending_task_count": null,
+      "account": "arc-users",
+      "qos": "normal",
+      "priority": 5000,
+      "dependency": null,
+      "eligible_time": "2026-10-11T12:00:00",
+      "features": null,
+      "reservation": null,
+      "requeue": false,
+      "restart_count": 0,
+      "scheduled_nodes": null,
+      "memory_per_node_mb": 184320,
+      "memory_per_cpu_mb": null,
+      "cpus_per_task": 12,
+      "state_flags": null,
+      "state_description": null
     },
     {
       "job_id": "35796_2",
@@ -98,7 +128,22 @@
       "array_job_id": 35796,
       "array_pending_tasks": null,
       "array_throttle": null,
-      "pending_task_count": null
+      "pending_task_count": null,
+      "account": "arc-users",
+      "qos": "normal",
+      "priority": 5000,
+      "dependency": null,
+      "eligible_time": "2026-10-11T12:00:00",
+      "features": null,
+      "reservation": null,
+      "requeue": false,
+      "restart_count": 0,
+      "scheduled_nodes": null,
+      "memory_per_node_mb": 184320,
+      "memory_per_cpu_mb": null,
+      "cpus_per_task": 12,
+      "state_flags": null,
+      "state_description": null
     },
     {
       "job_id": "35796",
@@ -127,7 +172,22 @@
       "array_job_id": 35796,
       "array_pending_tasks": "3-58",
       "array_throttle": 4,
-      "pending_task_count": 56
+      "pending_task_count": 56,
+      "account": "arc-users",
+      "qos": "normal",
+      "priority": 7100,
+      "dependency": null,
+      "eligible_time": "2026-10-11T12:00:00",
+      "features": "h200",
+      "reservation": null,
+      "requeue": false,
+      "restart_count": 0,
+      "scheduled_nodes": "calder-h200-04",
+      "memory_per_node_mb": 184320,
+      "memory_per_cpu_mb": null,
+      "cpus_per_task": 12,
+      "state_flags": null,
+      "state_description": null
     },
     {
       "job_id": "9918",
@@ -156,7 +216,22 @@
       "array_job_id": null,
       "array_pending_tasks": null,
       "array_throttle": null,
-      "pending_task_count": null
+      "pending_task_count": null,
+      "account": "arc-users",
+      "qos": "normal",
+      "priority": 0,
+      "dependency": "afterok:9917(unfulfilled)",
+      "eligible_time": "2026-10-11T12:00:00",
+      "features": null,
+      "reservation": null,
+      "requeue": false,
+      "restart_count": 0,
+      "scheduled_nodes": null,
+      "memory_per_node_mb": null,
+      "memory_per_cpu_mb": 8192,
+      "cpus_per_task": 8,
+      "state_flags": null,
+      "state_description": null
     }
   ],
   "partitions": [
@@ -170,7 +245,9 @@
       "memory_mb_per_node": 772480,
       "features": "(null)",
       "time_limit": "2-00:00:00",
-      "is_default": true
+      "is_default": true,
+      "default_time": "1:00:00",
+      "job_size": "1-infinite"
     },
     {
       "partition": "gpu_hopper",
@@ -182,7 +259,9 @@
       "memory_mb_per_node": 1546664,
       "features": "(null)",
       "time_limit": "2-00:00:00",
-      "is_default": false
+      "is_default": false,
+      "default_time": "4:00:00",
+      "job_size": "1-2"
     },
     {
       "partition": "calder-gpu-lovelace",
@@ -194,7 +273,9 @@
       "memory_mb_per_node": 512000,
       "features": "(null)",
       "time_limit": "1-00:00:00",
-      "is_default": false
+      "is_default": false,
+      "default_time": null,
+      "job_size": "1-1"
     }
   ],
   "nodes": [
@@ -219,7 +300,24 @@
       "memory_free_mb": 401234,
       "cpu_load": 63.2,
       "current_watts": 2310,
-      "average_watts": 1980
+      "average_watts": 1980,
+      "state_long": "MIXED",
+      "reason_user": null,
+      "reason_time": null,
+      "boot_time": "2026-10-01T09:12:00",
+      "last_busy_time": "2026-10-12T11:59:40",
+      "sockets": 2,
+      "cores_per_socket": 32,
+      "threads_per_core": 2,
+      "real_memory_mb": 1546664,
+      "tmp_disk_mb": 3500000,
+      "active_features": "h200,nvlink",
+      "gpu_total_by_model": {
+        "nvidia_h200": 8
+      },
+      "gpu_allocated_by_model": {
+        "nvidia_h200": 5
+      }
     },
     {
       "node": "calder-h200-02",
@@ -242,7 +340,24 @@
       "memory_free_mb": 1501000,
       "cpu_load": 0.04,
       "current_watts": 640,
-      "average_watts": 655
+      "average_watts": 655,
+      "state_long": "IDLE",
+      "reason_user": null,
+      "reason_time": null,
+      "boot_time": null,
+      "last_busy_time": null,
+      "sockets": null,
+      "cores_per_socket": null,
+      "threads_per_core": null,
+      "real_memory_mb": 1546664,
+      "tmp_disk_mb": null,
+      "active_features": null,
+      "gpu_total_by_model": {
+        "nvidia_h200": 8
+      },
+      "gpu_allocated_by_model": {
+        "nvidia_h200": 0
+      }
     },
     {
       "node": "calder-h200-05",
@@ -265,7 +380,24 @@
       "memory_free_mb": 1500000,
       "cpu_load": 0.01,
       "current_watts": 0,
-      "average_watts": 0
+      "average_watts": 0,
+      "state_long": "IDLE+DRAIN",
+      "reason_user": "root",
+      "reason_time": "2026-10-11T22:14:03",
+      "boot_time": null,
+      "last_busy_time": "2026-10-11T22:10:00",
+      "sockets": null,
+      "cores_per_socket": null,
+      "threads_per_core": null,
+      "real_memory_mb": 1546664,
+      "tmp_disk_mb": null,
+      "active_features": null,
+      "gpu_total_by_model": {
+        "nvidia_h200": 8
+      },
+      "gpu_allocated_by_model": {
+        "nvidia_h200": 0
+      }
     },
     {
       "node": "calder-l40-01",
@@ -288,7 +420,20 @@
       "memory_free_mb": 350000,
       "cpu_load": 15.8,
       "current_watts": 0,
-      "average_watts": 0
+      "average_watts": 0,
+      "state_long": "MIXED",
+      "reason_user": null,
+      "reason_time": null,
+      "boot_time": null,
+      "last_busy_time": null,
+      "sockets": null,
+      "cores_per_socket": null,
+      "threads_per_core": null,
+      "real_memory_mb": 512000,
+      "tmp_disk_mb": null,
+      "active_features": null,
+      "gpu_total_by_model": null,
+      "gpu_allocated_by_model": null
     },
     {
       "node": "calder-cpu001",
@@ -312,7 +457,20 @@
       "memory_free_mb": 120000,
       "cpu_load": 99.12,
       "current_watts": 0,
-      "average_watts": 0
+      "average_watts": 0,
+      "state_long": "MIXED",
+      "reason_user": null,
+      "reason_time": null,
+      "boot_time": null,
+      "last_busy_time": null,
+      "sockets": null,
+      "cores_per_socket": null,
+      "threads_per_core": null,
+      "real_memory_mb": 772480,
+      "tmp_disk_mb": null,
+      "active_features": null,
+      "gpu_total_by_model": null,
+      "gpu_allocated_by_model": null
     }
   ],
   "storage": [
@@ -334,7 +492,11 @@
       "project_id": null,
       "mount": "/users",
       "unavailable_reason": null,
-      "optional": false
+      "optional": false,
+      "grace": null,
+      "filesystem_size_gb": 100000.0,
+      "filesystem_available_gb": 33242.7978515625,
+      "filesystem_used_percent": 67.0
     },
     {
       "label": "Scratch",
@@ -354,7 +516,11 @@
       "project_id": 123456,
       "mount": "/scratch-calder",
       "unavailable_reason": null,
-      "optional": false
+      "optional": false,
+      "grace": null,
+      "filesystem_size_gb": 5668640.13671875,
+      "filesystem_available_gb": 4524230.95703125,
+      "filesystem_used_percent": 21.0
     }
   ],
   "errors": [],

@@ -107,6 +107,12 @@ struct NodeInspectorContent: View {
                         .help("Slurm's reason for the node's state (\(node.stateInfo.legendText))")
                 }
             }
+            // Who set the reason, and when ("Drained by root · 11 Oct …").
+            if let author = NodeDetailText.reasonAuthor(node) {
+                Text(author)
+                    .font(AppFont.caption)
+                    .foregroundStyle(AppColor.textSecondary)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -248,11 +254,27 @@ struct NodeInspectorContent: View {
     // MARK: Details
 
     private var details: some View {
-        InspectorSection("Details") {
+        let now = Date()
+        return InspectorSection("Details") {
+            if let hardware = NodeDetailText.hardware(node) {
+                InspectorRow(label: "Hardware", value: hardware, help: "Sockets × cores × threads, memory, and GPUs per model", monospaced: false)
+            }
             InspectorRow(label: "Partitions", value: node.partitions.joined(separator: ", "))
             InspectorRow(label: "Gres", value: node.gres == "(null)" ? nil : node.gres)
             InspectorRow(label: "Features", value: node.features == "(null)" ? nil : node.features)
-            InspectorRow(label: "Slurm state", value: node.state)
+            if let active = NodeDetailText.activeFeatures(node) {
+                InspectorRow(label: "Active features", value: active)
+            }
+            if let disk = NodeDetailText.temporaryDisk(node) {
+                InspectorRow(label: "Local disk", value: disk, help: "The node's temporary disk (TmpDisk)", monospaced: false)
+            }
+            if let boot = NodeDetailText.moment(node.bootTime, now: now) {
+                InspectorRow(label: "Up since", value: boot, monospaced: false)
+            }
+            if let busy = NodeDetailText.moment(node.lastBusyTime, now: now) {
+                InspectorRow(label: "Last busy", value: busy, help: "When the node last ran a job", monospaced: false)
+            }
+            InspectorRow(label: "Slurm state", value: node.stateLong ?? node.state)
         }
     }
 }

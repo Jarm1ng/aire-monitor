@@ -113,7 +113,7 @@ enum GoToIndex {
                     kind: .node,
                     destination: .node(profile.id, node.node),
                     title: node.node,
-                    detail: "\(name) · \(node.partitions.joined(separator: ", ")) · \(node.stateInfo.displayLabel)",
+                    detail: "\(name) · \(node.partitions.joined(separator: ", ")) · \(nodeWord(node, on: profile))",
                     cluster: profile,
                     keys: GoToSearch.fold([node.node, name])
                 ))
@@ -147,6 +147,12 @@ enum GoToIndex {
         // accident; keep each destination once.
         var seen = Set<GoToDestination>()
         return items.filter { seen.insert($0.destination).inserted }
+    }
+
+    /// The map's word for the node ("Partly used", "Unavailable"), as the
+    /// node inspector's header has it, never Slurm's ("mix", "drain").
+    static func nodeWord(_ node: NodeSummary, on profile: ClusterProfile) -> String {
+        NodeCellState(node: node, role: NodeClass.role(of: node, on: profile)).title
     }
 
     @MainActor
