@@ -6,28 +6,62 @@ import SwiftUI
 // the nodes that accept no work, with why. Each chart sits beside what it
 // describes. The rules live in CapacityModel.swift.
 
-struct CapacityDashboard: View {
+struct CapacityDashboard: View, Equatable {
     let profile: ClusterProfile
     let snapshot: ClusterSnapshot
     let fleet: GPUFleet
-    let history: [TrendPoint]
+    /// Not observed here: the history charts observe it themselves
+    /// (`SessionHistoryChart`), so a new point re-renders only them.
+    let session: ClusterSession
     let trendWindow: TrendWindow
+    /// Whether each chart has a point in the window, which decides whether
+    /// it gets a column of its own.
+    let drawsIdleHistory: Bool
+    let drawsUnavailableHistory: Bool
     @ObservedObject var dashboard: ClusterDashboardState
     /// Show the selected node in the inspector.
     var onOpenNode: () -> Void = {}
+
+    init(
+        profile: ClusterProfile,
+        snapshot: ClusterSnapshot,
+        fleet: GPUFleet,
+        session: ClusterSession,
+        trendWindow: TrendWindow,
+        dashboard: ClusterDashboardState,
+        onOpenNode: @escaping () -> Void = {}
+    ) {
+        self.profile = profile
+        self.snapshot = snapshot
+        self.fleet = fleet
+        self.session = session
+        self.trendWindow = trendWindow
+        let slice = TrendTimeline.cached(for: session.history).slice(trendWindow)
+        drawsIdleHistory = CaptionedTrendChart.drawsPlot(slice.series(gpuIdleCount))
+        drawsUnavailableHistory = CaptionedTrendChart.drawsPlot(slice.series { Double($0.unavailableGpuNodes) })
+        _dashboard = ObservedObject(wrappedValue: dashboard)
+        self.onOpenNode = onOpenNode
+    }
+
+    /// The snapshot's figures, not its times: a refresh that changed
+    /// nothing on the cluster leaves the page (and its hundred cells) alone.
+    nonisolated static func == (lhs: CapacityDashboard, rhs: CapacityDashboard) -> Bool {
+        lhs.profile.id == rhs.profile.id && lhs.snapshot.hasSameFigures(as: rhs.snapshot) && lhs.fleet == rhs.fleet
+            && lhs.trendWindow == rhs.trendWindow && lhs.drawsIdleHistory == rhs.drawsIdleHistory
+            && lhs.drawsUnavailableHistory == rhs.drawsUnavailableHistory && lhs.session === rhs.session
+    }
 
     var body: some View {
         let _ = RenderCounter.tick("CapacityDashboard")
         let busy = busyNodeSet(for: snapshot.jobs)
         let cells = snapshot.nodes.map { NodeCell(node: $0, profile: profile, busyNodes: busy) }
         let rows = PartitionStartRow.rows(profile: profile, partitions: snapshot.partitions, nodes: snapshot.nodes)
-        let slice = TrendTimeline.cached(for: history).slice(trendWindow)
 
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
                 CapacityStartSection(rows: rows, selection: partitionSelection)
                 if !fleet.isEmpty {
-                    CapacityGPUSection(fleet: fleet, slice: slice, window: trendWindow)
+                    CapacityGPUSection(fleet: fleet, session: session, window: trendWindow, drawsHistory: drawsIdleHistory)
                 }
                 CapacityNodeMapSection(
                     cells: cells,
@@ -39,8 +73,9 @@ struct CapacityDashboard: View {
                 CapacityUnavailableSection(
                     nodes: UnavailableNode.list(snapshot.nodes),
                     total: snapshot.nodes.count,
-                    slice: slice,
+                    session: session,
                     window: trendWindow,
+                    drawsHistory: drawsUnavailableHistory,
                     isExpanded: $dashboard.unavailableExpanded
                 )
             }
@@ -321,25 +356,27 @@ private struct CapacityStartRowView: View {
 /// row's window. History points record idle GPUs for all models together.
 struct CapacityGPUSection: View {
     let fleet: GPUFleet
-    let slice: TrendSlice
+    /// The chart observes it; this section does not.
+    let session: ClusterSession
     let window: TrendWindow
+    /// The chart has a point in the window: it gets a column of its own.
+    let drawsHistory: Bool
 
     var body: some View {
         let _ = RenderCounter.tick("CapacityGPUSection")
-        let series = slice.series(gpuIdleCount)
         VStack(alignment: .leading, spacing: Spacing.item) {
             CapacitySectionTitle(title: "GPU pools", detail: GPUFleetSummary.summaryText(fleet))
-            if CaptionedTrendChart.drawsPlot(series) {
+            if drawsHistory {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Spacing.section) {
                         pools
                             .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
-                        history(series)
+                        history
                             .frame(width: 320)
                     }
                     VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                         pools
-                        history(series)
+                        history
                     }
                 }
             } else {
@@ -348,7 +385,7 @@ struct CapacityGPUSection: View {
                 // page.
                 VStack(alignment: .leading, spacing: Spacing.groupLarge) {
                     pools
-                    history(series)
+                    history
                 }
             }
         }
@@ -368,16 +405,19 @@ struct CapacityGPUSection: View {
         }
     }
 
-    private func history(_ series: TrendSeries) -> some View {
-        CaptionedTrendChart(
-            series: series,
-            color: AppColor.idle,
-            isCount: true,
-            caption: "Idle GPUs, all models · \(slice.coverageCaption(window, of: series))",
-            captionLineLimit: 2,
-            help: "Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.",
-            accessibilityLabel: "Idle GPU history"
-        )
+    private var history: some View {
+        SessionHistoryChart(session: session, window: window) { [window] slice in
+            let series = slice.series(gpuIdleCount)
+            return CaptionedTrendChart(
+                series: series,
+                color: AppColor.idle,
+                isCount: true,
+                caption: "Idle GPUs, all models · \(slice.coverageCaption(window, of: series))",
+                captionLineLimit: 2,
+                help: "Startable idle GPUs at each refresh; history points do not record the model, so the line counts every model together.",
+                accessibilityLabel: "Idle GPU history"
+            )
+        }
     }
 }
 
@@ -992,32 +1032,34 @@ private struct CapacityNodeListRow: View {
 struct CapacityUnavailableSection: View {
     let nodes: [UnavailableNode]
     let total: Int
-    let slice: TrendSlice
+    /// The chart observes it; this section does not.
+    let session: ClusterSession
     let window: TrendWindow
+    /// The chart has a point in the window: it gets a column of its own.
+    let drawsHistory: Bool
     @Binding var isExpanded: Bool
 
     var body: some View {
         let _ = RenderCounter.tick("CapacityUnavailableSection")
-        let series = slice.series { Double($0.unavailableGpuNodes) }
         VStack(alignment: .leading, spacing: Spacing.item) {
-            if CaptionedTrendChart.drawsPlot(series) {
+            if drawsHistory {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: Spacing.section) {
                         heading
                         Spacer(minLength: 0)
-                        history(series)
+                        history
                             .frame(width: 320)
                     }
                     VStack(alignment: .leading, spacing: Spacing.item) {
                         heading
-                        history(series)
+                        history
                     }
                 }
             } else {
                 // No points: the caption goes under the count, as on a
                 // narrow page, instead of keeping a column for an empty chart.
                 heading
-                history(series)
+                history
             }
             if isExpanded {
                 if nodes.isEmpty {
@@ -1078,16 +1120,19 @@ struct CapacityUnavailableSection: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func history(_ series: TrendSeries) -> some View {
-        CaptionedTrendChart(
-            series: series,
-            color: StatusTone.unavailable.color,
-            isCount: true,
-            height: 64,
-            caption: "Unavailable GPU nodes · \(slice.coverageCaption(window, of: series))",
-            captionLineLimit: 2,
-            help: "History points record unavailable GPU nodes only, so the line leaves other nodes out.",
-            accessibilityLabel: "Unavailable GPU node history"
-        )
+    private var history: some View {
+        SessionHistoryChart(session: session, window: window) { [window] slice in
+            let series = slice.series { Double($0.unavailableGpuNodes) }
+            return CaptionedTrendChart(
+                series: series,
+                color: StatusTone.unavailable.color,
+                isCount: true,
+                height: 64,
+                caption: "Unavailable GPU nodes · \(slice.coverageCaption(window, of: series))",
+                captionLineLimit: 2,
+                help: "History points record unavailable GPU nodes only, so the line leaves other nodes out.",
+                accessibilityLabel: "Unavailable GPU node history"
+            )
+        }
     }
 }

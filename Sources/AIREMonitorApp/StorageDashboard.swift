@@ -9,10 +9,18 @@ import SwiftUI
 /// space is shows only through the shared status tone
 /// (`StorageSummary.usageTone`: 75 % warning, 90 % or over quota critical),
 /// so a healthy Flash never wears a warning colour.
-struct StorageDashboard: View {
+struct StorageDashboard: View, Equatable {
     let profile: ClusterProfile
     let storage: [StorageSummary]
-    let history: [TrendPoint]
+    /// Not observed here: each space's chart observes it itself
+    /// (`SessionHistoryChart`), so a new point re-renders only the charts.
+    let session: ClusterSession
+
+    /// The spaces' figures: a refresh that changed none leaves the page
+    /// alone.
+    nonisolated static func == (lhs: StorageDashboard, rhs: StorageDashboard) -> Bool {
+        lhs.profile.id == rhs.profile.id && lhs.storage == rhs.storage && lhs.session === rhs.session
+    }
 
     /// Shared with the Jobs and Capacity pages, so every chart covers the
     /// same period.
@@ -24,8 +32,6 @@ struct StorageDashboard: View {
 
     var body: some View {
         let _ = RenderCounter.tick("StorageDashboard")
-        // Parsed once per history version, windowed like Capacity's charts.
-        let slice = TrendTimeline.cached(for: history).slice(window)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
             if overQuotaCount > 0 {
@@ -44,45 +50,55 @@ struct StorageDashboard: View {
             } else {
                 StorageColumnsLayout(minimumColumnWidth: 290, spacing: Spacing.group) {
                     ForEach(storage) { item in
-                        StorageCard(item: item, trend: trendSeries(for: item, in: slice), window: window)
+                        StorageCard(item: item, history: historyKind(for: item), session: session, window: window)
+                            .equatable()
                     }
                 }
             }
         }
     }
 
-    /// History series for a space over the shared window (empty when the
-    /// window has no points: the card then shows the caption alone). nil
-    /// when history keeps nothing for the space: TrendPoint keeps one value
-    /// per kind (the first home/scratch/flash space of each snapshot), so a
-    /// kind that appears more than once gets no chart rather than a
-    /// borrowed one.
-    private func trendSeries(for item: StorageSummary, in slice: TrendSlice) -> TrendSeries? {
-        guard storage.filter({ $0.kind == item.kind }).count == 1 else {
+    /// Which history a space's chart draws, nil when history keeps
+    /// nothing for it: TrendPoint keeps one value per kind (the first
+    /// home/scratch/flash space of each snapshot), so a kind that appears
+    /// more than once gets no chart rather than a borrowed one.
+    private func historyKind(for item: StorageSummary) -> StorageKind? {
+        guard storage.filter({ $0.kind == item.kind }).count == 1, item.kind != .other else {
             return nil
         }
-        let series: TrendSeries
-        switch item.kind {
-        case .home:
-            series = slice.series(maxPoints: 240, \.homeUsedPercent)
-        case .scratch:
-            series = slice.series(maxPoints: 240, \.scratchUsedPercent)
-        case .flash:
-            series = slice.series(maxPoints: 240, \.flashUsedPercent)
-        case .other:
-            return nil
-        }
-        return series
+        return item.kind
     }
 }
 
 /// One space: what it is and how it is measured, used / free / limit as
 /// figures over one meter in the status colour, the file count against its
 /// limit, and the usage history with the 75 % and 90 % lines.
-struct StorageCard: View {
+struct StorageCard: View, Equatable {
     let item: StorageSummary
-    var trend: TrendSeries? = nil
+    /// The kind of space whose history the card charts; nil for none.
+    var history: StorageKind? = nil
+    /// The chart observes it; the card does not.
+    var session: ClusterSession? = nil
     var window: TrendWindow = .hour
+
+    nonisolated static func == (lhs: StorageCard, rhs: StorageCard) -> Bool {
+        lhs.item == rhs.item && lhs.history == rhs.history && lhs.window == rhs.window && lhs.session === rhs.session
+    }
+
+    /// The space's share in use over the window (empty when it has no
+    /// points: the card then shows the caption alone).
+    nonisolated static func series(_ kind: StorageKind, in slice: TrendSlice) -> TrendSeries? {
+        switch kind {
+        case .home:
+            return slice.series(maxPoints: 240, \.homeUsedPercent)
+        case .scratch:
+            return slice.series(maxPoints: 240, \.scratchUsedPercent)
+        case .flash:
+            return slice.series(maxPoints: 240, \.flashUsedPercent)
+        case .other:
+            return nil
+        }
+    }
 
     private var percent: Double {
         min(max(item.usedPercent ?? 0, 0), 100)
@@ -161,20 +177,23 @@ struct StorageCard: View {
                 StorageFileBar(count: item.fileCount, limit: fileLimit)
             }
 
-            if let trend {
-                CaptionedTrendChart(
-                    series: trend,
-                    color: statusColor,
-                    isPercentage: true,
-                    thresholds: storageThresholds,
-                    height: 86,
-                    caption: trend.isEmpty
-                        ? "Space used · no points in \(window.phrase)"
-                        : "Space used, \(window.phrase) · warning from 75 %, critical from 90 %",
-                    captionLineLimit: 2,
-                    help: "The space's share in use at each refresh, with the warning (75 %) and critical (90 %) lines.",
-                    accessibilityLabel: "Usage history"
-                )
+            if let history, let session {
+                SessionHistoryChart(session: session, window: window) { [window, statusColor] slice in
+                    let trend = Self.series(history, in: slice) ?? TrendSeries(samples: [], latest: nil, start: slice.start, end: slice.end)
+                    return CaptionedTrendChart(
+                        series: trend,
+                        color: statusColor,
+                        isPercentage: true,
+                        thresholds: storageThresholds,
+                        height: 86,
+                        caption: trend.isEmpty
+                            ? "Space used · no points in \(window.phrase)"
+                            : "Space used, \(window.phrase) · warning from 75 %, critical from 90 %",
+                        captionLineLimit: 2,
+                        help: "The space's share in use at each refresh, with the warning (75 %) and critical (90 %) lines.",
+                        accessibilityLabel: "Usage history"
+                    )
+                }
             }
         }
         // Fill the row height StorageColumnsLayout offers, so neighbouring

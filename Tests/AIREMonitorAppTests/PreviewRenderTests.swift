@@ -472,14 +472,21 @@ struct PreviewRenderTests {
                 name: "session-bar-\(suffix)"
             )
             // The Jobs list with sampling on: the Usage column's figures.
+            // The summary line reads the session's snapshot, so the jobs go
+            // there too.
             let dashboardState = ClusterDashboardState()
+            let jobsSession = try #require(model.session(for: .calder))
+            jobsSession.installPreviewState(
+                snapshot: ClusterSnapshot(collectedAt: SoakSnapshots.stamp(now), jobs: jobs),
+                isLoggedIn: true
+            )
             try render(
                 JobsDashboard(
                     profile: profile,
                     jobs: jobs,
                     collectedAt: now,
                     dashboard: dashboardState,
-                    history: [],
+                    session: jobsSession,
                     trendWindow: .hour,
                     usage: usage,
                     isSampling: true,

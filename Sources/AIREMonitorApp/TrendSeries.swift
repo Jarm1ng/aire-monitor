@@ -570,6 +570,21 @@ struct CaptionedTrendChart: View {
     }
 }
 
+/// A history chart that follows its session on its own: it re-renders
+/// with each new point, while the page around it, whose figures did not
+/// change, is left alone.
+struct SessionHistoryChart: View {
+    @ObservedObject var session: ClusterSession
+    let window: TrendWindow
+    /// The chart for this window's slice of the session's history.
+    let chart: (TrendSlice) -> CaptionedTrendChart
+
+    var body: some View {
+        let _ = RenderCounter.tick("SessionHistoryChart")
+        chart(TrendTimeline.cached(for: session.history).slice(window))
+    }
+}
+
 /// The hover rule, dot and "14:05 · 87%" readout. Its own view with its own
 /// state: a hover change re-renders only this layer, not the chart marks.
 private struct TrendHoverLayer: View {

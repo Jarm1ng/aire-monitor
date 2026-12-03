@@ -5,15 +5,17 @@ import SwiftUI
 /// and one list of the jobs (Running, then Pending) with a column header
 /// that sorts. Selecting a job shows it in the inspector. Everything is
 /// scoped to `profile`: Slurm ids are only unique within one cluster.
-struct JobsDashboard: View {
+struct JobsDashboard: View, Equatable {
     let profile: ClusterProfile
     let jobs: [Job]
     /// When the snapshot was taken: a running job's end without Slurm's
     /// end time is the limit left then.
     let collectedAt: Date?
     @ObservedObject var dashboard: ClusterDashboardState
-    /// The cluster's history, for the queue chart.
-    let history: [TrendPoint]
+    /// Not observed here: the summary line and the queue chart observe it
+    /// themselves (`JobsPageTop`), so they follow every refresh while the
+    /// page and its rows wait for a job to change.
+    let session: ClusterSession
     let trendWindow: TrendWindow
     /// The last usage sample per job, and whether sampling is on (the
     /// Usage column shows only then).
@@ -25,6 +27,16 @@ struct JobsDashboard: View {
 
     @State private var listWidth: CGFloat = 0
 
+    /// What the page draws from: the jobs, their usage, the window and
+    /// whether sampling is on. Left out: the snapshot's time, which moves
+    /// every refresh (the summary line follows it itself), and the actions,
+    /// which act on the same session whichever closure carries them.
+    nonisolated static func == (lhs: JobsDashboard, rhs: JobsDashboard) -> Bool {
+        lhs.profile.id == rhs.profile.id && lhs.jobs == rhs.jobs && lhs.usage == rhs.usage
+            && lhs.isSampling == rhs.isSampling && lhs.trendWindow == rhs.trendWindow
+            && lhs.session === rhs.session
+    }
+
     var body: some View {
         let _ = RenderCounter.tick("JobsDashboard")
         // Built once per render: states, GPU requests and dates are read
@@ -32,24 +44,11 @@ struct JobsDashboard: View {
         let items = JobListItem.items(for: jobs, profile: profile, usage: usage, collectedAt: collectedAt)
         let sections = JobListSection.sections(items, sort: dashboard.jobSort, filter: dashboard.jobFilter)
         let layout = JobListLayout(width: listWidth, showsUsage: isSampling, showsCluster: false)
-        let header = JobsPageHeader(
-            hasJobs: !items.isEmpty,
-            historyHasPoints: CaptionedTrendChart.drawsPlot(
-                QueueHistoryChart.series(TrendTimeline.cached(for: history).slice(trendWindow))
-            )
-        )
 
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    if header.showsSummary {
-                        JobsSummaryLineView(line: JobsSummaryLine(items: items))
-                            .padding(.bottom, Spacing.groupLarge)
-                    }
-                    if header.showsQueueHistory {
-                        QueueHistoryChart(history: history, window: trendWindow)
-                            .padding(.bottom, Spacing.groupLarge)
-                    }
+                    JobsPageTop(session: session, window: trendWindow)
 
                     if items.isEmpty {
                         EmptyStateView(content: EmptyStateContent(
@@ -141,17 +140,53 @@ private struct JobListWidthKey: PreferenceKey {
     }
 }
 
+// MARK: - Above the list
+
+/// The summary line and the queue's history above the list. It observes the
+/// session itself: both follow every refresh (the soonest end moves with
+/// the snapshot's time, the chart with each new point) without the page or
+/// its rows re-rendering.
+struct JobsPageTop: View {
+    @ObservedObject var session: ClusterSession
+    let window: TrendWindow
+
+    var body: some View {
+        let _ = RenderCounter.tick("JobsPageTop")
+        let items = JobListItem.items(
+            for: session.snapshot?.jobs ?? [],
+            profile: session.profile,
+            collectedAt: session.snapshot.flatMap { SlurmTimestamp.parse($0.collectedAt) }
+        )
+        let header = JobsPageHeader(
+            hasJobs: !items.isEmpty,
+            historyHasPoints: CaptionedTrendChart.drawsPlot(
+                QueueHistoryChart.series(TrendTimeline.cached(for: session.history).slice(window))
+            )
+        )
+        if header.showsSummary {
+            JobsSummaryLineView(line: JobsSummaryLine(items: items))
+                .equatable()
+                .padding(.bottom, Spacing.groupLarge)
+        }
+        if header.showsQueueHistory {
+            QueueHistoryChart(history: session.history, window: window)
+                .padding(.bottom, Spacing.groupLarge)
+        }
+    }
+}
+
 // MARK: - Summary line
 
 /// Running, Pending (and Held when any), the GPUs the running jobs hold,
 /// and the soonest end: figures in the figure style, labels in caption,
 /// hairlines between. Ticks each 30 s so "in 37 min" keeps moving.
-struct JobsSummaryLineView: View {
+struct JobsSummaryLineView: View, Equatable {
     let line: JobsSummaryLine
 
     var body: some View {
         let _ = RenderCounter.tick("JobsSummaryLineView")
-        TimelineView(.periodic(from: .now, by: 30)) { context in
+        // On the minute, so its clock does not restart with each render.
+        TimelineView(.everyMinute) { context in
             let figures = figures(now: context.date)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: Spacing.groupLarge) {

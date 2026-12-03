@@ -418,7 +418,7 @@ struct ClusterDashboardView: View {
                 jobs: session.snapshot?.jobs ?? [],
                 collectedAt: session.snapshot.flatMap { SlurmTimestamp.parse($0.collectedAt) },
                 dashboard: dashboard,
-                history: session.history,
+                session: session,
                 trendWindow: trendWindow,
                 usage: session.jobUsage,
                 isSampling: model.sampleJobUsage,
@@ -429,6 +429,8 @@ struct ClusterDashboardView: View {
                     }
                 }
             )
+            // Skipped while the jobs are the same (`JobsDashboard.==`).
+            .equatable()
         case .capacity where session.snapshot != nil:
             // Capacity scrolls itself, like Jobs.
             if let snapshot = session.snapshot {
@@ -436,7 +438,7 @@ struct ClusterDashboardView: View {
                     profile: session.profile,
                     snapshot: snapshot,
                     fleet: session.gpuFleet,
-                    history: session.history,
+                    session: session,
                     trendWindow: trendWindow,
                     dashboard: dashboard,
                     onOpenNode: {
@@ -445,6 +447,8 @@ struct ClusterDashboardView: View {
                         }
                     }
                 )
+                // Skipped while the figures are the same (`CapacityDashboard.==`).
+                .equatable()
             }
         default:
             if session.snapshot == nil {
@@ -482,8 +486,10 @@ struct ClusterDashboardView: View {
             StorageDashboard(
                 profile: session.profile,
                 storage: session.snapshot?.sortedStorage ?? [],
-                history: session.history
+                session: session
             )
+            // Skipped while the spaces' figures are the same.
+            .equatable()
         case .files, .terminal:
             // Rendered by `tabArea` (outside the ScrollView); these arms only
             // satisfy exhaustiveness.
@@ -1068,4 +1074,3 @@ struct TerminalTabActions: View {
         .buttonStyle(.bordered)
     }
 }
-
