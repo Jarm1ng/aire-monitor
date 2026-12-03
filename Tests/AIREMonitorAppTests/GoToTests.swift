@@ -44,6 +44,23 @@ struct GoToSearchTests {
         #expect(Set(all.map(\.destination)).count == all.count)
     }
 
+    @Test("A node reads as on the map and in its inspector: the map's word, never Slurm's")
+    func nodeWord() {
+        let nodes = Dictionary(uniqueKeysWithValues: items().filter { $0.kind == .node }.map { ($0.title, $0.detail) })
+        #expect(nodes["gpu001"] == "AIRE · gpu · Partly used")
+        #expect(nodes["calder-h200-01"] == "Calder · gpu_hopper · Full")
+        #expect(nodes["calder-h200-02"] == "Calder · gpu_hopper · Idle")
+        let drained = NodeSummary(node: "calder-h200-05", partitions: ["gpu_hopper"], state: "drain")
+        #expect(GoToIndex.nodeWord(drained, on: .calder) == "Unavailable")
+        // A GPU node is judged by its GPUs, as on the map: CPUs all taken
+        // with a GPU idle is full.
+        let stranded = NodeSummary(
+            node: "calder-h200-03", partitions: ["gpu_hopper"], state: "mix",
+            cpuAllocated: 128, cpuIdle: 0, cpuTotal: 128, gres: "gpu:nvidia_h200:8", gpuTotal: 8, gpuAllocated: 7
+        )
+        #expect(GoToIndex.nodeWord(stranded, on: .calder) == "Full")
+    }
+
     @Test("A job by its id, first")
     func jobByID() {
         let groups = GoToSearch.results("52110", in: items())
