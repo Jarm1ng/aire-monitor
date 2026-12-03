@@ -140,7 +140,7 @@ struct MinimumWindowLayoutTests {
         window.contentViewController = controller
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
         window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
+        defer { window.tearDownForTests() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         #expect(window.toolbar != nil, "the toolbar is bridged into the window")
         window.setContentSize(NSSize(width: 100, height: 100))
@@ -590,6 +590,50 @@ struct PreviewRenderTests {
                     .sizeThatFits(in: CGSize(width: ContentView.sidebarIdealWidth, height: 10_000)).height
                 try render(bar, size: CGSize(width: ContentView.sidebarIdealWidth, height: ceil(height)), appearance: appearance, name: "session-bar-\(state.rawValue)-\(suffix)")
             }
+        }
+    }
+
+    /// The toolbar's popovers, each drawn on its own as it opens: the
+    /// cluster status (live, and after a failed refresh), the overview's
+    /// status, a GPU chip's pool and the cluster's chip of every pool, and
+    /// Go to… with a query.
+    @Test("Render the toolbar's popovers for review")
+    func renderToolbarPopovers() throws {
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        func shot<V: View>(_ view: V, width: CGFloat, name: String, appearance: NSAppearance.Name) throws {
+            let scheme: ColorScheme = appearance == .darkAqua ? .dark : .light
+            let framed = view
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(DashboardBackdrop())
+                .environment(\.colorScheme, scheme)
+            let height = NSHostingController(rootView: framed).sizeThatFits(in: CGSize(width: width, height: 10_000)).height
+            try render(framed, size: CGSize(width: width, height: ceil(height)), appearance: appearance, name: name)
+        }
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            let model = makeModel()
+            let calder = try #require(model.session(for: .calder))
+            try shot(ClusterStatusPopover(model: model, session: calder, signInFlow: nil) {}, width: 360, name: "toolbar-status-live-\(suffix)", appearance: appearance)
+            try shot(OverviewStatusPopover(model: model, signInFlow: nil) {}, width: 360, name: "toolbar-overview-status-\(suffix)", appearance: appearance)
+
+            let fleet = calder.gpuFleet
+            let mine = MyGPUs.byPool(jobs: calder.snapshot?.jobs ?? [], profile: calder.profile, pools: fleet.pools)
+            if let first = fleet.pools.first {
+                try shot(GPUPoolsPopover(pools: [first], mine: mine, session: calder) {}, width: 340, name: "toolbar-gpu-pool-\(suffix)", appearance: appearance)
+            }
+            try shot(GPUPoolsPopover(pools: fleet.pools, mine: mine, session: calder) {}, width: 340, name: "toolbar-gpu-pools-\(suffix)", appearance: appearance)
+
+            for query in ["calder capacity", "h200", "train"] {
+                try shot(GoToPanel(model: model, query: query) {}, width: 440, name: "toolbar-goto-\(query.replacingOccurrences(of: " ", with: "-"))-\(suffix)", appearance: appearance)
+            }
+
+            let failing = makeModel()
+            let failingCalder = try #require(failing.session(for: .calder))
+            if let snapshot = failingCalder.snapshot {
+                PreviewModels.FailureState.transport.install(on: failingCalder, snapshot: snapshot)
+            }
+            try shot(ClusterStatusPopover(model: failing, session: failingCalder, signInFlow: nil) {}, width: 360, name: "toolbar-status-failed-\(suffix)", appearance: appearance)
         }
     }
 
@@ -1051,7 +1095,7 @@ struct PreviewRenderTests {
         window.setContentSize(size)
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
         window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
+        defer { window.tearDownForTests() }
         RunLoop.main.run(until: Date().addingTimeInterval(settle))
         if inspector != nil {
             // Offscreen the column's animation never runs: open it without.
