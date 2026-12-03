@@ -420,11 +420,140 @@ extension View {
     }
 }
 
-/// A cluster's session actions as menu items: Connect or Turn On first
-/// when they apply (the sidebar row's context menu), then Pause / Resume,
-/// Reconnect…, Disconnect… and Turn Off. The toolbar's "⋯" menu and the
-/// sidebar row show the same items; destructive ones ask first, through
-/// the window's `SignInFlow`.
+/// One of a cluster's session actions. The sidebar row's context menu and
+/// the toolbar's status popover offer the same list, enabled alike, each
+/// calling the same model method through the same confirmation: Connect
+/// or Turn On first when they apply (the context menu only), then Pause or
+/// Resume, Reconnect…, Disconnect… and Turn Off. Reconnect… always asks
+/// (`reconnectConfirmation`); Disconnect… asks when terminals or transfers
+/// would close (`disconnectOrConfirm`), both through the window's
+/// `SignInFlow`.
+struct ClusterSessionCommand: Identifiable {
+    enum Kind: Hashable, CaseIterable {
+        case connect
+        case turnOn
+        case pauseOrResume
+        case reconnect
+        case disconnect
+        case turnOff
+    }
+
+    let kind: Kind
+    /// Title case with the cluster's name, for a menu ("Reconnect Calder…").
+    let menuTitle: String
+    /// Sentence case, for a button about this cluster ("Reconnect…").
+    let buttonTitle: String
+    let systemImage: String?
+    let help: String?
+    let isEnabled: Bool
+    /// A divider goes before it in a menu.
+    let startsGroup: Bool
+    let perform: @MainActor () -> Void
+
+    var id: Kind { kind }
+
+    /// Which actions a cluster offers now, and whether each is enabled: the
+    /// rule both lists share, apart from the closures.
+    struct Availability: Equatable {
+        let kind: Kind
+        let isEnabled: Bool
+    }
+
+    static func availability(
+        primary: ClusterPresentation.Action?,
+        includesPrimary: Bool,
+        isEnabled: Bool,
+        isSigningIn: Bool,
+        isAnyLoginActive: Bool
+    ) -> [Availability] {
+        var list: [Availability] = []
+        if includesPrimary {
+            switch primary {
+            case .connect?:
+                list.append(Availability(kind: .connect, isEnabled: true))
+            case .turnOn?:
+                list.append(Availability(kind: .turnOn, isEnabled: !isAnyLoginActive))
+            case .resume?, nil:
+                break
+            }
+        }
+        let canAct = !isSigningIn && isEnabled
+        list.append(Availability(kind: .pauseOrResume, isEnabled: canAct))
+        list.append(Availability(kind: .reconnect, isEnabled: canAct))
+        list.append(Availability(kind: .disconnect, isEnabled: canAct))
+        list.append(Availability(kind: .turnOff, isEnabled: canAct))
+        return list
+    }
+
+    @MainActor
+    static func commands(
+        model: AppModel,
+        session: ClusterSession,
+        signInFlow: SignInFlow?,
+        includesPrimary: Bool
+    ) -> [ClusterSessionCommand] {
+        let name = session.displayName
+        let availability = availability(
+            primary: session.presentation.primaryAction,
+            includesPrimary: includesPrimary,
+            isEnabled: session.isEnabled,
+            isSigningIn: session.isLoggingIn || session.isLoginQueued,
+            isAnyLoginActive: model.isAnyLoginActive
+        )
+        let id = session.id
+        return availability.map { item in
+            switch item.kind {
+            case .connect:
+                return ClusterSessionCommand(
+                    kind: .connect, menuTitle: "Connect to \(name)", buttonTitle: "Connect",
+                    systemImage: nil, help: nil, isEnabled: item.isEnabled, startsGroup: false,
+                    perform: { signInFlow?.connect([id]) }
+                )
+            case .turnOn:
+                return ClusterSessionCommand(
+                    kind: .turnOn, menuTitle: "Turn On \(name) Monitoring", buttonTitle: "Turn on monitoring",
+                    systemImage: nil, help: nil, isEnabled: item.isEnabled, startsGroup: false,
+                    perform: { session.isEnabled = true }
+                )
+            case .pauseOrResume:
+                let paused = session.isPaused
+                return ClusterSessionCommand(
+                    kind: .pauseOrResume,
+                    menuTitle: paused ? "Resume Monitoring" : "Pause Monitoring",
+                    buttonTitle: paused ? "Resume monitoring" : "Pause monitoring",
+                    systemImage: paused ? "play.fill" : "pause.fill",
+                    help: nil, isEnabled: item.isEnabled, startsGroup: includesPrimary && availability.first?.kind != .pauseOrResume,
+                    perform: { session.togglePause() }
+                )
+            case .reconnect:
+                return ClusterSessionCommand(
+                    kind: .reconnect, menuTitle: "Reconnect \(name)…", buttonTitle: "Reconnect…",
+                    systemImage: "arrow.triangle.2.circlepath",
+                    help: "Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)",
+                    isEnabled: item.isEnabled, startsGroup: true,
+                    perform: { signInFlow?.confirm(model.reconnectConfirmation([id])) }
+                )
+            case .disconnect:
+                return ClusterSessionCommand(
+                    kind: .disconnect, menuTitle: "Disconnect \(name)…", buttonTitle: "Disconnect…",
+                    systemImage: "bolt.horizontal.circle",
+                    help: "End the \(name) SSH session (asks first when terminals or file transfers would close)",
+                    isEnabled: item.isEnabled, startsGroup: false,
+                    perform: { signInFlow?.confirm(model.disconnectOrConfirm(id)) }
+                )
+            case .turnOff:
+                return ClusterSessionCommand(
+                    kind: .turnOff, menuTitle: "Turn Off \(name) Monitoring", buttonTitle: "Turn off monitoring",
+                    systemImage: "power", help: nil, isEnabled: item.isEnabled, startsGroup: true,
+                    perform: { session.isEnabled = false }
+                )
+            }
+        }
+    }
+}
+
+/// A cluster's session actions as menu items (the sidebar row's context
+/// menu): `ClusterSessionCommand`'s list.
 struct ClusterSessionActions: View {
     let model: AppModel
     @ObservedObject var session: ClusterSession
@@ -433,79 +562,35 @@ struct ClusterSessionActions: View {
     @Environment(\.signInFlow) private var signInFlow
 
     var body: some View {
-        let name = session.displayName
-        let isSigningIn = session.isLoggingIn || session.isLoginQueued
-        if includesPrimary {
-            switch session.presentation.primaryAction {
-            case .connect?:
-                Button("Connect to \(name)") {
-                    signInFlow?.connect([session.id])
-                }
+        let commands = ClusterSessionCommand.commands(model: model, session: session, signInFlow: signInFlow, includesPrimary: includesPrimary)
+        ForEach(commands) { command in
+            if command.startsGroup {
                 Divider()
-            case .turnOn?:
-                Button("Turn On \(name) Monitoring") {
-                    session.isEnabled = true
-                }
-                .disabled(model.isAnyLoginActive)
-                Divider()
-            case .resume?, nil:
-                EmptyView()
             }
+            Button {
+                command.perform()
+            } label: {
+                if let image = command.systemImage {
+                    Label(command.menuTitle, systemImage: image)
+                } else {
+                    Text(command.menuTitle)
+                }
+            }
+            .disabled(!command.isEnabled)
+            .optionalHelp(command.help)
         }
-
-        Button {
-            session.togglePause()
-        } label: {
-            Label(session.isPaused ? "Resume Monitoring" : "Pause Monitoring", systemImage: session.isPaused ? "play.fill" : "pause.fill")
-        }
-        .disabled(isSigningIn || !session.isEnabled)
-
-        Divider()
-
-        Button {
-            signInFlow?.confirm(model.reconnectConfirmation([session.id]))
-        } label: {
-            Label("Reconnect \(name)…", systemImage: "arrow.triangle.2.circlepath")
-        }
-        .disabled(isSigningIn || !session.isEnabled)
-        .help("Replace the \(name) SSH session with a fresh sign-in (asks first: one Duo push; open terminals close and file transfers stop)")
-
-        Button {
-            signInFlow?.confirm(model.disconnectOrConfirm(session.id))
-        } label: {
-            Label("Disconnect \(name)…", systemImage: "bolt.horizontal.circle")
-        }
-        .disabled(isSigningIn || !session.isEnabled)
-        .help("End the \(name) SSH session (asks first when terminals or file transfers would close)")
-
-        Divider()
-
-        Button {
-            session.isEnabled = false
-        } label: {
-            Label("Turn Off \(name) Monitoring", systemImage: "power")
-        }
-        .disabled(isSigningIn || !session.isEnabled)
     }
 }
 
-/// The cluster page's "⋯" toolbar menu: `ClusterSessionActions`.
-struct ClusterSessionMenu: View {
-    let model: AppModel
-    @ObservedObject var session: ClusterSession
-
-    var body: some View {
-        Menu {
-            ClusterSessionActions(model: model, session: session)
-        } label: {
-            Image(systemName: "ellipsis")
+extension View {
+    /// A tooltip when there is one; none at all otherwise.
+    @ViewBuilder
+    func optionalHelp(_ text: String?) -> some View {
+        if let text {
+            help(text)
+        } else {
+            self
         }
-        .menuStyle(.button)
-        .buttonStyle(.bordered)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("More \(session.displayName) session actions: pause, reconnect, disconnect")
-        .accessibilityLabel("\(session.displayName) session actions")
     }
 }
 

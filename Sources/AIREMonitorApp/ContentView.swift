@@ -313,8 +313,8 @@ struct ClusterDashboardView: View {
                 )
             }
         }
-        .toolbar {
-            clusterToolbar(presentation)
+        .toolbar(id: "cluster") {
+            clusterToolbar()
         }
         // The selected job's last-seen copy follows the queue, and cancel
         // outcomes of jobs that left it go, whether or not the inspector
@@ -611,150 +611,71 @@ struct ClusterDashboardView: View {
 
     // MARK: Toolbar
 
-    /// The window toolbar on a cluster page: the idle GPU chips, the
-    /// connection state (only when not live: "Live" needs no word),
-    /// Refresh and the cluster's session actions. The title is the
-    /// cluster's name; the subtitle (`ClusterToolbarSubtitle`) says where
-    /// the data comes from and how old it is. The account lives in the
-    /// session bar.
+    /// The window toolbar on a cluster page, customisable (View > Customize
+    /// Toolbar…): the GPU chips, the status control (the state and the age
+    /// of the figures; its popover holds the session, the last refresh and
+    /// the session actions), Refresh, Go to… and the inspector. The status
+    /// control and Go to… can move but not leave. The title is the
+    /// cluster's name, the subtitle its login node; the account lives in
+    /// the session bar.
     @ToolbarContentBuilder
-    private func clusterToolbar(_ presentation: ClusterPresentation) -> some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if session.isEnabled, session.snapshot != nil, !session.gpuFleet.pools.isEmpty {
-                // Per GPU model, never one summed "H200 + L40" figure; the
-                // toolbar moves what does not fit into its overflow menu.
-                HeaderGPUChips(fleet: session.gpuFleet, limit: 2, isCompact: false)
+    private func clusterToolbar() -> some CustomizableToolbarContent {
+        ToolbarItem(id: "gpus", placement: .primaryAction) {
+            if session.isEnabled, let snapshot = session.snapshot, let layout = ToolbarGPUChipLayout.make(session.gpuFleet.pools) {
+                // Per GPU model, never one summed "H200 + L40" figure.
+                ToolbarGPUChips(
+                    layout: layout,
+                    mine: MyGPUs.byPool(jobs: snapshot.jobs, profile: session.profile, pools: session.gpuFleet.pools),
+                    session: session,
+                    openCapacity: openCapacity
+                )
+                .equatable()
             }
-            if presentation.phase != .live {
-                ConnectionStatePill(presentation: presentation)
-            }
-            Button {
-                session.refresh()
-            } label: {
-                Label(session.isRefreshing ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
-            }
-            .disabled(session.isRefreshing || !presentation.allowsRefresh)
-            // ⌘R is View > Refresh, which does the same.
-            .help(refreshHelp(presentation))
-            ClusterSessionMenu(model: model, session: session)
-            if hostsInspector {
-                InspectorToggleButton(inspector: inspector)
-            }
+        }
+        ToolbarItem(id: "status", placement: .primaryAction) {
+            ClusterStatusControl(model: model, session: session)
+        }
+        .customizationBehavior(.reorderable)
+        ToolbarItem(id: "refresh", placement: .primaryAction) {
+            ToolbarRefreshButton(session: session)
+        }
+        ToolbarItem(id: "goto", placement: .primaryAction) {
+            GoToButton(model: model, goTo: model.goTo)
+        }
+        .customizationBehavior(.reorderable)
+        ToolbarItem(id: "inspector", placement: .primaryAction) {
+            InspectorToggleButton(inspector: inspector, isAvailable: hostsInspector)
         }
     }
 
-    private func refreshHelp(_ presentation: ClusterPresentation) -> String {
-        if presentation.allowsRefresh {
-            return "Refresh \(session.displayName) now (⌘R) • auto-refreshes every \(session.refreshIntervalText)"
-        }
-        switch presentation.phase {
-        case .off:
-            return "\(session.displayName) monitoring is off"
-        case .signingIn, .queued:
-            return "Available once the sign-in finishes"
-        case .checking:
-            return "A check for an open session is already running"
-        default:
-            return "Sign in to \(session.displayName) to refresh"
+    private func openCapacity() {
+        withAnimation(AppMotion.tabSwitch) {
+            dashboard.selectedTab = .capacity
         }
     }
 }
 
 // MARK: - Toolbar subtitle
 
-/// The cluster page's window subtitle: "login node · updated 12 s ago"
-/// ("cached data from …" while not signed in), or the host and the
-/// cluster's tagline before the first snapshot. Its own view, ticking
-/// every 15 s, so the age keeps moving while nothing refreshes (paused,
-/// offline) without re-rendering the page.
+/// The cluster page's window subtitle: the login node the figures come
+/// from, or the host and the cluster's tagline before the first snapshot.
+/// The age of the figures is the status control's ("Live · 12 s").
 struct ClusterToolbarSubtitle: View {
     @ObservedObject var session: ClusterSession
 
     var body: some View {
         let _ = RenderCounter.tick("ClusterToolbarSubtitle")
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            Color.clear
-                .navigationSubtitle(Self.text(session: session, now: context.date))
-        }
-        .accessibilityHidden(true)
+        Color.clear
+            .navigationSubtitle(Self.text(session: session))
+            .accessibilityHidden(true)
     }
 
     @MainActor
-    static func text(session: ClusterSession, now: Date) -> String {
+    static func text(session: ClusterSession) -> String {
         guard session.isEnabled, let snapshot = session.snapshot else {
             return "\(session.settings.hostname) · \(session.profile.tagline)"
         }
-        let host = snapshot.remote.hostname.isEmpty ? session.settings.hostname : snapshot.remote.hostname
-        return text(host: host, collectedAt: snapshot.collectedAt, isLoggedIn: session.isLoggedIn, now: now)
-    }
-
-    /// "login3.aire… · updated 12 s ago"; "… · cached data from 3 h ago"
-    /// while not signed in. The account name is not in it.
-    @MainActor
-    static func text(host: String, collectedAt: String, isLoggedIn: Bool, now: Date) -> String {
-        let updated = SlurmTimestamp.relativeText(collectedAt, reference: now)
-        let staleness = isLoggedIn ? "updated \(updated)" : "cached data from \(updated)"
-        return [host, staleness].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-// MARK: - Header GPU chips
-
-/// "1 of 84 L40S idle" per GPU pool, largest pool first; "1 L40S idle" when
-/// compact. The full breakdown is in each chip's tooltip.
-private struct HeaderGPUChips: View {
-    let fleet: GPUFleet
-    let limit: Int
-    let isCompact: Bool
-
-    var body: some View {
-        let _ = RenderCounter.tick("HeaderGPUChips")
-        let shown = Array(fleet.pools.prefix(limit))
-        let hidden = fleet.pools.count - shown.count
-        HStack(spacing: Spacing.iconToLabel) {
-            ForEach(shown) { pool in
-                HeaderGPUChip(pool: pool, isCompact: isCompact)
-            }
-            if hidden > 0 {
-                Text("+\(hidden)")
-                    .font(AppFont.caption.weight(.semibold))
-                    .foregroundStyle(AppColor.textSecondary)
-                    .help(fleet.pools.dropFirst(shown.count).map(\.idleFigureSummary).joined(separator: "\n"))
-                    .accessibilityLabel("\(hidden) more GPU model\(hidden == 1 ? "" : "s")")
-            }
-        }
-        .fixedSize()
-    }
-}
-
-private struct HeaderGPUChip: View {
-    let pool: GPUPool
-    let isCompact: Bool
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var tint: Color {
-        pool.idleTint
-    }
-
-    var body: some View {
-        HStack(spacing: Spacing.iconToLabel) {
-            Image(systemName: "memorychip")
-                .font(AppFont.caption.weight(.semibold))
-                .foregroundStyle(AppColor.textSecondary)
-            Text(pool.idleFigure)
-                .font(AppFont.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(tint.legibleText(in: colorScheme))
-            Text(isCompact ? "\(pool.label) idle" : "of \(pool.total) \(pool.label) idle")
-                .font(AppFont.caption.monospacedDigit())
-                .foregroundStyle(AppColor.textSecondary)
-        }
-        .lineLimit(1)
-        .chipSurface()
-        .help(pool.breakdownHelp)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(pool.label) GPUs")
-        .accessibilityValue("\(pool.idleSpokenSummary); \(pool.breakdownSummary)")
+        return snapshot.remote.hostname.isEmpty ? session.settings.hostname : snapshot.remote.hostname
     }
 }
 

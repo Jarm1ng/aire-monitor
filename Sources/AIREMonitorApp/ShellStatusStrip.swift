@@ -218,7 +218,7 @@ extension ClusterStatusContent {
                 hint: repeated + "A setup problem on this Mac: check Project root in Settings > General, under Advanced. " + signInNote,
                 details: details,
                 // The fix is in Settings; Pause and Resume stay in the
-                // toolbar's ⋯ menu.
+                // toolbar's status popover.
                 action: .checkSettings
             )
         case .clusterSide:
@@ -251,7 +251,7 @@ extension ClusterStatusContent {
                     : "No connection to \(name). \(next)\(shown)"),
                 details: details,
                 // Signing in is the way forward when it applies; Pause and
-                // Resume stay in the toolbar's ⋯ menu.
+                // Resume stay in the toolbar's status popover.
                 action: input.primaryAction == .connect ? .connect : pauseOrResume
             )
         }

@@ -78,9 +78,21 @@ struct OverviewDashboard: View {
         .dashboardInspector(isPresented: $inspector.isPresented) {
             overviewInspector
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+        // Customisable like the cluster page's: every cluster's status,
+        // Refresh all, Go to… and the inspector.
+        .toolbar(id: "overview") {
+            ToolbarItem(id: "status", placement: .primaryAction) {
+                OverviewStatusControl(model: model)
+            }
+            .customizationBehavior(.reorderable)
+            ToolbarItem(id: "refresh", placement: .primaryAction) {
                 refreshAllButton
+            }
+            ToolbarItem(id: "goto", placement: .primaryAction) {
+                GoToButton(model: model, goTo: model.goTo)
+            }
+            .customizationBehavior(.reorderable)
+            ToolbarItem(id: "inspector", placement: .primaryAction) {
                 InspectorToggleButton(inspector: inspector)
             }
         }
@@ -94,7 +106,14 @@ struct OverviewDashboard: View {
         Button {
             model.refreshAll()
         } label: {
-            Label(model.isAnyRefreshing ? "Refreshing" : "Refresh all", systemImage: "arrow.clockwise")
+            Label {
+                Text(model.isAnyRefreshing ? "Refreshing" : "Refresh all")
+            } icon: {
+                RefreshGlyph(
+                    isRefreshing: model.isAnyRefreshing,
+                    failed: model.enabledSessions.contains { $0.lastRefreshFailure != nil }
+                )
+            }
         }
         // Only clusters that can be refreshed: a never-signed-in cluster
         // would just paint "control master is not running" in red.

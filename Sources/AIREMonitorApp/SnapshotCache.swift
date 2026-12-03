@@ -27,6 +27,11 @@ struct TrendPoint: Codable, Identifiable, Equatable, Sendable {
     /// so a point with unknown GPUs must not be drawn as a utilisation
     /// figure. nil in history written before this field existed.
     var gpuUnknown: Int? = nil
+    /// Startable idle GPUs per model ("H200": 4), for each pool's own
+    /// history (the toolbar's GPU chips). Only models whose allocation was
+    /// known: a missing model is a gap, never a dip. nil in history written
+    /// before it was recorded, and on a cluster without GPUs.
+    var gpuIdleByModel: [String: Int]? = nil
 
     var id: String { collectedAt }
 }
@@ -878,6 +883,8 @@ extension TrendPoint {
         flashUsedPercent = flash?.usedPercent
         flashAvailableGB = flash?.availableGB
         gpuUnknown = fleet.unknown
+        let known = fleet.pools.filter { $0.unknown == 0 }
+        gpuIdleByModel = known.isEmpty ? nil : Dictionary(known.map { ($0.label, $0.idle) }, uniquingKeysWith: +)
     }
 }
 

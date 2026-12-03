@@ -351,6 +351,14 @@ struct GoMenuCommands: View {
     }
 
     var body: some View {
+        Button("Go to…") {
+            DashboardWindowPresenter.shared.show()
+            model.goTo.isPresented = true
+        }
+        .keyboardShortcut("k", modifiers: .command)
+
+        Divider()
+
         Button("Overview") {
             go(to: .overview)
         }
@@ -467,6 +475,8 @@ struct AIREMonitorApp: App {
             SettingsView(model: model)
         }
         .commands {
+            // View > Show Toolbar and Customize Toolbar….
+            ToolbarCommands()
             CommandGroup(before: .toolbar) {
                 RefreshCommands(model: model, state: goMenu)
             }
