@@ -25,9 +25,13 @@ struct MenuBarMenuPreview: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
     }
 
+    private var width: CGFloat {
+        Self.width(for: entries)
+    }
+
     /// At least the menu's minimum; a plain row too long for it widens the
     /// menu, as AppKit does (job rows are fitted instead).
-    private var width: CGFloat {
+    static func width(for entries: [MenuEntry]) -> CGFloat {
         let font = MenuMetrics.font
         let widest = entries.compactMap { entry -> CGFloat? in
             guard case .item(let item) = entry, item.trailing == nil, item.protectedSuffix == nil else {

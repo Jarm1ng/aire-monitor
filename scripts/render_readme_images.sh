@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the README's screenshots into docs/images/: the overview and Jobs
-# windows (dark and light), Nodes, Trends, a job's resource use, the
-# session bar and the menu bar dropdown. They are drawn offscreen from
+# windows (dark and light), Capacity, Storage, a job's usage, the session
+# bar and the menu bar dropdown. They are drawn offscreen from
 # the checked-in fixtures plus demo data (Tests/AIREMonitorAppTests/
 # ReadmeScreenshotTests.swift), never from .runtime/, so no real account,
 # job or path can end up in the repository.
@@ -72,8 +72,8 @@ overview-dark 2000
 overview-light 2000
 jobs-dark 2000
 jobs-light 2000
-nodes-dark 2000
-trends-dark 2000
+capacity-dark 2000
+storage-dark 2000
 job-usage-dark 1300
 sessions-dark 760
 menubar-dark 680

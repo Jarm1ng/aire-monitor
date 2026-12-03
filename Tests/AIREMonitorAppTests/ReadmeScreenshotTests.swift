@@ -85,10 +85,13 @@ struct ReadmeScreenshotTests {
             }
             // The menu bar's menu, drawn by the offscreen stand-in (an
             // NSMenu cannot be rendered), with the first job highlighted.
-            let entries = MenuBarMenuLayout.build(digest: MenuBarDigest(model: model))
+            let entries = MenuBarMenuLayout.build(
+                digest: MenuBarDigest(model: model),
+                attention: MenuAttentionLine.lines(OverviewDigest(sessions: model.sessions).attentionRows)
+            )
             let firstJob = entries.first { $0.id.contains(".job.") }?.id
             let menu = MenuBarMenuPreview(entries: entries, highlighted: firstJob)
-            try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuMetrics.minimumWidth), name: "menubar-\(suffix)", rounded: 10) {
+            try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuBarMenuPreview.width(for: entries)), name: "menubar-\(suffix)", rounded: 10) {
                 menu
             }
         }
@@ -125,8 +128,9 @@ struct ReadmeScreenshotTests {
             ]).environment(\.colorScheme, scheme)
             try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(strip, width: 340), name: "statusitem-\(suffix)") { strip }
             for (name, state) in [("two-live", digest), ("one-not-connected", calderOnly), ("dropped", dropped), ("signing-in", signingIn)] {
-                let menu = MenuBarMenuPreview(entries: MenuBarMenuLayout.build(digest: state))
-                try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuMetrics.minimumWidth), name: "menu-\(name)-\(suffix)", rounded: 10) { menu }
+                let entries = MenuBarMenuLayout.build(digest: state)
+                let menu = MenuBarMenuPreview(entries: entries)
+                try renderPanel(scheme: scheme, appearance: appearance, size: Self.naturalSize(menu, width: MenuBarMenuPreview.width(for: entries)), name: "menu-\(name)-\(suffix)", rounded: 10) { menu }
             }
             if let calder = digest.clusters.first(where: { $0.id == .calder }) {
                 let submenu = MenuBarMenuPreview(entries: MenuBarMenuLayout.submenu(for: calder.id, digest: digest))

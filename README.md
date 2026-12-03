@@ -21,7 +21,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
-    <img src="docs/images/overview-dark.png" alt="The Overview: what needs attention, your jobs from both clusters, and one card per cluster with idle GPUs, CPU cores and storage">
+    <img src="docs/images/overview-dark.png" alt="The Overview: what needs attention, your jobs from both clusters, and one block per cluster with its jobs, idle GPUs, CPU cores and fullest space">
   </picture>
 </p>
 
@@ -52,12 +52,12 @@ It refreshes every 10 seconds over persistent SSH sessions. Terminal, `scp`, `rs
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/jobs-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/jobs-light.png">
-  <img src="docs/images/jobs-dark.png" alt="Calder's Jobs tab: Resource use cards for every running job with GPU, GPU memory, CPU and memory meters and a verdict">
+  <img src="docs/images/jobs-dark.png" alt="Calder's Jobs page: the summary line, the queue's history, and every job with its walltime and what it uses">
 </picture>
 
 With sampling on, the Jobs list shows each running job's last GPU, CPU and memory figures. Click a job for the inspector: its **Usage** section gives a verdict, one row per GPU (utilisation, memory, power, temperature) and a chart of the last two hours.
 
-<p align="center"><img width="600" src="docs/images/job-usage-dark.png" alt="A job's details: the Resource use section with a trend chart and one row per GPU"></p>
+<p align="center"><img width="600" src="docs/images/job-usage-dark.png" alt="The job inspector's Usage section: a verdict, a trend chart and one row per GPU"></p>
 
 How it is measured: Slurm's own accounting leaves GPU utilisation empty on both clusters, so the figures come from the compute node itself.
 - Once a minute, while a job of yours runs, the login node opens an SSH connection to that job's node. The cluster allows this only on nodes running one of your jobs.
@@ -70,11 +70,11 @@ Every job also has a live `tail -F` of its output, a shortcut to its working dir
 
 ### Capacity
 
-<img src="docs/images/nodes-dark.png" alt="Calder's nodes: the GPU fleet by model and a card per node with its GPUs, CPU and memory">
+<img src="docs/images/capacity-dark.png" alt="Calder's Capacity: what can start now on each partition, the GPU pools with their idle history, and every node on a map">
 
 **Capacity** says what can start now on each partition (its state, walltime limit, idle GPUs per model and idle cores, and whether it is Slurm's default, flagged when it cannot start jobs), shows the GPU pools with their recent idle history, every node on a map (or as a list) with the ones running your jobs ringed, and the nodes that accept no work with Slurm's reason. Click a node for its GPUs, CPUs, memory and your jobs there. Down, drained and unresponsive nodes are counted apart, never as idle.
 
-<img src="docs/images/trends-dark.png" alt="AIRE's trends: idle GPUs, GPU allocation, queue pressure, unavailable nodes and storage">
+<img src="docs/images/storage-dark.png" alt="AIRE's Storage: home and scratch against their quotas, with their usage over the last hour">
 
 The charts sit beside what they describe, on a 1, 6 or 24-hour window: the queue on Jobs, idle GPUs and unavailable GPU nodes on Capacity, each space's usage on Storage. The app keeps the last hour at the 10-second cadence and one point a minute before that, back 24 hours: about 1,740 points per cluster.
 
@@ -97,7 +97,7 @@ The **session bar** at the bottom of the sidebar shows your account and route, h
 
 ### Menu bar and desktop widget
 
-<img align="right" width="340" src="docs/images/menubar-dark.png" alt="The menu bar menu: per cluster, how long its session has been up, job counts, running jobs, GPU pools and storage warnings">
+<img align="right" width="340" src="docs/images/menubar-dark.png" alt="The menu bar menu: what needs attention, then per cluster how long its session has been up, job counts, running jobs, GPU pools and storage warnings">
 
 The menu bar item is one small rack icon with "7 running" beside it; while nothing runs, it is just the icon. It dims while nothing is live, and shows a small "!" only when something needs you:
 - a session dropped;
@@ -106,15 +106,15 @@ The menu bar item is one small rack icon with "7 running" beside it; while nothi
 
 **Show in Menu Bar** switches the title to idle GPUs per cluster (`A 4 · C 16+`), or to the icon alone.
 
-Click it for a native menu. Per cluster it shows:
+Click it for a native menu. It starts with what needs attention, the overview's lines, each going to the same fix. Then per cluster:
 - how long the session has been up;
 - the job counts, with every job in a submenu;
-- the running jobs, with ones whose GPUs sit idle listed first and marked ⚠︎;
+- the running jobs in My jobs' order (the one that ends soonest first) with their walltime, orange from 90 %, and ⚠︎ on ones whose GPUs sit idle;
 - GPU pools, and storage only when it is filling up.
 
-Every job opens its details, and the arrow keys and typing work as in any menu. **Renew All Sessions…** asks first, as in the session bar. A dropped or signed-out cluster gets a one-line reason and **Connect**.
+Every job opens its details, and the arrow keys and typing work as in any menu. **Renew All Sessions…** asks first, as in the session bar, and **Settings…** (⌘,) is at the foot. A cluster that is not live shows its state and the one action that helps, such as **Connect**.
 
-The **desktop widget** is a compact always-on-desktop panel with one row per cluster. It follows the app while the app runs, paused clusters included. While the app is closed it refreshes on its own over each cluster's still-open session (it never signs in), except clusters you paused or turned off.
+The **desktop widget** is a compact always-on-desktop panel with one block per cluster, as the overview draws it: its state, your jobs, idle GPUs per model and the fullest space. It follows the app while the app runs, paused clusters included. While the app is closed it refreshes on its own over each cluster's still-open session (it never signs in), except clusters you paused or turned off.
 
 **Notifications** alert you when a job starts or ends, when a session drops and, optionally, when a cluster's free GPUs go from zero to at least one.
 
@@ -132,10 +132,10 @@ The **desktop widget** is a compact always-on-desktop panel with one row per clu
 | **Session bar** | At the bottom of the sidebar: the account, each session's age, what happened when a session dropped, automatic sign-in, **Connect**; its menu has **Renew All Sessions…**. Sharing and automatic sign-in are set in Settings > Sessions |
 | **Capacity** | What each partition can start now (state, walltime limit, idle GPUs per model, idle cores, usable nodes; Slurm's default partition flagged when none of its nodes accepts work), the GPU pools with their idle history, every node on a map or in a list (yours ringed), and the unavailable nodes with their reasons |
 | **Storage** | Home, scratch and flash against your quota with their usage history, including file-count limits |
-| **Files** | Remote file browser: preview, upload, download, rename, folder size, delete to a restorable Trash |
-| **Terminal** | Up to six shells per cluster on its login node, with quick commands (`squeue --me`, `sinfo`, quota, GPU nodes). Terminal and Files work as soon as the session is up, before the first snapshot |
+| **Files** | Remote file browser: back and forward, places (home and the cluster's spaces), a breadcrumb or a typed path (⌘L), a sortable list with Finder's keys; preview, upload, download, rename, folder size, delete to a restorable Trash |
+| **Terminal** | Up to six shells per cluster on its login node, as slim tabs, with a **Commands** menu (`squeue --me`, `sinfo`, quota, GPU nodes, `htop`). Terminal and Files work as soon as the session is up, before the first snapshot |
 | **Menu bar** | "7 running" (or idle GPUs, or the icon alone), a "!" only when something needs you, and a native menu with every cluster's jobs, GPUs and warnings |
-| **Desktop widget** | One row per cluster; follows the app, and while the app is closed refreshes on its own over a still-open session |
+| **Desktop widget** | One block per cluster (state, your jobs, idle GPUs per model, the fullest space); follows the app, and while the app is closed refreshes on its own over a still-open session |
 | **Notifications** | Job started or ended, a session dropped, and (optional) a GPU freed up |
 
 GPUs whose allocation a snapshot does not report are shown as unknown (`?`), never counted as idle or in use, so a pool is never called full on a guess. Slurm job IDs repeat across clusters, so combined views keep every job tagged with its cluster; `/users` is one home quota reported by both, so it is shown once and never added up.
