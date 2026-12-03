@@ -3383,13 +3383,13 @@ def parse_finished_jobs(text: str) -> tuple[list[FinishedJob], list[str]]:
     for raw in text.splitlines():
         if not raw.strip():
             continue
-        fields = raw.split("|", SACCT_FIELD_COUNT - 1)
-        if len(fields) != SACCT_FIELD_COUNT:
+        # JobName, free text, is the last column: a bounded split keeps a
+        # '|' in it, and exactly ten fields are required.
+        fields = split_fields_last_free(raw, SACCT_FIELD_COUNT)
+        if fields is None:
             unreadable.append(raw.strip())
             continue
-        job_id, partition, state, exit_code, elapsed, limit, start, end, node_list = (
-            field.strip() for field in fields[:-1]
-        )
+        job_id, partition, state, exit_code, elapsed, limit, start, end, node_list = fields[:-1]
         if not job_id[:1].isdigit():
             unreadable.append(raw.strip())
             continue
@@ -3402,7 +3402,7 @@ def parse_finished_jobs(text: str) -> tuple[list[FinishedJob], list[str]]:
         kind = word if word in FINISHED_JOB_STATES else "ENDED"
         rows.append(FinishedJob(
             job_id=job_id,
-            name=fields[-1].strip(),
+            name=fields[-1],
             partition=clean_optional(partition),
             state=kind,
             state_text=state if state and state != kind else None,
@@ -3426,8 +3426,10 @@ def parse_fair_share(text: str) -> tuple[list[FairShare], list[str]]:
     for raw in text.splitlines():
         if not raw.strip():
             continue
-        fields = [field.strip() for field in raw.split("|")]
-        if len(fields) != SSHARE_FIELD_COUNT or not fields[0]:
+        # No free text in these columns: exactly seven fields, or the line
+        # is not one of these rows.
+        fields = split_fields(raw, SSHARE_FIELD_COUNT)
+        if fields is None or not fields[0]:
             unreadable.append(raw.strip())
             continue
         account, user, raw_shares, norm_shares, raw_usage, effective_usage, fair_share = fields
@@ -3452,8 +3454,9 @@ def parse_priorities(text: str) -> tuple[list[JobPriority], list[str]]:
     for raw in text.splitlines():
         if not raw.strip():
             continue
-        fields = [field.strip() for field in raw.split("|")]
-        if len(fields) != SPRIO_FIELD_COUNT or not fields[0][:1].isdigit():
+        # Numbers only, no free text: exactly eight fields.
+        fields = split_fields(raw, SPRIO_FIELD_COUNT)
+        if fields is None or not fields[0][:1].isdigit():
             unreadable.append(raw.strip())
             continue
         job_id, priority, age, fair_share, job_size, partition, qos, nice = fields

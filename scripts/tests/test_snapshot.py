@@ -1582,6 +1582,20 @@ class SchedulingParserTests(unittest.TestCase):
         rows, unreadable = hs.parse_finished_jobs("sacct: error: Problem talking to the database\n1|2|3")
         self.assertEqual((rows, len(unreadable)), ([], 2))
 
+    def test_free_text_only_in_the_last_column(self):
+        # sacct: the job name (free text) is last, so '|' in it stays in it;
+        # a line with too few fields is unreadable, never shifted.
+        rows, _ = hs.parse_finished_jobs(
+            "7|cpu|COMPLETED|0:0|00:01:00|01:00:00|2026-10-12T07:00:00|2026-10-12T07:01:00|n1|a|b|c"
+        )
+        self.assertEqual(rows[0].name, "a|b|c")
+        self.assertEqual(hs.parse_finished_jobs("7|cpu|COMPLETED|0:0|00:01:00|01:00:00|x|y|n1")[1],
+                         ["7|cpu|COMPLETED|0:0|00:01:00|01:00:00|x|y|n1"])
+        # sshare and sprio print no free text: a line with an extra field
+        # is not guessed at.
+        self.assertEqual(hs.parse_fair_share("a|u|1|0.1|2|0.2|0.5|extra"), ([], ["a|u|1|0.1|2|0.2|0.5|extra"]))
+        self.assertEqual(hs.parse_priorities("1|2|3|4|5|6|7|8|9")[0], [])
+
     def test_fair_share(self):
         rows, unreadable = hs.parse_fair_share(CANNED_SSHARE)
         self.assertEqual(unreadable, [])
