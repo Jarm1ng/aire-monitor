@@ -218,10 +218,11 @@ enum RefreshTiming {
 // MARK: - Popover rows
 
 /// The status popover's Session and Refresh groups, as label and value
-/// rows. The Session group is about this cluster only: its session's age,
-/// the route, whether it is shared. Automatic sign-in and quiet hours stay
-/// in the session bar. A pure function of its input, so each state is
-/// unit-tested.
+/// rows. The Session group is about this cluster only: how long its
+/// session has been up (when known; the popover's first line already says
+/// whether it is live), the route, whether it is shared. Automatic sign-in
+/// and quiet hours stay in the session bar. A pure function of its input,
+/// so each state is unit-tested.
 struct ClusterStatusDetails: Equatable {
     struct Row: Equatable, Identifiable {
         let id: String
@@ -232,8 +233,11 @@ struct ClusterStatusDetails: Equatable {
 
     struct Input {
         var clusterName: String
-        /// This cluster's line in the session bar ("up 3 h 14 min").
-        var sessionLine: SessionBarPresentation.Line?
+        /// When this cluster's live session was signed in (its master's
+        /// socket's birth time, as the session bar shows it); nil while it
+        /// is not live or the time is unknown.
+        var sessionSince: Date?
+        var now: Date
         /// "Direct (VPN)", "rash jump".
         var route: String
         /// Whether sessions are shared with Terminal and Claude sessions,
@@ -260,8 +264,11 @@ struct ClusterStatusDetails: Equatable {
 
     init(_ input: Input) {
         var session: [Row] = []
-        if let line = input.sessionLine {
-            session.append(Row(id: "session", label: "Session", value: Self.capitalized(line.detail), isWarning: line.tone == .dropped || line.tone == .aging))
+        // "Up 19 h 57 min": the master's age, orange from the age the
+        // session bar suggests renewing at. Left out when not known.
+        if let since = input.sessionSince {
+            let age = max(input.now.timeIntervalSince(since), 0)
+            session.append(Row(id: "up", label: "Up", value: SessionAge.text(age), isWarning: age >= SessionAge.renewSuggestedAfter))
         }
         session.append(Row(id: "route", label: "Route", value: input.route))
         let shared: String
@@ -327,9 +334,6 @@ struct ClusterStatusDetails: Equatable {
         return "\(value / 60) min"
     }
 
-    private static func capitalized(_ text: String) -> String {
-        text.prefix(1).uppercased() + text.dropFirst()
-    }
 }
 
 extension ClusterStatusDetails.Input {
@@ -339,7 +343,11 @@ extension ClusterStatusDetails.Input {
         let snapshot = session.isEnabled ? session.snapshot : nil
         self.init(
             clusterName: session.displayName,
-            sessionLine: bar.lines.first { $0.id == session.id.rawValue },
+            // As the session bar's line: only a live session has an age.
+            sessionSince: session.isEnabled && session.isLoggedIn
+                ? model.sharingReport.session(named: session.id.rawValue)?.since
+                : nil,
+            now: now,
             route: bar.route,
             isSharing: model.sharingReport.isSharing,
             isShared: model.sharingReport.session(named: session.id.rawValue) != nil,
