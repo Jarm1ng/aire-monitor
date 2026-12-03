@@ -218,7 +218,10 @@ enum RefreshTiming {
 // MARK: - Popover rows
 
 /// The status popover's Session and Refresh groups, as label and value
-/// rows. A pure function of its input, so each state is unit-tested.
+/// rows. The Session group is about this cluster only: its session's age,
+/// the route, whether it is shared. Automatic sign-in and quiet hours stay
+/// in the session bar. A pure function of its input, so each state is
+/// unit-tested.
 struct ClusterStatusDetails: Equatable {
     struct Row: Equatable, Identifiable {
         let id: String
@@ -237,7 +240,6 @@ struct ClusterStatusDetails: Equatable {
         /// and whether this cluster's is among them now.
         var isSharing: Bool
         var isShared: Bool
-        var autoConnect: SessionBarPresentation.AutoConnect
         var collectedAt: Date?
         var durationMs: Int?
         var currentInterval: TimeInterval
@@ -245,6 +247,8 @@ struct ClusterStatusDetails: Equatable {
         var storageInterval: TimeInterval
         var usageInterval: TimeInterval
         var samplesUsage: Bool
+        /// The Storage page is open: storage then comes with every refresh.
+        var isStorageOpen = false
         var isPaused: Bool
         var isEnabled: Bool
         var failure: RefreshFailure?
@@ -269,7 +273,6 @@ struct ClusterStatusDetails: Equatable {
             shared = "Once signed in"
         }
         session.append(Row(id: "shared", label: "Shared", value: shared))
-        session.append(Row(id: "sign-in", label: "Sign-in", value: input.autoConnect.text, isWarning: input.autoConnect.isWarning))
         self.session = session
 
         var refresh: [Row] = []
@@ -291,8 +294,9 @@ struct ClusterStatusDetails: Equatable {
         self.refresh = refresh
     }
 
-    /// "Figures every 10 s · storage every 5 min · usage every minute while
-    /// a job runs"; the backed-off interval while refreshes fail.
+    /// "Figures every 10 s · storage every 5 min, and with each refresh
+    /// while Storage is open · usage every minute while a job runs"; the
+    /// backed-off interval while refreshes fail.
     static func cadence(_ input: Input) -> String {
         guard input.isEnabled else {
             return "Monitoring is off"
@@ -305,7 +309,10 @@ struct ClusterStatusDetails: Equatable {
             figures += " while refreshes fail (normally \(interval(input.baseInterval)))"
         }
         let usage = input.samplesUsage ? "usage every \(interval(input.usageInterval)) while a job runs" : "usage sampling off"
-        return [figures, "storage every \(interval(input.storageInterval))", usage].joined(separator: " · ")
+        let storage = input.isStorageOpen
+            ? "storage with each refresh while Storage is open (otherwise every \(interval(input.storageInterval)))"
+            : "storage every \(interval(input.storageInterval)), and with each refresh while Storage is open"
+        return [figures, storage, usage].joined(separator: " · ")
     }
 
     /// "10 s", "5 min", "minute".
@@ -336,7 +343,6 @@ extension ClusterStatusDetails.Input {
             route: bar.route,
             isSharing: model.sharingReport.isSharing,
             isShared: model.sharingReport.session(named: session.id.rawValue) != nil,
-            autoConnect: bar.autoConnect,
             collectedAt: snapshot.flatMap { SlurmTimestamp.parse($0.collectedAt) },
             durationMs: snapshot?.durationMs,
             currentInterval: session.currentRefreshInterval,
@@ -344,6 +350,7 @@ extension ClusterStatusDetails.Input {
             storageInterval: ClusterSession.storageRefreshInterval,
             usageInterval: ClusterSession.jobUsageInterval,
             samplesUsage: model.sampleJobUsage,
+            isStorageOpen: session.dashboard.selectedTab == .storage,
             isPaused: session.isPaused,
             isEnabled: session.isEnabled,
             failure: session.lastRefreshFailure,

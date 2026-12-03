@@ -99,7 +99,8 @@ struct ToolbarStatusTests {
         isPaused: Bool = false,
         samplesUsage: Bool = true,
         isSharing: Bool = true,
-        isShared: Bool = true
+        isShared: Bool = true,
+        isStorageOpen: Bool = false
     ) -> ClusterStatusDetails.Input {
         ClusterStatusDetails.Input(
             clusterName: "Calder",
@@ -107,7 +108,6 @@ struct ToolbarStatusTests {
             route: "rash jump",
             isSharing: isSharing,
             isShared: isShared,
-            autoConnect: SessionBarPresentation.AutoConnect(text: "Automatic sign-in on, while you're at the Mac", isWarning: false, action: nil),
             collectedAt: since,
             durationMs: 2300,
             currentInterval: currentInterval,
@@ -115,30 +115,31 @@ struct ToolbarStatusTests {
             storageInterval: 300,
             usageInterval: 60,
             samplesUsage: samplesUsage,
+            isStorageOpen: isStorageOpen,
             isPaused: isPaused,
             isEnabled: true,
             failure: failure
         )
     }
 
-    @Test("The popover's Session and Refresh rows")
+    @Test("The popover's Session rows are this cluster's only; then the Refresh rows")
     func popoverRows() {
         let details = ClusterStatusDetails(input())
-        #expect(details.session.map(\.label) == ["Session", "Route", "Shared", "Sign-in"])
-        #expect(details.session.map(\.value) == [
-            "Up 3 h 14 min", "rash jump", "With Terminal and Claude sessions", "Automatic sign-in on, while you're at the Mac"
-        ])
+        // Automatic sign-in and quiet hours stay in the session bar.
+        #expect(details.session.map(\.label) == ["Session", "Route", "Shared"])
+        #expect(details.session.map(\.value) == ["Up 3 h 14 min", "rash jump", "With Terminal and Claude sessions"])
         #expect(details.refresh.map(\.label) == ["Last", "Cadence"])
         #expect(details.refresh[0].value.hasSuffix(" · took 2.3 s"))
-        #expect(details.refresh[1].value == "Figures every 10 s · storage every 5 min · usage every minute while a job runs")
+        #expect(details.refresh[1].value == "Figures every 10 s · storage every 5 min, and with each refresh while Storage is open · usage every minute while a job runs")
 
         #expect(ClusterStatusDetails(input(isSharing: false)).session[2].value == "Off")
         #expect(ClusterStatusDetails(input(isShared: false)).session[2].value == "Once signed in")
     }
 
-    @Test("Cadence: the backed-off interval, a pause, sampling off")
+    @Test("Cadence: the backed-off interval, Storage open, a pause, sampling off")
     func cadence() {
-        #expect(ClusterStatusDetails.cadence(input(currentInterval: 40)) == "Figures every 40 s while refreshes fail (normally 10 s) · storage every 5 min · usage every minute while a job runs")
+        #expect(ClusterStatusDetails.cadence(input(currentInterval: 40)) == "Figures every 40 s while refreshes fail (normally 10 s) · storage every 5 min, and with each refresh while Storage is open · usage every minute while a job runs")
+        #expect(ClusterStatusDetails.cadence(input(isStorageOpen: true)) == "Figures every 10 s · storage with each refresh while Storage is open (otherwise every 5 min) · usage every minute while a job runs")
         #expect(ClusterStatusDetails.cadence(input(isPaused: true)) == "Paused: no background refreshes")
         #expect(ClusterStatusDetails.cadence(input(samplesUsage: false)).hasSuffix("usage sampling off"))
         #expect(ClusterStatusDetails.interval(10) == "10 s")
