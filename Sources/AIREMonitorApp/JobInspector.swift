@@ -349,7 +349,7 @@ struct JobInspectorContent: View {
                         if walltime.fraction != nil {
                             CapsuleMeter(
                                 fraction: walltime.fraction,
-                                color: walltime.isNearLimit ? StatusTone.warning.color : AppColor.inUse,
+                                color: walltime.isNearLimit ? AppColor.warningFill : AppColor.inUse,
                                 height: MeterSize.row
                             )
                         }

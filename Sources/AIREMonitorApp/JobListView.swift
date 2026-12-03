@@ -259,7 +259,7 @@ struct JobListRowView: View, Equatable {
             HStack(spacing: Spacing.iconToLabel) {
                 CapsuleMeter(
                     fraction: walltime.fraction,
-                    color: walltime.isNearLimit ? StatusTone.warning.color : AppColor.inUse,
+                    color: walltime.isNearLimit ? AppColor.warningFill : AppColor.inUse,
                     height: MeterSize.row
                 )
                 .frame(width: Self.meterWidth)

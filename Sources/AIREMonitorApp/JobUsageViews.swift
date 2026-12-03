@@ -192,8 +192,11 @@ struct JobNodeUsageBlock: View {
 }
 
 enum JobUsageFormat {
+    /// Memory the collector reports in MiB, in the storage figures' binary
+    /// units: "1.4 GiB", "512 MiB" (it said "GB" and "MB" for the same
+    /// powers of 1024).
     static func gigabytes(_ megabytes: Double) -> String {
-        megabytes >= 1024 ? String(format: "%.1f GB", megabytes / 1024) : "\(Int(megabytes.rounded())) MB"
+        byteSizeText(Int64((megabytes * 1024 * 1024).rounded()))
     }
 }
 

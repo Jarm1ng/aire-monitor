@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import HPCCore
 import SwiftUI
 import Testing
 @testable import AIREMonitorApp
@@ -336,5 +337,83 @@ struct DesignTokenAccessibilityTests {
         let background = TextContrast.background(isDark: false)
         let system = TextContrast.resolved(.secondary, isDark: false)
         #expect(TextContrast.ratio(TextContrast.composite(system, over: background), background) < TextContrast.minimum)
+    }
+}
+
+// MARK: - Contrast on macOS 14's colours
+
+/// Pinned to macOS 14's window (236 and 50 grey) rather than what this Mac
+/// draws, so the worst case the app meets is the one tested.
+@Suite("Contrast on macOS 14's colours")
+struct CapacityContrastTests {
+    private static let schemes: [(isDark: Bool, scheme: ColorScheme)] = [(false, .light), (true, .dark)]
+
+    private func ratio(_ color: Color, isDark: Bool, on surface: NSColor) -> Double {
+        let resolved = TextContrast.resolved(color, isDark: isDark)
+        return TextContrast.ratio(TextContrast.composite(resolved, over: surface), surface)
+    }
+
+    @Test("Text reads at 4.5:1 on the window, the group surface and the selection, in both schemes")
+    func text() {
+        let tints: [Color] = [.green, .orange, .red, .gray, .yellow, .accentColor, AppColor.inUse, AppColor.partlyInUse, AppColor.idle, AppColor.unavailable, AppColor.yours]
+        for (isDark, scheme) in Self.schemes {
+            let ink = isDark ? NSColor.white : NSColor.black
+            for surfaceKind in TextContrast.PinnedSurface.allCases {
+                let surface = TextContrast.macOS14Surface(surfaceKind, isDark: isDark)
+                // macOS 14's label colour, and the app's secondary text.
+                let primary = TextContrast.composite(ink.withAlphaComponent(0.85), over: surface)
+                #expect(TextContrast.ratio(primary, surface) >= TextContrast.minimum, "primary on \(surfaceKind), \(scheme)")
+                #expect(ratio(AppColor.textSecondary, isDark: isDark, on: surface) >= TextContrast.minimum, "secondary on \(surfaceKind), \(scheme)")
+                for tint in tints {
+                    let value = ratio(tint.legibleText(in: scheme), isDark: isDark, on: surface)
+                    #expect(value >= TextContrast.minimum, "\(tint) on \(surfaceKind), \(scheme): \(value)")
+                }
+            }
+        }
+    }
+
+    @Test("Meter fills and node map cells read at 3:1 on the window and the group surface, in both schemes")
+    func fills() {
+        let fills: [(String, Color)] = [
+            ("in use", AppColor.inUse),
+            ("partly used", AppColor.partlyInUse),
+            ("idle", AppColor.idle),
+            ("stranded", AppColor.stranded),
+            ("unavailable", AppColor.unavailable),
+            ("warning", AppColor.warningFill),
+            ("critical", AppColor.criticalFill),
+            ("storage, warning", StatusTone.warning.storageMeterColor),
+            ("cell, full", GPUSlotPalette.allocated),
+            ("cell, partly used", GPUSlotPalette.partlyUsed),
+            ("cell, idle", GPUSlotPalette.idle),
+            ("cell, unavailable", GPUSlotPalette.unavailable),
+            ("unknown cell's dashed outline", Color.primary.opacity(Opacity.dimmed))
+        ]
+        for (isDark, scheme) in Self.schemes {
+            for surfaceKind in [TextContrast.PinnedSurface.window, .group] {
+                let surface = TextContrast.macOS14Surface(surfaceKind, isDark: isDark)
+                for (name, fill) in fills {
+                    let value = ratio(fill, isDark: isDark, on: surface)
+                    #expect(value >= 3, "\(name) on \(surfaceKind), \(scheme): \(value)")
+                }
+            }
+        }
+    }
+
+    @Test("Full and partly used stay apart, and idle is not in use")
+    func distinct() {
+        for (isDark, _) in Self.schemes {
+            let full = TextContrast.luminance(TextContrast.resolved(AppColor.inUse, isDark: isDark))
+            let partly = TextContrast.luminance(TextContrast.resolved(AppColor.partlyInUse, isDark: isDark))
+            #expect(abs(full - partly) > 0.05)
+        }
+    }
+
+    @Test("Text is made legible for the worse of this Mac and macOS 14")
+    func worstBackground() {
+        let light = TextContrast.background(isDark: false)
+        let dark = TextContrast.background(isDark: true)
+        #expect(TextContrast.luminance(light) <= TextContrast.luminance(TextContrast.macOS14Surface(.selection, isDark: false)) + 1e-9)
+        #expect(TextContrast.luminance(dark) >= TextContrast.luminance(TextContrast.macOS14Surface(.selection, isDark: true)) - 1e-9)
     }
 }

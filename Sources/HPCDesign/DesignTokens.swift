@@ -160,19 +160,38 @@ public enum AppColor {
             : NSColor.black.withAlphaComponent(TextContrast.lightSecondaryAlpha)
     })
 
-    // Capacity
+    // Capacity. Every meter fill and node map cell is solid and reads at
+    // 3:1 or better on the window and the group surface in both schemes,
+    // pinned to macOS 14's colours (`CapacityContrastTests`): in light mode
+    // the system's cyan and green measure 1.6:1 there, so the light values
+    // are deeper shades of the same hues; dark mode keeps the system's.
+
     /// The allocated share of any capacity meter, GPU and CPU alike.
-    public static let inUse = Color.cyan
+    public static let inUse = solid(light: (0, 110, 158), dark: (90, 200, 245))
     /// A partly used share: a mixed node, a GPU node with a slot still free.
-    public static let partlyInUse = inUse.opacity(Opacity.partial)
+    /// Paler than `inUse` in light mode, dimmer in dark, and still 3:1.
+    public static let partlyInUse = solid(light: (46, 136, 180), dark: (55, 150, 185))
     /// The free share a new job could use.
-    public static let idle = Color.green
+    public static let idle = solid(light: (36, 138, 61), dark: (50, 215, 75))
     /// Idle GPUs on nodes whose CPUs are all taken: idle-looking but
     /// unusable, so grey rather than green.
-    public static let stranded = Color.gray.opacity(Opacity.dimmed)
+    public static let stranded = solid(light: (128, 128, 132), dark: (140, 140, 145))
     /// Capacity that accepts no work: grey, with the hatch where it is a
     /// mark of its own (`HatchMark`, `DiagonalStripes`). Never red.
-    public static let unavailable = Color.gray
+    public static let unavailable = solid(light: (118, 118, 122), dark: (152, 152, 157))
+    /// A meter in the warning tone (a space past its threshold, a job near
+    /// its walltime): the system orange in dark mode, a deeper one in light.
+    public static let warningFill = solid(light: (196, 98, 0), dark: (255, 159, 10))
+    /// A meter in the critical tone (a full space, over quota).
+    public static let criticalFill = solid(light: (206, 40, 36), dark: (255, 69, 58))
+
+    /// An opaque colour with one sRGB value per scheme.
+    public static func solid(light: (Int, Int, Int), dark: (Int, Int, Int)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let (red, green, blue) = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+        })
+    }
     /// A share whose state is not reported.
     public static let unknown = Color.primary.opacity(Opacity.selection)
 
@@ -463,16 +482,53 @@ public enum TextContrast {
     }
 
     /// The fill text is checked against: the selection fill over the
-    /// window background, in the given scheme.
+    /// window background, in the given scheme, on this Mac or on macOS 14,
+    /// whichever is worse for text (the darker in light mode, the lighter
+    /// in dark), so text made legible here is legible there too.
     public static func background(isDark: Bool) -> NSColor {
-        var result = NSColor.white
+        var host = NSColor.white
         NSAppearance(named: isDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             let window = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .white
             let label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
             let selection = label.withAlphaComponent(label.alphaComponent * Opacity.selection)
-            result = composite(selection, over: window)
+            host = composite(selection, over: window)
         }
-        return result
+        let pinned = macOS14Surface(.selection, isDark: isDark)
+        let hostIsWorse = isDark ? luminance(host) > luminance(pinned) : luminance(host) < luminance(pinned)
+        return hostIsWorse ? host : pinned
+    }
+
+    // MARK: macOS 14
+
+    /// macOS 14's window background: the darkest light window and the
+    /// lightest dark one of the systems the app runs on, so the worst case
+    /// for text and fills whatever this Mac draws (later systems have a
+    /// white light window and a darker dark one).
+    public static func macOS14Window(isDark: Bool) -> NSColor {
+        let level: CGFloat = isDark ? 50 : 236
+        return NSColor(srgbRed: level / 255, green: level / 255, blue: level / 255, alpha: 1)
+    }
+
+    /// A surface over macOS 14's window: the window itself, the group fill
+    /// or the selection fill (macOS 14's label colour, black or white at 85
+    /// %, at the role's level).
+    public enum PinnedSurface: CaseIterable, Sendable {
+        case window, group, selection
+    }
+
+    public static func macOS14Surface(_ surface: PinnedSurface, isDark: Bool) -> NSColor {
+        let window = macOS14Window(isDark: isDark)
+        let level: Double
+        switch surface {
+        case .window:
+            return window
+        case .group:
+            level = FillRole.group.level(isDark: isDark, increasedContrast: false)
+        case .selection:
+            level = Opacity.selection * 0.85
+        }
+        let ink = isDark ? NSColor.white : NSColor.black
+        return composite(ink.withAlphaComponent(CGFloat(level)), over: window)
     }
 
     /// `color` as drawn in the given scheme, in sRGB.

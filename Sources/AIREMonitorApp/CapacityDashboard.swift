@@ -608,8 +608,10 @@ struct NodeCellView: View {
                 }
             }
             .overlay {
+                // The unknown cell's dashed outline is its mark: 3:1 or
+                // better on the surface.
                 shape.strokeBorder(
-                    Color.primary.opacity(cell.state == .unknown ? Opacity.partial : Opacity.track),
+                    Color.primary.opacity(cell.state == .unknown ? Opacity.dimmed : Opacity.track),
                     style: StrokeStyle(lineWidth: 1, dash: cell.state == .unknown ? [2, 2] : [])
                 )
             }

@@ -243,3 +243,13 @@ struct UnitWordingTests {
         #expect(JobListFormat.duration(seconds: 3 * 86_400) == "3 days")
     }
 }
+
+@Suite("Job memory in binary units")
+struct JobMemoryUnitTests {
+    @Test("A job's memory reads in GiB and MiB, as storage does")
+    func memory() {
+        #expect(JobUsageFormat.gigabytes(1434) == "1.4 GiB")
+        #expect(JobUsageFormat.gigabytes(512) == "512 MiB")
+        #expect(JobUsageFormat.gigabytes(81_920) == "80.0 GiB")
+    }
+}

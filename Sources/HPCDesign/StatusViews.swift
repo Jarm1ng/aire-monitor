@@ -93,12 +93,24 @@ extension StatusTone {
         }
     }
 
+    /// A meter's fill in this tone: the in-use colour while fine, then the
+    /// warning and critical fills (deeper than the text tones in light
+    /// mode, so the bar reads at 3:1 on its surface).
+    public var meterColor: Color {
+        switch self {
+        case .normal: return AppColor.inUse
+        case .warning: return AppColor.warningFill
+        case .critical: return AppColor.criticalFill
+        case .unavailable: return AppColor.unavailable
+        }
+    }
+
     /// A storage meter's fill (space and files, and the space's history
     /// line): the in-use colour while the space is fine, the warning and
     /// critical tones from their thresholds. Never green: green means idle
     /// on Capacity, so a green "74 % used" bar read backwards.
     public var storageMeterColor: Color {
-        self == .normal ? AppColor.inUse : color
+        meterColor
     }
 }
 

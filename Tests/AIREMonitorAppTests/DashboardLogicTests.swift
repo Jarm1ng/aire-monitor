@@ -262,13 +262,15 @@ struct StorageToneTests {
     @Test("A storage meter is never green: the in-use colour while fine, the tones from their thresholds")
     func meterColour() {
         #expect(StatusTone.normal.storageMeterColor == AppColor.inUse)
-        #expect(StatusTone.warning.storageMeterColor == StatusTone.warning.color)
-        #expect(StatusTone.critical.storageMeterColor == StatusTone.critical.color)
-        #expect(StatusTone.unavailable.storageMeterColor == StatusTone.unavailable.color)
+        // The meter fills of the tones: deeper than the text tones in light
+        // mode, so a bar reads at 3:1 on its surface.
+        #expect(StatusTone.warning.storageMeterColor == AppColor.warningFill)
+        #expect(StatusTone.critical.storageMeterColor == AppColor.criticalFill)
+        #expect(StatusTone.unavailable.storageMeterColor == AppColor.unavailable)
         let healthy = StorageSummary(label: "Scratch", usedPercent: 74)
         #expect(StorageCard.statusColor(for: healthy) == AppColor.inUse)
         #expect(StorageCard.statusColor(for: healthy) != StatusTone.normal.color)
-        #expect(StorageCard.statusColor(for: StorageSummary(label: "Scratch", usedPercent: 85)) == StatusTone.warning.color)
+        #expect(StorageCard.statusColor(for: StorageSummary(label: "Scratch", usedPercent: 85)) == AppColor.warningFill)
     }
 }
 
@@ -438,7 +440,7 @@ struct NodesDashboardLogicTests {
     func idleTint() throws {
         let unknown = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: nil)]).primary)
         #expect(unknown.idleIsUnknown)
-        #expect(unknown.idleTint == AppColor.unavailable)
+        #expect(unknown.idleTint == StatusTone.unavailable.color)
         #expect(unknown.idleFigure == "?")
         #expect(unknown.idleSpokenSummary == "idle H200 GPUs unknown: allocation unknown for 8 of 8")
         let full = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "alloc", allocated: 8)]).primary)
@@ -446,16 +448,16 @@ struct NodesDashboardLogicTests {
         #expect(full.idleFigure == "0")
         #expect(full.idleSpokenSummary == full.idleSummary)
         let free = try #require(GPUFleet(nodes: [h200Node("calder-h200-01", state: "mix", allocated: 2)]).primary)
-        #expect(free.idleTint == AppColor.idle)
+        #expect(free.idleTint == StatusTone.normal.color)
         #expect(free.idleFigure == "6")
         // Some known idle beside unknown ones: the known count stands.
         let partial = try #require(GPUFleet(nodes: [
             h200Node("calder-h200-01", state: "mix", allocated: 2),
             h200Node("calder-h200-02", state: "mix", allocated: nil)
         ]).primary)
-        #expect(!partial.idleIsUnknown && partial.idleFigure == "6" && partial.idleTint == AppColor.idle)
+        #expect(!partial.idleIsUnknown && partial.idleFigure == "6" && partial.idleTint == StatusTone.normal.color)
         let drained = try #require(GPUFleet(nodes: [lovelaceDrained]).primary)
-        #expect(drained.idleTint == AppColor.unavailable)
+        #expect(drained.idleTint == StatusTone.unavailable.color)
     }
 
     /// Node details missing on Calder: 5 available H200 nodes report no
@@ -503,7 +505,7 @@ struct NodesDashboardLogicTests {
     func inUseColour() {
         // A busy GPU pool is not a fault, so its slots and node cells never
         // turn orange or red.
-        #expect(GPUSlotPalette.allocated == AppColor.inUse.opacity(Opacity.solid))
+        #expect(GPUSlotPalette.allocated == AppColor.inUse)
         #expect(NodeCellView.fill(.full) == GPUSlotPalette.allocated)
         #expect(NodeCellView.fill(.full) != StatusTone.warning.color)
         #expect(NodeCellView.fill(.full) != StatusTone.critical.color)
