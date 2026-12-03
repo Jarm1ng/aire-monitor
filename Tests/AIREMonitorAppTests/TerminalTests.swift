@@ -542,3 +542,18 @@ struct TerminalTabLabelTests {
         #expect(!TerminalEmptyState.make(clusterName: "AIRE", phase: .notConnected).line.contains("⌘ Return"))
     }
 }
+
+@Suite("Terminal Commands menu")
+struct TerminalCommandsMenuTests {
+    @Test("Menu items in title case; the tab keeps the title; a command's name stays as typed")
+    func menuTitles() {
+        let items = TerminalQuickCommand.items(for: .aire)
+        let byTitle = Dictionary(uniqueKeysWithValues: items.map { ($0.title, $0.menuTitle) })
+        #expect(byTitle["My jobs"] == "My Jobs")
+        #expect(byTitle["Cluster"] == "Cluster")
+        #expect(byTitle["htop"] == "htop")
+        if let gpu = byTitle["GPU nodes"] {
+            #expect(gpu == "GPU Nodes")
+        }
+    }
+}

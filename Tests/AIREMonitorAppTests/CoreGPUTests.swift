@@ -319,8 +319,8 @@ struct CoreGPUFleetTests {
 // MARK: - Shared pool tone and captions
 
 /// One rule for a pool's idle tone and one caption under its idle figure,
-/// so the overview tile, the cluster header chip, the menu bar row and
-/// Trends can never colour or word the same pool differently.
+/// so the overview's block, the toolbar chip, the menu bar row and
+/// Capacity can never colour or word the same pool differently.
 @Suite("Core · GPU pool tone and captions")
 struct CoreGPUPoolToneTests {
     private func node(

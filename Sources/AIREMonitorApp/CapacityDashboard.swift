@@ -3,9 +3,8 @@ import SwiftUI
 
 // The Capacity page: what each partition can start now, the GPU pools with
 // the idle-GPU history beside them, every node on a map (or as a list) and
-// the nodes that accept no work, with why. It replaces the Nodes and
-// Partitions tabs; the Trends charts sit beside what they describe. The
-// rules live in CapacityModel.swift.
+// the nodes that accept no work, with why. Each chart sits beside what it
+// describes. The rules live in CapacityModel.swift.
 
 struct CapacityDashboard: View {
     let profile: ClusterProfile

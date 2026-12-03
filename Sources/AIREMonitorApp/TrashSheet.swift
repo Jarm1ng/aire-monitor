@@ -35,7 +35,7 @@ struct TrashSheet: View {
             isPresented: $confirmEmpty,
             titleVisibility: .visible
         ) {
-            Button("Empty Permanently", role: .destructive) {
+            Button("Empty permanently", role: .destructive) {
                 trash.empty(runsToEmpty)
             }
             Button("Cancel", role: .cancel) {}
@@ -204,7 +204,7 @@ struct TrashSheet: View {
                 if trash.isMeasuring {
                     Label("Measuring…", systemImage: "scalemass")
                 } else {
-                    Label("Calculate Sizes", systemImage: "scalemass")
+                    Label("Calculate sizes", systemImage: "scalemass")
                 }
             }
             .buttonStyle(.bordered)
@@ -295,7 +295,7 @@ private struct TrashRunCard: View {
                         .controlSize(.small)
                         .help("Open this trash folder in the file browser")
                     if !run.restorableItems.isEmpty {
-                        Button("Restore All") {
+                        Button("Restore all") {
                             onRestore(run.restorableItems)
                         }
                         .controlSize(.small)

@@ -242,7 +242,7 @@ final class FileBrowserModel: ObservableObject {
     /// Identity of the most recent listing REQUEST — what the open folder,
     /// history and selection belong to. Recorded at request time (not on
     /// success) so a navigation started just before the tab appears, such
-    /// as Browse workdir from a job sheet, is never mistaken for stale.
+    /// as Browse workdir from the job inspector, is never mistaken for stale.
     private var browsedIdentity: ConnectionIdentity?
     private var loadGeneration = 0
     private var previewGeneration = 0

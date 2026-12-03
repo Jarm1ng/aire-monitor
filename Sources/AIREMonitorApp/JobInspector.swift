@@ -61,7 +61,7 @@ struct InspectorToggleButton: View {
                 inspector.isPresented.toggle()
             }
         } label: {
-            Label(inspector.isPresented ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+            Label(inspector.isPresented ? "Hide inspector" : "Show inspector", systemImage: "sidebar.trailing")
         }
         .help(inspector.isPresented ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)")
     }

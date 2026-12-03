@@ -420,7 +420,7 @@ struct SignInSheet: View {
             }
             if request.reason == .noJumpHost {
                 // The jump host is configuration, kept in Settings.
-                Button("Open Account Settings…") {
+                Button("Open account settings…") {
                     SettingsTab.account.open(with: openSettings, showingAdvanced: true)
                 }
                 .controlSize(.small)

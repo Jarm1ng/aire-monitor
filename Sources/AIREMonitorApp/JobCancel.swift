@@ -2,9 +2,8 @@ import HPCCore
 import SwiftUI
 
 // Cancelling a job: one confirmation for every place that offers it (the
-// list's context menu, the inspector), worded exactly as the job sheet
-// worded it, and the outcome kept per job so the row and the inspector
-// both show it.
+// list's context menu, the inspector), and the outcome kept per job so the
+// row and the inspector both show it.
 
 /// The outcome of the last cancel of a job, kept until the job leaves the
 /// queue.
@@ -100,8 +99,8 @@ struct JobCancelWording: Equatable, Sendable {
 }
 
 /// Whether a cancel may be sent now. Decided when the confirmation opens and
-/// again when it is confirmed, as the job sheet did: scancel only ever runs
-/// for a job the cluster's current queue still lists.
+/// again when it is confirmed: scancel only ever runs for a job the
+/// cluster's current queue still lists.
 enum JobCancelGate: Equatable, Sendable {
     case send
     /// A cancel of this job is on its way already.
@@ -196,7 +195,7 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// The cancel confirmation `flow` asks for, as the job sheet asked it.
+    /// The cancel confirmation `flow` asks for.
     func jobCancelConfirmation(_ flow: JobCancelFlow) -> some View {
         modifier(JobCancelConfirmation(flow: flow))
     }

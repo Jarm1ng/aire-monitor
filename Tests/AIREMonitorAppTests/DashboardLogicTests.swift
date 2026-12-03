@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import AIREMonitorApp
 
-// Logic behind the per-cluster dashboards (Jobs, Partitions, Nodes,
-// Storage, Trends): every figure here is a number users act on, and each
+// Logic behind the per-cluster pages (Jobs, Capacity, Storage and their
+// charts): every figure here is a number users act on, and each
 // case below is a live situation the audit found mis-shown.
 
 // MARK: - Fixtures

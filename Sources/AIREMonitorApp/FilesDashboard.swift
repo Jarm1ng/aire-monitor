@@ -140,7 +140,7 @@ struct FilesDashboard: View {
                     files.confirmQuotaTrash(pending)
                 }
             }
-            Button("Delete Permanently…", role: .destructive) {
+            Button("Delete permanently…", role: .destructive) {
                 files.cancelQuotaTrash()
                 beginDelete(pending.entries)
             }

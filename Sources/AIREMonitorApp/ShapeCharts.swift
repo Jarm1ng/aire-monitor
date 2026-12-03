@@ -6,9 +6,9 @@ import SwiftUI
 // The app's charts are lines and areas over a time axis. Swift Charts drew
 // them, but the first chart on screen made the process take about 130 MB of
 // graphics memory, a fixed cost whatever it drew (one chart or all of them,
-// areas or lines, gradients or flat colours), held while Trends, Storage or
-// a job's Resource use stayed visible: 277 MB of footprint with Trends open
-// against 107 MB on the Overview (the Phase 3 soak). The same charts drawn
+// areas or lines, gradients or flat colours), held while any chart stayed
+// visible: 277 MB of footprint with the history charts open against 107 MB
+// on the Overview (the Phase 3 soak). The same charts drawn
 // with SwiftUI shapes need none of it. These pieces keep the look the
 // charts had: a monotone curve, the same marks and colours, gridlines with
 // the time below and the values on the trailing side.

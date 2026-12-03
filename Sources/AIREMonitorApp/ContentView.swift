@@ -211,7 +211,7 @@ struct DashboardTabBadge: Equatable {
 }
 
 /// One cluster's tabbed dashboard. All state comes from the session, and
-/// per-tab UI state (selected tab, filters, open job sheet) lives on the
+/// per-tab UI state (selected tab, filters, the inspector's selection) lives on the
 /// session's `ClusterDashboardState`, so switching clusters in the sidebar
 /// and back restores exactly where the user was.
 struct ClusterDashboardView: View {
@@ -231,7 +231,7 @@ struct ClusterDashboardView: View {
 
     @Environment(\.signInFlow) private var signInFlow
     @Environment(\.jobCancelFlow) private var cancelFlow
-    /// Shared by the Jobs queue chart, Trends and Storage, so all chart the
+    /// Shared by the Jobs queue chart, Capacity and Storage, so all chart the
     /// same period.
     @AppStorage(TrendWindow.storageKey) private var trendWindow: TrendWindow = .hour
 
@@ -974,7 +974,7 @@ struct FilesTabActions: View {
             Button {
                 showNewFolderSheet = true
             } label: {
-                Label("New Folder", systemImage: "folder.badge.plus")
+                Label("New folder", systemImage: "folder.badge.plus")
             }
             .disabled(files.currentPath.isEmpty)
             .help("Create a folder in the current \(clusterName) directory")
@@ -1033,7 +1033,7 @@ struct TerminalTabActions: View {
                             prefersDedicatedSession: item.opensDedicatedSession
                         )
                     } label: {
-                        Label(item.title, systemImage: item.systemImage)
+                        Label(item.menuTitle, systemImage: item.systemImage)
                     }
                     .help(item.command)
                 }

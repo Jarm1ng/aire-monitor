@@ -513,7 +513,7 @@ struct JobRowMenu: View {
 }
 
 /// What can be done to a job of one cluster, wired by the page that shows
-/// it. Remote work goes through the session exactly as the job sheet did.
+/// it. Remote work goes through the cluster's session.
 struct JobActions {
     var tailOutput: (Job) -> Void
     var browseWorkDir: (Job) -> Void

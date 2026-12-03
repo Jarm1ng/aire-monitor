@@ -99,7 +99,7 @@ enum SlurmState: Equatable {
     /// Node occupancy is capacity, not health, in the capacity colours of
     /// every meter: idle green, allocated the in-use colour, mixed (partly
     /// allocated) a paler in-use — the same "paler means partly used" ramp
-    /// as the Nodes tab's GPU heatmap. No occupancy state takes a status
+    /// as the node map's cells. No occupancy state takes a status
     /// tone, so orange keeps meaning a warning (a degraded partition, a full
     /// GPU pool, a held job or one that will never start) instead of
     /// matching half of a healthy fleet. An ordinary queued job is not a
@@ -108,7 +108,7 @@ enum SlurmState: Equatable {
         switch self {
         case .unavailable:
             // Grey, like every "accepts no work" figure (GPU meters, the
-            // Nodes tab badge, `AppColor.unavailable`): a drained or down
+            // Capacity's unavailable count, `AppColor.unavailable`): a drained or down
             // node is out of the pool, not an alarm.
             return AppColor.unavailable
         case .failed:

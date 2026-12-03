@@ -150,9 +150,9 @@ struct MinimumWindowLayoutTests {
         #expect(abs(window.frame.height - minimum.height) <= 1, "height \(window.frame.height)")
     }
 
-    @Test("The session bar fits the narrowest sidebar in every state", arguments: PreviewModels.SessionsCardState.allCases)
-    func sessionBar(state: PreviewModels.SessionsCardState) {
-        let model = PreviewModels.sessionsCardModel(state)
+    @Test("The session bar fits the narrowest sidebar in every state", arguments: PreviewModels.SessionBarState.allCases)
+    func sessionBar(state: PreviewModels.SessionBarState) {
+        let model = PreviewModels.sessionBarModel(state)
         let measurement = LayoutHost.measure(
             SessionBar(model: model),
             width: ContentView.sidebarMinimumWidth,
@@ -541,10 +541,10 @@ struct PreviewRenderTests {
     @Test("Render the session bar in every state")
     func renderSessionBarStates() throws {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        for state in PreviewModels.SessionsCardState.allCases {
+        for state in PreviewModels.SessionBarState.allCases {
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 let suffix = appearance == .darkAqua ? "dark" : "light"
-                let model = PreviewModels.sessionsCardModel(state)
+                let model = PreviewModels.sessionBarModel(state)
                 let bar = SessionBar(model: model)
                     .frame(width: ContentView.sidebarIdealWidth)
                     .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
@@ -690,8 +690,8 @@ struct PreviewRenderTests {
                     try shot(model, "banner-\(state.rawValue)")
                 }
 
-                for state in PreviewModels.SessionsCardState.allCases {
-                    let model = PreviewModels.sessionsCardModel(state)
+                for state in PreviewModels.SessionBarState.allCases {
+                    let model = PreviewModels.sessionBarModel(state)
                     model.selection = .cluster(.aire)
                     try shot(model, "session-bar-\(state.rawValue)")
                 }
@@ -741,7 +741,7 @@ struct PreviewRenderTests {
                     }
                 }
             }
-            let settingsModel = PreviewModels.sessionsCardModel(.awayKeychain)
+            let settingsModel = PreviewModels.sessionBarModel(.awayKeychain)
             let tabs: [(String, AnyView)] = [
                 ("account", AnyView(AccountSettings(model: settingsModel))),
                 ("sessions", AnyView(SessionsSettings(model: settingsModel))),
@@ -1222,10 +1222,9 @@ enum PreviewModels {
         return model
     }
 
-    /// The session bar's states for layout checks and renders (the old
-    /// Sessions card's, hence the name): the
+    /// The session bar's states for layout checks and renders: the
     /// automatic sign-in settings, and what the drop rows and notes say.
-    enum SessionsCardState: String, CaseIterable, Sendable {
+    enum SessionBarState: String, CaseIterable, Sendable {
         case off
         case presentDropped
         case awayQuietHours
@@ -1237,7 +1236,7 @@ enum PreviewModels {
         case awayRashBothDropped
     }
 
-    static func sessionsCardModel(_ state: SessionsCardState) -> AppModel {
+    static func sessionBarModel(_ state: SessionBarState) -> AppModel {
         let now = Date()
         let dropped: [ClusterID] = state == .awayRashBothDropped ? [.aire, .calder] : (state == .off ? [] : [.calder])
         let model = fixtureModel { session, snapshot in

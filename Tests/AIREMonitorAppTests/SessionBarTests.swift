@@ -4,7 +4,7 @@ import Testing
 @testable import AIREMonitorApp
 
 /// The session bar's presentation: a pure function from model state, for
-/// every state the old Sessions card showed — plain, dropped, away with
+/// every state it shows — plain, dropped, away with
 /// quiet hours, declined, unanswered, three unanswered, Keychain not ready,
 /// rash with both dropped — and while signing in.
 @Suite("Session bar")
@@ -245,9 +245,9 @@ struct SessionBarPresentationTests {
 @MainActor
 @Suite("Session bar from the model")
 struct SessionBarModelTests {
-    @Test("Every automatic sign-in state", arguments: PreviewModels.SessionsCardState.allCases)
-    func states(state: PreviewModels.SessionsCardState) {
-        let model = PreviewModels.sessionsCardModel(state)
+    @Test("Every automatic sign-in state", arguments: PreviewModels.SessionBarState.allCases)
+    func states(state: PreviewModels.SessionBarState) {
+        let model = PreviewModels.sessionBarModel(state)
         let bar = SessionBarPresentation(model: model, now: model.currentTime)
         #expect(bar.account == "preview-user")
         #expect(bar.route == model.connectionRoute.shortTitle)

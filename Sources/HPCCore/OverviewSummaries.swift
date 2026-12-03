@@ -148,7 +148,7 @@ extension GPUPool {
     }
 
     /// The one status tone of a pool's idle capacity, on every surface
-    /// (overview tile, cluster header chip, menu bar row, Trends): green
+    /// (the overview's block, the toolbar chip, the menu bar row, Capacity): green
     /// (`.normal`) while some GPU can start a job now; orange (`.warning`)
     /// when the pool is known to be full — a busy pool, not a fault, so
     /// never red; grey (`.unavailable`) when nothing can start there

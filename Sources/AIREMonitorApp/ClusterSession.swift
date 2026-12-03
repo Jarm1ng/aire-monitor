@@ -605,8 +605,8 @@ final class ClusterSession: ObservableObject, Identifiable {
     }
 
     #if DEBUG
-    /// Preview hook: shows these job usage figures and trends (the Jobs
-    /// tab's Resource use, the job sheet) without sampling anything.
+    /// Preview hook: shows these job usage figures and trends (the job
+    /// inspector's Resource use) without sampling anything.
     func installPreviewJobUsage(_ usage: [String: JobUsageSummary], history: JobUsageHistory) {
         jobUsage = usage
         jobUsageHistory = history
@@ -885,7 +885,7 @@ final class ClusterSession: ObservableObject, Identifiable {
             case .snapshot, .appState, .collectorArguments:
                 consequence = "the desktop widget and the cached snapshot are not updating"
             case .history:
-                consequence = "Trends history is not being saved"
+                consequence = "chart history is not being saved"
             case .jobState:
                 consequence = "job start/end tracking cannot survive a relaunch"
             }
@@ -1939,7 +1939,7 @@ final class ClusterSession: ObservableObject, Identifiable {
 
         // From the merged snapshot: a refresh that skipped storage carries
         // the last known figures forward instead of a gap (a missing value
-        // breaks the Trends line) or a fake drop to zero.
+        // breaks a chart's line) or a fake drop to zero.
         appendToHistory(TrendPoint(snapshot: nextSnapshot), cache: cache)
         // Still rewritten every refresh: the desktop widget shows this file.
         cacheWriter.saveSnapshot(nextSnapshot, to: cache)

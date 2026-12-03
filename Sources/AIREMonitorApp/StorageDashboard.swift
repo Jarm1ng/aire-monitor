@@ -23,7 +23,7 @@ struct StorageDashboard: View {
     }
 
     var body: some View {
-        // Parsed once per history version, windowed like the Trends tab.
+        // Parsed once per history version, windowed like Capacity's charts.
         let slice = TrendTimeline.cached(for: history).slice(window)
 
         VStack(alignment: .leading, spacing: Spacing.groupLarge) {
