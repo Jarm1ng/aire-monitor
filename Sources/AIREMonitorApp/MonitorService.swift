@@ -767,8 +767,9 @@ struct MonitorService: Sendable {
     /// widget verbatim — the widget would otherwise never collect storage.
     static let skipStorageFlag = "--skip-storage"
     static let jobUsageFlag = "--job-usage"
+    static let schedulingFlag = "--scheduling"
 
-    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool = false, jobUsage: Bool = false) async throws -> ClusterSnapshot {
+    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool = false, jobUsage: Bool = false, scheduling: [SchedulingQuery] = []) async throws -> ClusterSnapshot {
         // Check the script first: the project root is a free-text field, and
         // creating runtime directories under a half-typed path would litter
         // the disk (and turn "missing file" into a confusing mkdir error).
@@ -780,7 +781,7 @@ struct MonitorService: Sendable {
             executable: "/usr/bin/python3",
             arguments: Self.collectorCommand(
                 projectRoot: settings.projectRoot,
-                arguments: Self.collectorArguments(settings: settings, skipStorage: skipStorage, jobUsage: jobUsage)
+                arguments: Self.collectorArguments(settings: settings, skipStorage: skipStorage, jobUsage: jobUsage, scheduling: scheduling)
             ),
             currentDirectory: settings.projectRoot,
             environment: Self.childEnvironment(),
@@ -1128,7 +1129,12 @@ struct MonitorService: Sendable {
     /// widget can run the identical collection when the app is not running.
     /// `skipStorage` is for the app's own runs only; collector.json is
     /// always written from the default (storage collected).
-    static func collectorArguments(settings: ConnectionSettings, skipStorage: Bool = false, jobUsage: Bool = false) -> [String] {
+    static func collectorArguments(
+        settings: ConnectionSettings,
+        skipStorage: Bool = false,
+        jobUsage: Bool = false,
+        scheduling: [SchedulingQuery] = []
+    ) -> [String] {
         var arguments = [
             "--cluster-id", settings.clusterID.rawValue,
             "--cluster-name", settings.clusterName,
@@ -1150,6 +1156,11 @@ struct MonitorService: Sendable {
         // the login node.
         if jobUsage {
             arguments.append(jobUsageFlag)
+        }
+        // Never in collector.json either: the widget's own collections ask
+        // the cluster for nothing beyond the figures and storage.
+        if !scheduling.isEmpty {
+            arguments.append(contentsOf: [schedulingFlag, scheduling.map(\.rawValue).joined(separator: ",")])
         }
         return arguments
     }

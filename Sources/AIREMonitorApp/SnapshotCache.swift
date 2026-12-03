@@ -517,6 +517,8 @@ struct AppPreferences: Codable, Equatable {
     var retryWaitMinutes: Int = PushBudget.defaultRetryWaitMinutes
     /// Sample running jobs' GPU, CPU and memory use on their nodes.
     var sampleJobUsage: Bool = true
+    /// Ask the read-only scheduling queries every 5 minutes.
+    var schedulingDetails: Bool = true
     /// What the menu bar item shows next to its icon.
     var menuBarTitleMode: StatusTitleMode = .runningJobs
     /// Keyed by ClusterID.rawValue.
@@ -538,6 +540,7 @@ struct AppPreferences: Codable, Equatable {
         case quietHours
         case retryWaitMinutes
         case sampleJobUsage
+        case schedulingDetails
         case menuBarTitleMode
         case clusters
         case selection
@@ -560,6 +563,7 @@ struct AppPreferences: Codable, Equatable {
             (try? container.decodeIfPresent(Int.self, forKey: .retryWaitMinutes)) ?? PushBudget.defaultRetryWaitMinutes
         )
         sampleJobUsage = (try? container.decodeIfPresent(Bool.self, forKey: .sampleJobUsage)) ?? true
+        schedulingDetails = (try? container.decodeIfPresent(Bool.self, forKey: .schedulingDetails)) ?? true
         menuBarTitleMode = (try? container.decodeIfPresent(StatusTitleMode.self, forKey: .menuBarTitleMode)) ?? .runningJobs
         clusters = try container.decodeIfPresent([String: ClusterPreference].self, forKey: .clusters) ?? [:]
         selection = try container.decodeIfPresent(String.self, forKey: .selection)

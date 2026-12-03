@@ -24,6 +24,9 @@ protocol ClusterSessionHost: AnyObject {
     /// Sample what running jobs use on their compute nodes (GPU, CPU,
     /// memory) about once a minute.
     var sampleJobUsage: Bool { get }
+    /// Ask the read-only scheduling queries (reservations, finished jobs,
+    /// fair share, priorities) every 5 minutes (`SchedulingSchedule`).
+    var schedulingDetails: Bool { get }
     /// Where job and GPU alerts go; nil disables them.
     var eventNotifier: ClusterEventNotifying? { get }
     /// A cache write kind keeps failing for this session (nil: it recovered).
@@ -36,6 +39,7 @@ protocol ClusterSessionHost: AnyObject {
 }
 
 extension ClusterSessionHost {
+    var schedulingDetails: Bool { false }
     func sessionCancelledQueuedSignIn(_ session: ClusterSession) {}
     func sessionCompletedRefresh(_ session: ClusterSession) {}
 }
@@ -293,6 +297,9 @@ final class ClusterSession: ObservableObject, Identifiable {
     @Published private(set) var jobUsage: [String: JobUsageSummary] = [:]
     /// Recent samples per running job, for the trend in its details.
     @Published private(set) var jobUsageHistory = JobUsageHistory()
+    /// What the scheduling queries last said (reservations, finished jobs,
+    /// fair share, priorities), carried between the passes that ask them.
+    @Published private(set) var scheduling = SchedulingDetails()
     /// True while the background refresh timer is suspended by the user.
     /// Login always clears it; resume triggers an immediate refresh.
     @Published private(set) var isPaused = false {
@@ -465,6 +472,8 @@ final class ClusterSession: ObservableObject, Identifiable {
     static let jobUsageInterval: TimeInterval = 60
     private var lastStorageCollection: Date?
     private var lastStorageMiss: Date?
+    /// When each scheduling query is next asked (`SchedulingSchedule`).
+    private var schedulingSchedule = SchedulingSchedule()
     /// Labels that have had a row with real figures: an optional volume
     /// whose row was cut short ("not-collected") is shown only for these,
     /// so AIRE's absent Flash never appears as an unreadable row.
@@ -1087,6 +1096,7 @@ final class ClusterSession: ObservableObject, Identifiable {
             // left beside this master; no separate adoption is needed.
             adoptedControlPaths.insert(loginSettings.controlPath)
             storageDue = true
+            schedulingSchedule.noteSignIn()
             set(\.lastRefreshFailure, nil)
             set(\.statusMessage, Self.loginSummary(from: result.output, clusterName: displayName))
             set(\.loginProgress, nil)
@@ -1659,6 +1669,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         let requestSettings = settings
         let collectStorage = wantsStorage(for: reason)
         let collectJobUsage = wantsJobUsage(for: reason)
+        let schedulingQueries = wantsScheduling(for: reason)
         if collectJobUsage {
             lastJobUsageRequest = now()
         }
@@ -1672,7 +1683,8 @@ final class ClusterSession: ObservableObject, Identifiable {
                 result = .success(try await backend.collectSnapshot(
                     settings: requestSettings,
                     skipStorage: !collectStorage,
-                    jobUsage: collectJobUsage
+                    jobUsage: collectJobUsage,
+                    scheduling: schedulingQueries
                 ))
             } catch {
                 result = .failure(error)
@@ -1682,9 +1694,55 @@ final class ClusterSession: ObservableObject, Identifiable {
                 reason: reason,
                 settings: requestSettings,
                 requestedStorage: collectStorage,
+                requestedScheduling: schedulingQueries,
                 generation: generation,
                 startedAt: startedAt
             )
+        }
+    }
+
+    /// The scheduling queries this refresh asks (`SchedulingSchedule`):
+    /// none while the setting is off; priorities only while one of the
+    /// user's jobs is queued.
+    private func wantsScheduling(for reason: RefreshReason) -> [SchedulingQuery] {
+        guard host?.schedulingDetails == true else {
+            return []
+        }
+        let hasPendingJobs = snapshot?.jobs.contains { $0.jobState.isPending } == true
+        return schedulingSchedule.queriesDue(now: now(), manual: reason == .manual, hasPendingJobs: hasPendingJobs)
+    }
+
+    /// The setting moved: on asks every query at the next refresh (started
+    /// now); off forgets what they said.
+    func schedulingDetailsChanged(isOn: Bool) {
+        schedulingSchedule = SchedulingSchedule()
+        set(\.scheduling, SchedulingDetails())
+        if isOn {
+            refreshQuietly()
+        }
+    }
+
+    /// Takes what this refresh's scheduling queries said. Quiet by design:
+    /// a query that did not answer only makes its place say so (and is
+    /// asked less often); the log keeps why.
+    private func applyScheduling(from incoming: ClusterSnapshot, asked: [SchedulingQuery]) {
+        guard !asked.isEmpty else {
+            return
+        }
+        let current = now()
+        schedulingSchedule.record(incoming.scheduling, asked: asked, at: current)
+        set(\.scheduling, scheduling.merging(incoming, asked: asked, now: current))
+        guard let statuses = incoming.scheduling else {
+            return
+        }
+        let problems = asked.compactMap { query -> String? in
+            guard let status = statuses[query.rawValue], status.outcome != .ok else {
+                return nil
+            }
+            return "\(query.rawValue) \(status.status)" + (status.note.map { " (\($0))" } ?? "")
+        }
+        if !problems.isEmpty {
+            Log.refresh.info("\(self.id.rawValue, privacy: .public): scheduling details: \(problems.joined(separator: "; "), privacy: .public)")
         }
     }
 
@@ -1766,6 +1824,7 @@ final class ClusterSession: ObservableObject, Identifiable {
         reason: RefreshReason,
         settings requestSettings: ConnectionSettings,
         requestedStorage: Bool,
+        requestedScheduling: [SchedulingQuery],
         generation: Int,
         startedAt: Date
     ) {
@@ -1791,11 +1850,13 @@ final class ClusterSession: ObservableObject, Identifiable {
             case .success:
                 claimStorageRows(for: requestSettings.username)
                 noteStorageAttempt(nextSnapshot, requested: requestedStorage)
+                applyScheduling(from: nextSnapshot, asked: requestedScheduling)
                 handleRefreshSuccess(nextSnapshot, settings: requestSettings)
                 outcome = "ok"
             case .schedulerError(let failedSections, let message):
                 claimStorageRows(for: requestSettings.username)
                 noteStorageAttempt(nextSnapshot, requested: requestedStorage)
+                applyScheduling(from: nextSnapshot, asked: requestedScheduling)
                 handleSchedulerError(nextSnapshot, failedSections: failedSections, message: message, settings: requestSettings, showsErrors: showsErrors)
                 outcome = "slurm error (\(failedSections.sorted().joined(separator: ",")))"
             case .transport(let message):
@@ -1853,6 +1914,9 @@ final class ClusterSession: ObservableObject, Identifiable {
         storageDue = true
         storageLabelsWithFigures = []
         set(\.storageCollectedAt, nil)
+        // Finished jobs, fair share and priorities are this account's too.
+        schedulingSchedule = SchedulingSchedule()
+        set(\.scheduling, SchedulingDetails())
         if let snapshot, snapshot.storage != nil || !snapshot.jobs.isEmpty {
             applySnapshot(Self.withoutAccountData(in: snapshot))
         }

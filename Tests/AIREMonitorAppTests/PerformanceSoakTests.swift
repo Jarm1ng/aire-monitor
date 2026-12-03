@@ -258,7 +258,7 @@ final class SoakBackend: ClusterBackend, @unchecked Sendable {
         lock.withLock { collections }
     }
 
-    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool) async throws -> ClusterSnapshot {
+    func collectSnapshot(settings: ConnectionSettings, skipStorage: Bool, jobUsage: Bool, scheduling: [SchedulingQuery]) async throws -> ClusterSnapshot {
         let (number, content) = lock.withLock { () -> (Int, SoakContent) in
             index += 1
             return (index, mode)

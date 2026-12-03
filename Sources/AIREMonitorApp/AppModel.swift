@@ -187,6 +187,20 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         }
     }
 
+    /// "Scheduling details": every 5 minutes, four read-only Slurm queries
+    /// on each login node (reservations, your finished jobs, fair share,
+    /// your queued jobs' priority; see `SchedulingSchedule`).
+    @Published var schedulingDetails: Bool {
+        didSet {
+            guard schedulingDetails != oldValue else {
+                return
+            }
+            for session in sessions {
+                session.schedulingDetailsChanged(isOn: schedulingDetails)
+            }
+        }
+    }
+
     /// What the menu bar item shows next to its icon ("Show in Menu Bar").
     @Published var menuBarTitleMode: StatusTitleMode
 
@@ -570,6 +584,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         // says (`didSet` does not run in an initializer).
         shareSessions = preferences.shareSessions || (preferences.reconnectAutomatically && preferences.reconnectWhileAway)
         sampleJobUsage = preferences.sampleJobUsage
+        schedulingDetails = preferences.schedulingDetails
         menuBarTitleMode = preferences.menuBarTitleMode
         reconnectAutomatically = preferences.reconnectAutomatically
         reconnectWhileAway = preferences.reconnectWhileAway
@@ -1851,6 +1866,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
         preferences.rememberPassword = rememberPassword
         preferences.shareSessions = shareSessions
         preferences.sampleJobUsage = sampleJobUsage
+        preferences.schedulingDetails = schedulingDetails
         preferences.menuBarTitleMode = menuBarTitleMode
         preferences.reconnectAutomatically = reconnectAutomatically
         preferences.reconnectWhileAway = reconnectWhileAway
@@ -1877,6 +1893,7 @@ final class AppModel: ObservableObject, ClusterSessionHost {
             $rememberPassword.map { _ in () }.eraseToAnyPublisher(),
             $shareSessions.map { _ in () }.eraseToAnyPublisher(),
             $sampleJobUsage.map { _ in () }.eraseToAnyPublisher(),
+            $schedulingDetails.map { _ in () }.eraseToAnyPublisher(),
             $menuBarTitleMode.map { _ in () }.eraseToAnyPublisher(),
             $reconnectAutomatically.map { _ in () }.eraseToAnyPublisher(),
             $reconnectWhileAway.map { _ in () }.eraseToAnyPublisher(),

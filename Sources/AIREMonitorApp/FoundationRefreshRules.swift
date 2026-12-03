@@ -176,9 +176,12 @@ extension ClusterSession {
         )
     }
 
-    /// `snapshot` with its storage replaced, every other field as collected.
+    /// `snapshot` with its storage replaced, every other field as collected
+    /// except the scheduling details, which the session keeps on their own
+    /// (`ClusterSession.scheduling`): a snapshot on screen never carries
+    /// them, so a page comparing snapshots never re-renders for them.
     nonisolated static func withStorage(_ storage: [StorageSummary]?, in snapshot: ClusterSnapshot) -> ClusterSnapshot {
-        guard storage != snapshot.storage else {
+        guard storage != snapshot.storage || snapshot.scheduling != nil else {
             return snapshot
         }
         return ClusterSnapshot(
