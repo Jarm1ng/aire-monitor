@@ -35,17 +35,21 @@ struct TerminalQuickCommand: Identifiable, Equatable {
     }
 
     /// The partition the "GPU nodes" chip lists: the profile's while the
-    /// cluster still has it (or before anything is known), otherwise the
-    /// snapshot's GPU partition with the most GPUs. A scheduler can rename
-    /// its partitions under the app — Calder did on 2026-11-11 — and the
-    /// chip must not keep running `sinfo -p` on a name Slurm now rejects.
+    /// cluster still has it, under its current name or an alias (or before
+    /// anything is known), otherwise the snapshot's GPU partition with the
+    /// most GPUs. A scheduler can rename its partitions under the app —
+    /// Calder did on 2026-11-11, and back again within days — and the chip
+    /// must not keep running `sinfo -p` on a name Slurm now rejects.
     /// nil when the snapshot lists no GPU partition at all.
     static func gpuPartition(for profile: ClusterProfile, partitions: [PartitionSummary]?) -> String? {
         guard let partitions, !partitions.isEmpty else {
             return profile.gpuPartition
         }
-        if let configured = profile.gpuPartition, partitions.contains(where: { $0.partition == configured }) {
-            return configured
+        if let configured = profile.gpuPartition {
+            let names = profile.hint(forPartition: configured)?.names ?? [configured]
+            if let live = names.first(where: { name in partitions.contains { $0.partition == name } }) {
+                return live
+            }
         }
         var gpuCounts: [String: Int] = [:]
         for row in partitions {

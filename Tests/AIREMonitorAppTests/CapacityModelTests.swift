@@ -60,6 +60,43 @@ struct PartitionStartRowTests {
         #expect(cpuRow.idleCores == 100)
     }
 
+    @Test("Calder's rows keep their order and descriptions under today's names and under those of 2026-11-11")
+    func calderOrderUnderBothNameSets() {
+        // sinfo lists partitions alphabetically; the profile's order is H200,
+        // standard CPU, then the AIRE-generation nodes. Before the hints knew
+        // both name sets, today's names fell back to "GPU before CPU, then
+        // by name" and to descriptions built from the data.
+        func partitions(_ names: [String]) -> [PartitionSummary] {
+            [
+                PartitionSummary(partition: names[3], nodeCount: 8, state: "drain", timeLimit: "2-00:00:00"),
+                PartitionSummary(partition: names[2], nodeCount: 1, state: "drain*", gres: "gpu:nvidia_l40:3", timeLimit: "2-00:00:00"),
+                PartitionSummary(partition: names[1], nodeCount: 95, state: "mix", timeLimit: "2-00:00:00", isDefault: true),
+                PartitionSummary(partition: names[0], nodeCount: 7, state: "mix", gres: "gpu:nvidia_h200:8", timeLimit: "2-00:00:00")
+            ]
+        }
+        let today = ["calder-gpu-hopper", "calder-cpu-turin", "aire-gpu-lovelace", "aire-cpu-genoa"]
+        let november = ["gpu_hopper", "cpu_turin", "gpu_lovelace", "cpu_genoa"]
+        let summaries = [
+            "H200 GPU partition", "standard CPU partition",
+            "AIRE-generation L40 nodes on the Calder scheduler", "AIRE-generation CPU nodes on the Calder scheduler"
+        ]
+        for names in [today, november] {
+            let rows = PartitionStartRow.rows(profile: calder, partitions: partitions(names), nodes: [])
+            #expect(rows.map(\.name) == names)
+            #expect(rows.map(\.role) == [.gpu, .cpu, .gpu, .cpu])
+            let summaryByName = names.map { name in
+                PartitionGroup(name: name, rows: partitions(names).filter { $0.partition == name }, profile: calder).summary
+            }
+            #expect(summaryByName == summaries)
+        }
+        // A partition the profile knows under neither name still gets a
+        // description from its data, after the known ones.
+        let unknown = PartitionSummary(partition: "h200-test", nodeCount: 1, state: "idle", gres: "gpu:nvidia_h200:8")
+        let rows = PartitionStartRow.rows(profile: calder, partitions: partitions(today) + [unknown], nodes: [])
+        #expect(rows.map(\.name) == today + ["h200-test"])
+        #expect(PartitionGroup(name: "h200-test", rows: [unknown], profile: calder).hint == nil)
+    }
+
     @Test("A default partition with no usable node is a trap; without node details sinfo's counts stand")
     func defaultTrapAndFallback() {
         let partitions = [

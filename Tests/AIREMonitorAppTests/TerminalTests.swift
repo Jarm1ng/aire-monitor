@@ -181,9 +181,23 @@ struct TerminalQuickCommandTests {
     @Test("The GPU chip keeps the profile's partition while the cluster still has it")
     func gpuChipKeepsProfilePartition() {
         // Before the first snapshot nothing is known: the profile stands.
-        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: nil) == "gpu_hopper")
-        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: []) == "gpu_hopper")
+        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: nil) == "calder-gpu-hopper")
+        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: []) == "calder-gpu-hopper")
         // A bigger GPU partition elsewhere does not displace it.
+        let live = [
+            PartitionSummary(partition: "calder-gpu-hopper", nodeCount: 1, state: "mix", gres: "gpu:nvidia_h200:8"),
+            PartitionSummary(partition: "gpu_big", nodeCount: 9, state: "idle", gres: "gpu:a100:4")
+        ]
+        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: live) == "calder-gpu-hopper")
+        let items = TerminalQuickCommand.items(for: .calder, partitions: live)
+        #expect(items.first { $0.title == "GPU nodes" }?.command == "sinfo -N -p calder-gpu-hopper")
+    }
+
+    @Test("The GPU chip uses the name the cluster has now, when the profile knows it as an alias")
+    func gpuChipUsesLiveAlias() {
+        // Calder between 2026-11-11 and its rename back: the same partition
+        // under its other name. The chip runs sinfo with the name Slurm
+        // accepts, and a bigger GPU partition elsewhere does not displace it.
         let live = [
             PartitionSummary(partition: "gpu_hopper", nodeCount: 1, state: "mix", gres: "gpu:nvidia_h200:8"),
             PartitionSummary(partition: "gpu_big", nodeCount: 9, state: "idle", gres: "gpu:a100:4")
@@ -191,19 +205,22 @@ struct TerminalQuickCommandTests {
         #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: live) == "gpu_hopper")
         let items = TerminalQuickCommand.items(for: .calder, partitions: live)
         #expect(items.first { $0.title == "GPU nodes" }?.command == "sinfo -N -p gpu_hopper")
+        // With both names listed, the current one wins.
+        let both = live + [PartitionSummary(partition: "calder-gpu-hopper", nodeCount: 1, state: "mix", gres: "gpu:nvidia_h200:8")]
+        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: both) == "calder-gpu-hopper")
     }
 
     @Test("After a rename the GPU chip follows the snapshot's biggest GPU partition")
     func gpuChipFollowsRename() {
-        // Calder before 2026-11-11, seen through a profile that already
-        // expects the new names: the chip must not run sinfo -p gpu_hopper.
+        // A third set of names, none of which the profile knows: the chip
+        // must not run sinfo -p on a name Slurm no longer has.
         let renamed = [
-            PartitionSummary(partition: "calder-cpu-turin", nodeCount: 98, state: "idle", isDefault: true),
-            PartitionSummary(partition: "aire-gpu-lovelace", nodeCount: 1, state: "drain*", gres: "gpu:nvidia_l40:3"),
-            PartitionSummary(partition: "calder-gpu-hopper", nodeCount: 4, state: "mix", gres: "gpu:nvidia_h200:8(S:0-1)"),
-            PartitionSummary(partition: "calder-gpu-hopper", nodeCount: 3, state: "idle", gres: "gpu:nvidia_h200:8(S:0-1)")
+            PartitionSummary(partition: "turin", nodeCount: 98, state: "idle", isDefault: true),
+            PartitionSummary(partition: "lovelace", nodeCount: 1, state: "drain*", gres: "gpu:nvidia_l40:3"),
+            PartitionSummary(partition: "hopper", nodeCount: 4, state: "mix", gres: "gpu:nvidia_h200:8(S:0-1)"),
+            PartitionSummary(partition: "hopper", nodeCount: 3, state: "idle", gres: "gpu:nvidia_h200:8(S:0-1)")
         ]
-        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: renamed) == "calder-gpu-hopper")
+        #expect(TerminalQuickCommand.gpuPartition(for: .calder, partitions: renamed) == "hopper")
         // Equal GPU counts: the first name wins, whatever the row order.
         let tie = [
             PartitionSummary(partition: "gpu_b", nodeCount: 2, gres: "gpu:2"),
