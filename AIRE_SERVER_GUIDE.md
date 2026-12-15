@@ -2,7 +2,7 @@
 
 本文档记录 AIRE 服务器的连接方式、Slurm 作业系统、分区资源、常用命令和推荐使用流程，方便后续使用者接手。
 
-信息基于 2026-05-20 的只读检查结果整理。服务器资源状态、模块版本、分区限制和 QOS 策略可能会随管理员调整而变化，使用前建议用本文中的只读命令再确认一次。
+信息基于 2026-05-20 的只读检查结果整理；分区上限、调度配置、优先级和公平份额（fair share）的内容来自 2026-12-05 的只读检查（`scontrol`、`sacctmgr`、`sprio`、`sshare`、`sinfo`、`squeue`，没有提交作业），2026-12-15 复查时没有变化，文中都注明了日期。服务器资源状态、模块版本、分区限制和 QOS 策略可能会随管理员调整而变化，使用前建议用本文中的只读命令再确认一次。
 
 ## 1. 基本概况
 
@@ -188,11 +188,13 @@ scancel <JOBID>
 | 分区 | 用途 | 节点数量 | 单节点 CPU | 单节点内存 | GPU | 最长时间 |
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | `nodes` | 默认 CPU 分区 | 52 | 168 | 约 755 GiB | 无 | 2 天 |
-| `gpu` | GPU 作业 | 28 | 24 | 约 250 GiB | 每节点 3 张 L40S | 2 天 |
+| `gpu` | GPU 作业 | 28 | 24 | 约 251 GiB | 每节点 3 张 L40S | 2 天 |
 | `himem` | 高内存 CPU 作业 | 2 | 168 | 约 2.3 TiB | 无 | 2 天 |
 | `teachingnodes` | 教学分区 | 11 | 168 | 约 755 GiB | 无 | 8 小时 |
 
 默认分区是 `nodes`。GPU 作业必须显式指定 `--partition=gpu` 和 GPU 资源。
+
+2026-12-05 只读检查（2026-12-15 复查未变）：四个分区的名字、节点数和最长时间与上表相同，都是 `State=UP`。各分区没有可用的默认时限（`DefaultTime` 显示为 `00:00:00`），每个作业都要写 `--time`。不写内存时按每核 1024 MB 给（`DefMemPerCPU=1024`），内存和 CPU 核一样是消耗性资源（第 6.5 节），所以内存也要写明。
 
 ### 6.1 CPU 分区 `nodes`
 
@@ -219,6 +221,8 @@ QOS 限制检查结果：
 ```text
 nodeslimits: cpu=1024,mem=4601G
 ```
+
+2026-12-05 只读检查（2026-12-15 复查未变）：这个上限对每个用户、每个作业都生效（最多 1024 核、4601G 内存），带 `DenyOnLimit` 标志。
 
 ### 6.2 GPU 分区 `gpu`
 
@@ -255,6 +259,13 @@ QOS 限制检查结果：
 ```text
 gpulimits: cpu=120,gres/gpu=15
 ```
+
+2026-12-05 只读检查（2026-12-15 复查未变）确认和补充的规则：
+
+- **上限**：`gpulimits` 对每个用户、每个作业都是最多 15 张 GPU、120 个 CPU 核，带 `DenyOnLimit` 标志，按 Slurm 的规则，单个作业超出上限时在提交时就被拒绝。GPU job array 的每个子任务都计入每用户的上限。
+- **至少 1 张 GPU**：`gpulimits` 的 `MinTRES` 是 `gres/gpu=1`，提交到 `gpu` 分区的作业必须申请至少 1 张 GPU；纯 CPU 作业用 `nodes`。
+- **每张 GPU 的份额**：一台节点有 24 核、256656M（约 251 GiB）内存和 3 张卡，摊到每张 GPU 是 8 核、约 84 GiB。CPU 和内存不要超过这个份额：超过份额的作业会让同一节点上其余的 GPU 没法用（核或内存先被占完），自己也只能等有那么多空闲核和内存的节点；低于份额的作业能放进更多节点。在 AIRE 上少申请 CPU 核还少扣公平份额（第 6.5 节）。
+- **节点状态**：这两天 28 台节点里有 2 台 down（在长期的维护预约内）、1 台 drain，能用的 GPU 少于 84 张，以当时的 `sinfo` 为准。
 
 提交 GPU 作业时常见资源写法：
 
@@ -303,6 +314,8 @@ CPUTot=168
 RealMemory=2321256M
 ```
 
+2026-12-05 只读检查（2026-12-15 复查未变）：分区 QOS 是 `himemlimits`，没有设置上限。
+
 使用时显式指定：
 
 ```bash
@@ -331,7 +344,46 @@ teaching_qos:
   MaxSubmitPU=30
 ```
 
-如果不是教学任务，通常不使用这个分区。
+如果不是教学任务，通常不使用这个分区。2026-12-05 只读检查（2026-12-15 复查未变）：这个分区的节点是 `node[042-052]`，只允许 `teaching` 账号（`AllowAccounts=teaching`）；其他三个分区则拒绝 `teaching` 账号（`DenyAccounts=teaching`）。
+
+### 6.5 调度配置和优先级
+
+2026-12-05 只读检查（`scontrol show config`、`scontrol show partition`、`sacctmgr show qos`、`sprio`、`sshare`），2026-12-15 复查未变。
+
+| 配置项 | 值 | 含义 |
+| --- | --- | --- |
+| Slurm 版本、`ClusterName` | `24.05.3`、`aire.lee.alces.network` | AIRE 自己的控制器，和 Calder 是两套独立的调度器 |
+| `SchedulerType` | `sched/backfill` | 启用 backfill（回填）调度 |
+| `SchedulerParameters` | `bf_interval=60,bf_max_job_test=10000,bf_max_job_start=100,bf_window=2880,bf_continue` | backfill 每 60 秒一轮，向前规划 2880 分钟（48 小时，等于分区的最长时限） |
+| `SelectTypeParameters` | `CR_CORE_MEMORY` | CPU 核和内存都是消耗性资源，同一节点可以同时运行多个作业 |
+| `PreemptMode` | `OFF` | 没有抢占 |
+| `AccountingStorageEnforce` | `associations,limits,qos` | 关联、限额和 QOS 上限都强制执行 |
+| `EnforcePartLimits` | `ALL` | 提交时检查分区限制（如 48 小时），超出的作业被拒绝 |
+| `MaxArraySize`、`MaxJobCount` | `10001`、`100000` | job array 最大编号为 10000；整个调度器同时保存的作业总数上限，不是每用户的限额 |
+| `PriorityType` | `priority/multifactor` | 多因素优先级 |
+| `PriorityWeightAge`、`PriorityWeightFairShare`、`PriorityWeightJobSize`、`PriorityWeightQOS` | `500`、`5000`、`10000`、`10000` | 等待时间、公平份额、作业规模和 QOS 四项的权重 |
+| `PriorityWeightPartition`、`PriorityWeightAssoc` | `0` | 分区和关联因素没有权重 |
+| `PriorityMaxAge` | `28-00:00:00` | 等待时间一项 28 天涨满 |
+| `PriorityDecayHalfLife` | `7-00:00:00` | 用量每 7 天衰减一半 |
+| `PriorityFavorSmall`、`PriorityFlags` | `No`、空 | 作业规模一项是作业越大分越高；没有设置标志，公平份额用 Slurm 默认的 Fair Tree 算法 |
+| 分区的共同设置 | `OverSubscribe=NO`、`PriorityTier=1`，没有 `TRESBillingWeights` | 分区之间没有高低之分；没有计费权重，所以作业只按 CPU 核数计费（见下文） |
+| QOS 的优先级 | `normal` 为 0、`funded_qos` 为 100（带 `NoDecay`）、`teaching_qos` 为 200 | 普通账号用的是 `normal`，QOS 一项得 0 分 |
+
+**优先级怎么算。**
+
+```text
+优先级 = 500 × 等待时间 + 5000 × 公平份额 + 10000 × 作业规模 + 10000 × QOS
+```
+
+每一项的系数在 0 到 1 之间。普通账号的 QOS 是 `normal`，QOS 一项得 0 分，起作用的是前三项：
+
+- **等待时间（age）**：28 天从 0 涨到 1，每天约 17.9 分。被挂起（hold）的、有依赖的、设了未来开始时间的作业不涨。
+- **公平份额（fair share，Fair Tree 算法）**：按名次算，是你在所有用户关联中的名次除以关联总数（2026-12-05 AIRE 约 1,900 个，一个名次约值 2.6 分）。近期有用量的人全部排在没有用量的人之后；用量每 7 天衰减一半。
+- **作业规模**：（节点数 ÷ 总节点数 + 核数 ÷ 总核数）÷ 2。单节点作业约 61 到 73 分，多申请几个核只多零点几分。
+
+**公平份额扣什么。** 扣的是“分配到的计费量 × 实际运行时间”，按实际跑了多久算，不是按申请的时限。AIRE 的分区都没有计费权重，作业只按 CPU 核数计费，GPU 和内存不计。也就是说，**在 AIRE 上一个 GPU 作业花多少公平份额，只看它申请了多少个 CPU 核**：同样跑一小时，申请 8 核的 GPU 作业花的是申请 4 核的两倍。GPU 作业只申请用得上的核，花的公平份额就少。CPU 分区同样按核数计，所以在 AIRE 上跑大量 CPU 作业，会拉低自己 GPU 作业的排名。（用作业记录重算出的用量与 `sshare` 的数字相差在 1% 以内。）AIRE 和 Calder 的用量分开记账；Calder 的计费规则不同，见 [CALDER_SERVER_GUIDE.md](CALDER_SERVER_GUIDE.md) 第 7.4 节。
+
+**backfill 和时限。** backfill 为计划内的每个作业预留整台节点，排在后面的作业只有能在某台节点最早一笔预留开始之前结束，才能现在就在那台节点上开始。时限写满 48 小时的作业没法这样插空；开始时间排不进 48 小时规划窗口的作业没有计划开始时间（`squeue --start` 显示 N/A）。怎样据此选时限、排队和管好公平份额，见 [GPU_QUEUE_GUIDE.md](GPU_QUEUE_GUIDE.md)；本文第 18 节和第 19.1 节有简要的建议和自查命令。
 
 ## 7. 模块环境
 
@@ -734,6 +786,8 @@ GPU 作业建议：
 - CPU 数量通常按 dataloader、预处理和 IO 需求设定，例如 4 或 8。
 - 内存不确定时先看历史脚本。当前示例单卡任务申请了 80G。
 - 多卡任务要确认代码真的支持多 GPU，否则申请多卡只会浪费资源。
+- CPU 和内存不要超过每张 GPU 的份额（8 核、约 84 GiB，第 6.2 节）；每用户、每作业最多 15 张 GPU、120 核。
+- AIRE 上 GPU 作业的公平份额只按 CPU 核数扣，GPU 和内存不计：只申请用得上的核，例如用 4 核就不要写 8 核（第 6.5 节）。
 
 CPU 作业建议：
 
@@ -746,6 +800,22 @@ CPU 作业建议：
 - 分区最长时间不代表每个任务都应该申请最长时间。
 - 时间申请越合理，越利于调度器安排。
 - 如果任务会超过 2 天，需要改造为 checkpoint/resume 或拆分任务。
+- 每个作业都要写 `--time`：各分区没有可用的默认时限（2026-12-05 只读检查）。
+- 不要习惯性写满 48 小时。backfill 向前规划 48 小时，并为排在前面的每个作业预留整台节点；时限短的作业只要能在某台节点最早一笔预留开始之前结束，就可以提前在那里开始，写满 48 小时的作业没法这样插空，只能按优先级排到自己。开始时间排不进 48 小时窗口的作业连计划开始时间都没有（`squeue --start` 显示 N/A）。依据见第 6.5 节。
+- 任务长短说不准时加上 `--time-min`：
+
+  ```bash
+  #SBATCH --time=12:00:00
+  #SBATCH --time-min=02:00:00
+  ```
+
+  backfill 按较短的 `--time-min` 找空位，找到后把时限尽量放宽、最多到 `--time`。拿到的时限在作业开始时就定了，之后用户不能加长，所以程序要能随时保存进度。
+
+排队中的作业：
+
+- 想知道作业为什么还在排队，用第 19.1 节的三条只读命令：`squeue --start -u $USER`、`sprio -l -u $USER`、`sshare -l -U`。
+- 要改排队中的作业，用 `scontrol update JobId=<JOBID> TimeLimit=<新时限>` 就地改（用户只能把时限改短），攒下的等待分保留。取消后重新提交、hold 再 release、改分区/QOS/账号都会把等待分清零。
+- 让 GPU 作业少排队的完整方法（时限分档、选集群、按积压任务数排队、管好公平份额）见 [GPU_QUEUE_GUIDE.md](GPU_QUEUE_GUIDE.md)。
 
 ## 19. 常见问题排查
 
@@ -756,16 +826,29 @@ CPU 作业建议：
 ```bash
 squeue -u "$USER" -o "%.18i %.9P %.24j %.2t %.10M %.10l %.6D %R"
 scontrol show job <JOBID>
+squeue --start -u $USER       # 调度器给排队作业排的计划开始时间
+sprio -l -u $USER             # 每个排队作业的优先级由哪几项组成
+sshare -l -U                  # 自己的公平份额系数和衰减后的用量
 ```
+
+后三条也是只读命令，读法（2026-12-05 只读检查，优先级的算法见第 6.5 节）：
+
+- `squeue --start -u $USER`：backfill 已经排过的作业会显示计划开始时间，这只是当时的计划，会随队列变化；显示 N/A 表示开始时间排不进 48 小时的规划窗口，或者 backfill 还没有排到这个作业。
+- `sprio -l -u $USER`：每个排队作业一行，`AGE`、`FAIRSHARE`、`JOBSIZE`、`QOS` 几列是各项加权后的分数，合起来就是 `PRIORITY`；和别人差在哪一列，就是哪一项在决定先后。
+- `sshare -l -U`：只列自己的关联，`RawUsage` 是衰减后的用量，`FairShare` 是 0 到 1 的系数，越高排得越靠前。
 
 常见原因：
 
 - 请求 GPU 太多
 - 请求内存太大
-- 请求时间太长
+- 请求时间太长：写满 48 小时的作业没法被 backfill 插空（第 18 节）
 - QOS 或账号配额限制
 - 分区资源繁忙
 - 节点维护
+- 公平份额被近期的用量拉低：CPU 作业和 GPU 作业多申请的 CPU 核都算在内（第 6.5 节）
+- CPU 或内存超过每张 GPU 的份额，放得下作业的节点变少（第 6.2 节）
+
+处理时注意：要改排队中的作业（例如把时限改短），用 `scontrol update JobId=<JOBID> TimeLimit=<新时限>` 就地改，等待分保留；取消后重新提交、hold 再 release、改分区/QOS/账号都会把等待分清零。时限不要写满 48 小时，长短说不准时用 `--time-min`（第 18 节）。完整的方法见 [GPU_QUEUE_GUIDE.md](GPU_QUEUE_GUIDE.md)。
 
 ### 19.2 Python 找不到本地包
 
@@ -856,6 +939,12 @@ scontrol show partition himem
 scontrol show partition teachingnodes
 
 squeue -u "$USER" -o "%.18i %.9P %.24j %.2t %.10M %.10l %.6D %R"
+
+# 排队和优先级（2026-12-05 增补，读法见第 19.1 节）
+sprio -l -u $USER
+sshare -l -U
+squeue --start -u $USER
+scontrol show config | grep -E "^(Priority|Scheduler)"
 
 module --version
 module avail
