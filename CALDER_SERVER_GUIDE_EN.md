@@ -2,13 +2,13 @@
 
 This document summarizes what the Calder cluster is, how it differs from AIRE, how to connect, where to keep data, how to use Slurm on its partitions, and how to move existing AIRE work across. It is the Calder companion to `AIRE_SERVER_GUIDE_EN.md` and is intended as a handover guide for future users.
 
-Calder opened to researchers on Monday 2026-10-12. Everything marked as observed below comes from read-only checks made from a login node on that day (Europe/London), unless it is dated 2026-11-11: those observations come from the same kind of checks (scheduler configuration, partitions, QoS limits, the module list and the login message), made after Calder's partitions were renamed that day. No compute nodes were requested and no jobs were submitted. The official documentation links were checked on 2026-10-12; the jobs, node types, FAQ, welcome and logging-on pages were re-read on 2026-11-11 and had not caught up with the rename. Service configuration, software, limits and documentation were still being updated at launch and changed again on 2026-11-11, so re-check the current state with the read-only commands in this guide before relying on any number.
+Calder opened to researchers on Monday 2026-10-12. Everything marked as observed below comes from read-only checks made from a login node on that day (Europe/London), unless it is dated 2026-11-11 or 2026-12-05. The 2026-11-11 observations come from the same kind of checks (scheduler configuration, partitions, QoS limits, the module list and the login message), made after Calder's partitions were renamed that day. The 2026-12-05 observations come from a third read-only check (`scontrol`, `sacctmgr`, `sprio`, `sshare`, `sinfo`, `squeue`); every configuration value from it was read again on 2026-12-15 and had not changed. No compute nodes were requested and no jobs were submitted. The official documentation links were checked on 2026-10-12; the jobs, node types, FAQ, welcome and logging-on pages were re-read on 2026-11-11 and had not caught up with the rename. Between 2026-11-11 and 2026-12-05 the cluster changed again: the partition names are the `calder-*`/`aire-*` ones again and the default partition is `calder-cpu-turin` again (section 7); priority now uses fair share, age, job size and QoS; the QoS caps are enforced and are now 16 GPUs and 256 cores per user; memory is a consumed resource; and backfill parameters are set (sections 7.1, 7.3 and 7.4). Service configuration, software, limits and documentation were still being updated at launch and have changed twice since, so re-check the current state with the read-only commands in this guide before relying on any number.
 
 In this document, `<username>`, `<PROJECT_DIR>`, `<JOBID>`, `<project-id>` and `<project_name>` are placeholders. Replace them with your university username, the actual project path, a Slurm job id, your directory's Lustre project id, or a project name.
 
 ## 1. Overview
 
-Calder is a new shared Slurm-managed HPC cluster at the University of Leeds. It runs alongside AIRE rather than replacing it: it has its own login nodes, its own Slurm controller (observed Slurm 24.11.5; AIRE runs 24.05.3), its own scratch and flash filesystems, and its own software tree. Jobs submitted on AIRE do not appear in Calder's `squeue`, and vice versa. Only the university account and the home directory are shared with AIRE. Observed on 2026-11-11, Calder's controller reports the cluster name `aire` and also lists nine drained AIRE-generation nodes; it is still a separate scheduler from AIRE's (section 7.3).
+Calder is a new shared Slurm-managed HPC cluster at the University of Leeds. It runs alongside AIRE rather than replacing it: it has its own login nodes, its own Slurm controller (observed Slurm 24.11.5; AIRE runs 24.05.3), its own scratch and flash filesystems, and its own software tree. Jobs submitted on AIRE do not appear in Calder's `squeue`, and vice versa. Only the university account and the home directory are shared with AIRE. Observed on 2026-11-11 and again on 2026-12-05, Calder's controller reports the cluster name `aire` and also lists nine drained AIRE-generation nodes; it is still a separate scheduler from AIRE's, with its own fair-share accounting (section 7.3).
 
 According to the launch announcement, Calder was procured through an academically led process won by MTI, uses Dell hardware, and is supported by Cambridge Research Computing. Questions and problems still go to Leeds Research Computing, not to the vendors.
 
@@ -17,7 +17,7 @@ As on AIRE, login nodes are for preparation only. Training, evaluation, parallel
 When to choose which cluster:
 
 - Calder suits workloads that need large GPU memory (141 GB per H200), many GPUs per node, or multi-node CPU simulation over InfiniBand.
-- AIRE may remain the better fit for serial or lightly threaded work (Calder's standard CPU partition, `cpu_turin`, allocates at least 8 cores), for jobs that need a dedicated high-memory node (Calder has none), and for projects with a mature, working AIRE environment.
+- AIRE may remain the better fit for serial or lightly threaded work (Calder's standard CPU partition, `calder-cpu-turin`, allocates at least 8 cores), for jobs that need a dedicated high-memory node (Calder has none), and for projects with a mature, working AIRE environment.
 - Decide with a representative job: compare correctness, runtime and resource use, not headline specifications.
 
 Official sources: [launch announcement](https://arc.leeds.ac.uk/knowledge-centre/calder-opens-to-researchers-at-the-university-of-leeds/), [documentation home](https://arcdocs.leeds.ac.uk/calder/welcome.html), [system overview](https://arcdocs.leeds.ac.uk/calder/system/start.html), [architecture](https://arcdocs.leeds.ac.uk/calder/system/hpc_architecture.html).
@@ -29,12 +29,12 @@ Published specifications (official GB/TB units; Linux and Slurm on the cluster r
 | Item | AIRE | Calder |
 | --- | --- | --- |
 | Total CPU-node cores | 9,072 | 12,288 (96 standard nodes, official) |
-| Standard CPU nodes | 52 × 168 cores | 96 × 128 cores official; Slurm lists 95 in `cpu_turin` (observed 2026-11-11) |
+| Standard CPU nodes | 52 × 168 cores | 96 × 128 cores official; Slurm lists 95 in `calder-cpu-turin` (observed 2026-11-11 and 2026-12-05) |
 | Standard node CPUs | 2 × AMD EPYC 9634 | 2 × AMD EPYC 9555 (Turin) |
 | Standard node memory | 768 GB | 768 GB |
 | Dedicated high-memory nodes | 2, about 2.3 TB each | none |
-| GPU nodes | 28 × 3 GPUs | 7 × 8 GPUs official; Slurm lists 6 in `gpu_hopper` (observed 2026-11-11) |
-| GPUs | 84 × NVIDIA L40S | 56 × NVIDIA H200 NVL official; 48 in Slurm (observed 2026-11-11) |
+| GPU nodes | 28 × 3 GPUs | 7 × 8 GPUs official; Slurm listed 6 on 2026-11-11 and lists 7 in `calder-gpu-hopper` on 2026-12-05, one of them drained and one held by a reservation |
+| GPUs | 84 × NVIDIA L40S | 56 × NVIDIA H200 NVL official; 48 in Slurm on 2026-11-11; 56 on 2026-12-05, of which 40 were open to ordinary users that day |
 | Memory per GPU | 48 GB GDDR6 | 141 GB HBM3e (4.8 TB/s per the FAQ) |
 | GPU node CPUs | EPYC 9254, 24 cores | 2 × EPYC 9555, 128 cores |
 | GPU node memory | 256 GB | 1.5 TB |
@@ -50,7 +50,7 @@ Notes:
 - An H200 has about 2.94 times the memory of an L40S. That is not a speed ratio: real speed depends on the model, precision, kernels, data loading, storage and communication.
 - 141 GB is per-GPU memory; 1.5 TB is the GPU node's system memory. GPU memory across cards is not one pool that any program can use.
 - "NVLink 4-way bridges" does not mean all eight GPUs in a node are fully interconnected. Multi-GPU topology and performance were not measured.
-- The published counts describe the machine; Slurm lists fewer nodes (section 7). Observed on 2026-11-11, Calder's scheduler also lists eight AIRE-generation Genoa CPU nodes (`cpu_genoa`) and one AIRE-generation node with three L40 GPUs (`gpu_lovelace`), all drained. They are not part of Calder's published hardware and are not counted in this table.
+- The published counts describe the machine; Slurm does not always list the same number (on 2026-12-05 the GPU node count matched again and the CPU partition was still one node short), and a listed node may be drained or reserved (section 7). Calder's scheduler also lists eight AIRE-generation Genoa CPU nodes (`aire-cpu-genoa`) and one AIRE-generation node with three L40 GPUs (`aire-gpu-lovelace`), all drained on 2026-11-11 (when the partitions were called `cpu_genoa` and `gpu_lovelace`), on 2026-12-05 and on 2026-12-15. They are not part of Calder's published hardware and are not counted in this table.
 
 Sources: [node types](https://arcdocs.leeds.ac.uk/calder/system/node_types.html), [comparison FAQ](https://arcdocs.leeds.ac.uk/calder/getting_started/faq.html).
 
@@ -360,53 +360,55 @@ Share through the appropriate group or ACLs (`ls -l`, `getfacl`), never with `ch
 
 ## 7. Slurm Partitions
 
-> **Warning (observed 2026-11-11):** the default partition is now `cpu_genoa`, and all eight of its nodes are drained. A job submitted without `--partition` lands there and waits indefinitely. Always name the partition: `--partition=cpu_turin` for CPU jobs, `--partition=gpu_hopper` for H200 GPU jobs. The CPU examples on the official jobs page omit `--partition`, so add it when you copy them.
+> **Warning (observed 2026-12-05, unchanged on 2026-12-15):** the default partition is `calder-cpu-turin` again. The trap of 2026-11-11, when the default was `cpu_genoa` with all eight nodes drained and a job without `--partition` waited indefinitely, no longer applies. Still name the partition in every script: the default has changed twice, and a job without `--partition` only reaches the default CPU partition, so a GPU job must name the GPU partition. Use `--partition=calder-cpu-turin` for CPU jobs and `--partition=calder-gpu-hopper` for H200 GPU jobs. Scripts written for the 2026-11-11 names (`cpu_turin`, `gpu_hopper`) now fail with an "invalid partition" error and must go back to the current names.
 
-Partition information observed on 2026-11-11:
+Partition information observed on 2026-12-05 (unchanged on 2026-12-15):
 
 | Partition | Purpose | Nodes | CPUs per node | Memory per node | GPU | Max time |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| `cpu_turin` | Standard CPU partition | 95 | 128 | 733895M (about 717 GiB) | none | 2 days |
-| `gpu_hopper` | H200 GPU jobs | 6 | 128 | 1469330M (about 1.4 TiB) | 8 H200 per node | 2 days |
-| `cpu_genoa` | AIRE-generation Genoa CPU nodes; the **default**, all drained | 8 | 168 | 734374M (about 717 GiB) | none | 2 days |
-| `gpu_lovelace` | AIRE-generation L40 node; drained | 1 | 24 | 244016M (about 238 GiB) | 3 L40 | 2 days |
+| `calder-cpu-turin` | Standard CPU partition; the **default** | 95 | 128 | 733895M (about 717 GiB) | none | 2 days |
+| `calder-gpu-hopper` | H200 GPU jobs, at most 2 nodes per job | 7 | 128 | 1469330M (about 1.4 TiB) | 8 H200 per node, 56 in all | 2 days |
+| `aire-cpu-genoa` | AIRE-generation Genoa CPU nodes; all drained | 8 | 168 | 734374M (about 717 GiB; value of 2026-11-11) | none | 2 days |
+| `aire-gpu-lovelace` | AIRE-generation L40 node; drained | 1 | 24 | 244016M (about 238 GiB; value of 2026-11-11) | 3 L40 | 2 days |
 
-All four partitions have `MaxTime=2-00:00:00` (48 hours); work that needs longer must checkpoint and resume, or be split into smaller jobs. GPU jobs must name `gpu_hopper` and request GPUs explicitly with `--gres=gpu:nvidia_h200:N` (unchanged by the rename; the L40 node takes `gpu:nvidia_l40:N`). `cpu_genoa` (`node[056-063]`) and `gpu_lovelace` (`gpu028`) hold AIRE-generation nodes that now appear on Calder's scheduler; while every node in them is drained, jobs sent there do not start.
+All four partitions have `MaxTime=2-00:00:00` (48 hours); work that needs longer must checkpoint and resume, or be split into smaller jobs. GPU jobs must name `calder-gpu-hopper` and request GPUs explicitly with `--gres=gpu:nvidia_h200:N` (unchanged by the renames; the L40 node takes `gpu:nvidia_l40:N`). `aire-cpu-genoa` (`node[056-063]`) and `aire-gpu-lovelace` (`gpu028`) hold AIRE-generation nodes that appear on Calder's scheduler. Every node in them was drained on 2026-11-11, 2026-12-05 and 2026-12-15, and one Genoa node is inside a maintenance reservation; while that lasts, jobs sent there do not start.
 
-Node lists observed on 2026-11-11, compared with the published hardware (section 2):
+Node lists observed on 2026-12-05 (the same on 2026-12-15), compared with the published hardware (section 2):
 
-- `cpu_turin`: `calder-cpu[001-090,092-096]`, 95 nodes. 96 are published; `calder-cpu091` is not listed.
-- `gpu_hopper`: `calder-h200-[01-03,05-07]`, 6 nodes, each with `Gres=gpu:nvidia_h200:8`, so 48 H200s in Slurm. 7 nodes and 56 H200s are published; `calder-h200-04` is no longer listed.
+- `calder-cpu-turin`: `calder-cpu[001-090,092-096]`, 95 nodes. 96 are published; `calder-cpu091` is still not listed. Node states move quickly: on 2026-12-15 about a third of these nodes were drained or draining, so check `sinfo` at the time.
+- `calder-gpu-hopper`: `calder-h200-[01-07]`, 7 nodes, each with `Gres=gpu:nvidia_h200:8`, so 56 H200s in Slurm, as published. (On 2026-11-11 only `calder-h200-[01-03,05-07]` were listed: 6 nodes and 48 H200s, without `calder-h200-04`.) `calder-h200-04` was drained on both days, and one whole node is held by a reservation for particular users until 2026-12-31. A node inside such a reservation is closed to everyone else, so 5 nodes and 40 H200s were open to ordinary users on those days.
 
-Node counts are configured totals, including nodes that are drained or busy. Memory figures are Slurm's registered values, not measured physical memory; on 2026-11-11 they were lower than on 2026-10-12, so size whole-node `--mem` requests from the current `sinfo` output, not from older notes.
+Node counts are configured totals, including nodes that are drained, reserved or busy. Memory figures are Slurm's registered values, not measured physical memory; on 2026-11-11 they were lower than on 2026-10-12, so size whole-node `--mem` requests from the current `sinfo` output, not from older notes.
 
-Calder's partitions were renamed on 2026-11-11, between 12:30 and 15:45 UTC. Scripts that use the old names, including the GPU examples on the official jobs page, now fail with an "invalid partition" error. List the current names with `sinfo -s` (the default is marked `*`) and update the scripts:
+Calder's partitions have been renamed twice. On 2026-11-11, between 12:30 and 15:45 UTC, the original names gave way to shorter ones. The original names were back by 2026-11-19 at the latest (job records carry the `calder-*` names from that date), and they are the names observed on 2026-12-05 and 2026-12-15. A script that uses a name the scheduler does not have fails with an "invalid partition" error; today that means scripts written for the 2026-11-11 names. The GPU examples on the official jobs page use `calder-gpu-hopper`, which is correct again. List the current names with `sinfo -s` (the default is marked `*`) and update the scripts:
 
-| Until 2026-11-11 | Since 2026-11-11 |
+| Current name (the original one: until 2026-11-11, and again since) | Name from 2026-11-11, gone by 2026-11-19 at the latest |
 | --- | --- |
-| `calder-cpu-turin` (then the default) | `cpu_turin` |
+| `calder-cpu-turin` (the default) | `cpu_turin` |
 | `calder-gpu-hopper` | `gpu_hopper` |
-| `aire-cpu-genoa` | `cpu_genoa` (now the default) |
+| `aire-cpu-genoa` | `cpu_genoa` (the default while those names lasted) |
 | `aire-gpu-lovelace` | `gpu_lovelace` |
 
 The AIRE partition names (`nodes`, `gpu`, `himem`, `teachingnodes`) do not exist on Calder.
 
 ### 7.1 Resource Rules
 
-From the official [jobs page](https://arcdocs.leeds.ac.uk/calder/usage/jobs.html) (re-read 2026-11-11) and the partition and QoS settings observed on 2026-11-11 (section 7.3); none of it has been verified with test jobs:
+From the official [jobs page](https://arcdocs.leeds.ac.uk/calder/usage/jobs.html) (re-read 2026-11-11) and the partition and QoS settings observed on 2026-12-05 and unchanged on 2026-12-15 (section 7.3); none of it has been verified with test jobs:
 
-- The standard CPU partition (`cpu_turin`) allocates a minimum of 8 cores per job, even for a serial program.
-- GPU limits: the jobs page says at most 16 GPUs per job and per user at any one time, across at most 2 nodes; the `gpulimits` QoS on `gpu_hopper` says at most 15 GPUs and 120 CPU cores per user and per job. The two sources disagree, and with `AccountingStorageEnforce=none` it is not clear that Slurm enforces the QoS on Calder. Keep your running GPU jobs at or below 15 GPUs and 120 CPU cores in total, which satisfies both.
-- A `gpu_hopper` job that does not specify CPUs and memory gets 16 cores and 193333M (about 189 GiB) of system memory per GPU (`DefCpuPerGPU=16`, `DefMemPerGPU=193333`). At these defaults a job with 8 or more GPUs asks for more than 120 cores, and a job that takes all 8 GPUs of a node asks for more memory than the node registers (1469330M), so such jobs should set `--cpus-per-gpu` and `--mem` or `--mem-per-gpu` themselves (section 9.3).
-- The `gpulimits` QoS also requires at least one GPU per job, so do not send CPU-only work to `gpu_hopper`.
-- Always set `--time` explicitly: the jobs page says users must, and no partition sets a default (`DefaultTime=NONE`). 48 hours is the maximum.
+- The standard CPU partition (`calder-cpu-turin`) allocates a minimum of 8 cores per job, even for a serial program.
+- GPU limits: the `gpulimits` QoS on `calder-gpu-hopper` allows at most 16 GPUs and 256 CPU cores per user and per job, and the partition has `MaxNodes=2`. That matches the jobs page, which says at most 16 GPUs per job and per user at any one time, across at most 2 nodes. With `AccountingStorageEnforce=associations,qos` the QoS limits are now enforced. (On 2026-11-11 the QoS said 15 GPUs and 120 cores, the setting was `none` and the partition had no node limit.) The 256 cores count GPU-partition jobs only; `calder-cpu-turin` has its own partition QoS, `nodeslimits`, with at most 1024 cores and 5700G of memory per user and per job. Each task of a GPU job array counts towards the limit. `gpulimits` has no `DenyOnLimit` flag, so by Slurm's rules a job over the limit is not necessarily rejected at submission: it may be accepted and then stay pending.
+- Defaults: a `calder-gpu-hopper` job that does not specify CPUs gets 16 cores per GPU (`DefCpuPerGPU=16`); one that does not specify memory gets 11479 MB per core (`DefMemPerCPU=11479`), so the 16 default cores bring about 179 GiB of system memory. (On 2026-11-11 the memory default was per GPU: `DefMemPerGPU=193333`, about 189 GiB.) 8 GPUs × 16 cores = 128 cores, exactly one node's cores and within the 256-core limit, and the default memory for 128 cores fits the 1469330M the node registers. What this guide said before, that 8 GPUs at the defaults exceed 120 cores and that a full node needs its own memory line, no longer applies.
+- Memory is a consumed resource, so always state it: with `SelectTypeParameters=CR_CORE_MEMORY` (`CR_CORE` on 2026-11-11) the memory a job asks for is taken from the node like its cores and cannot be given to another job. Put `--mem`, `--mem-per-cpu` or `--mem-per-gpu` in every job, sized to what the job needs.
+- Proportional share per GPU: a `calder-gpu-hopper` node has 128 cores, about 1,435 GiB of memory and 8 GPUs, so one GPU's share is 16 cores and about 179 GiB. Stay within it: a job that takes more leaves the node's other GPUs unusable (the cores or the memory run out first) and can itself start only where that much is free, while a job that asks for less fits on more nodes.
+- The `gpulimits` QoS also requires at least one GPU per job, so do not send CPU-only work to `calder-gpu-hopper`.
+- Always set `--time` explicitly: the jobs page says users must, and no partition sets a default (`DefaultTime=NONE` on 2026-11-11 and 2026-12-05). 48 hours is the maximum, but do not ask for all of it out of habit; section 7.4 says why.
 
 ### 7.2 Key Options
 
 | Option | Meaning |
 | --- | --- |
-| `--partition=cpu_turin` | Standard CPU partition (not the default; always name it) |
-| `--partition=gpu_hopper` | H200 GPU partition |
+| `--partition=calder-cpu-turin` | Standard CPU partition (the default again, observed 2026-12-05; still always name it) |
+| `--partition=calder-gpu-hopper` | H200 GPU partition |
 | `--gres=gpu:nvidia_h200:N` | N H200s **per node**, not per job |
 | `--nodes` | Number of nodes |
 | `--ntasks` / `--ntasks-per-node` | Number of processes (MPI ranks) |
@@ -425,52 +427,96 @@ Requesting more CPUs or GPUs does not make a program parallel. OpenMP needs thre
 
 ### 7.3 Scheduler Configuration (Observed)
 
-Observed on 2026-11-11 with `scontrol show config`:
+Observed on 2026-12-05 with `scontrol show config` (unchanged on 2026-12-15); a note in brackets gives the 2026-11-11 value where it has changed since:
 
 ```text
 ClusterName=aire           (still Calder's own controller; see below)
-SlurmctldHost[0]=infra1
 SLURM_VERSION=24.11.5
+SchedulerType=sched/backfill
+SchedulerParameters=bf_interval=60,bf_max_job_test=10000,bf_max_job_start=100,bf_window=2880,bf_continue
+                           (was (null); a backfill pass every 60 s, planning 2880 min = 48 h ahead)
 PriorityType=priority/multifactor
-SelectTypeParameters=CR_CORE
+PriorityWeightAge=500      (was 0)
+PriorityWeightFairShare=5000   (was 0)
+PriorityWeightJobSize=10000    (was 0)
+PriorityWeightQOS=10000    (was 0)
+PriorityWeightPartition=0  (was 1000, the only weight then)
+PriorityWeightAssoc=0
+PriorityDecayHalfLife=7-00:00:00
+PriorityMaxAge=28-00:00:00 (was 7-00:00:00)
+PriorityFavorSmall=No      (not recorded on 2026-11-11)
+PriorityFlags=             (empty, so fair share uses Fair Tree; not recorded on 2026-11-11)
+SelectTypeParameters=CR_CORE_MEMORY   (was CR_CORE: memory is now consumed too)
+AccountingStorageEnforce=associations,qos   (was none: the QoS caps are enforced now)
+EnforcePartLimits=ANY
+PreemptType=preempt/partition_prio    (cluster-wide value not recorded on 2026-11-11)
+PreemptMode=GANG,SUSPEND   (nothing is preempted in practice; see below)
+MaxArraySize=10001         (highest array index is 10000)
+MaxJobCount=100000
+
+Observed on 2026-11-11 and not re-read since:
+SlurmctldHost[0]=infra1
 ProctrackType=proctrack/cgroup
 TaskPlugin=task/cgroup,task/affinity
 PrologFlags=Alloc,Contain,X11
-EnforcePartLimits=ANY
-MaxArraySize=10001         (highest array index is 10000)
-MaxJobCount=100000
 JobSubmitPlugins=lua       (may enforce extra rules; not inspected)
-AccountingStorageEnforce=none
 AccountingStorageTRES=...  (includes gres/gpu, gres/gpumem, gres/gpuutil)
-SchedulerType=sched/backfill
-SchedulerParameters=(null)
-PriorityWeightPartition=1000
-PriorityWeightFairShare=0  (also 0: Age, Assoc, JobSize, QOS)
-PriorityDecayHalfLife=7-00:00:00
-PriorityMaxAge=7-00:00:00
 ```
 
-The scheduler and priority settings are the same as on 2026-10-12.
+On 2026-11-11 the scheduler and priority settings were still the same as on 2026-10-12. The priority weights, `PriorityMaxAge`, `SchedulerParameters`, `SelectTypeParameters` and `AccountingStorageEnforce` have all changed since. Job records suggest the priority switch came around 2026-11-24 or 25: jobs before that carry a flat priority of 1000. `PreemptType=preempt/partition_prio` with `PreemptMode=GANG,SUSPEND` would let a partition of a higher tier suspend jobs, but every partition has `PriorityTier=1` and `OverSubscribe=NO`, so nothing is preempted or time-sliced in practice.
 
-Partition settings observed on 2026-11-11 with `scontrol show partition`. Every partition has `MaxTime=2-00:00:00`, `DefaultTime=NONE`, `MaxNodes=UNLIMITED`, `PreemptMode=GANG,SUSPEND`, `OverSubscribe=NO` and `State=UP`, and is built from a node set (`NodeSets=nodegroup_*`); the node features are `nodegroup_cpu_turin`, `nodegroup_gpu_hopper`, `nodegroup_cpu_genoa` and `nodegroup_gpu_lovelace`. Beyond that:
+Partition settings observed on 2026-12-05 with `scontrol show partition` (unchanged on 2026-12-15). Every partition has `MaxTime=2-00:00:00`, `DefaultTime=NONE`, `PriorityTier=1`, `OverSubscribe=NO`, `State=UP` and `DenyAccounts=teaching`. Beyond that:
 
-- `cpu_turin`: `QoS=N/A`, `AllowAccounts=ALL`, `JobDefaults=(null)`.
-- `gpu_hopper`: `QoS=gpulimits`, `DenyAccounts=teaching`, `JobDefaults=DefCpuPerGPU=16,DefMemPerGPU=193333` (16 cores and about 189 GiB per GPU).
-- `gpu_lovelace`: `QoS=gpulimits`, `DenyAccounts=teaching`, `JobDefaults=DefCpuPerGPU=8,DefMemPerGPU=85619`.
-- `cpu_genoa`: `Default=YES`, `QoS=nodeslimits`, `DenyAccounts=teaching`.
+- `calder-cpu-turin`: `Default=YES`, `QoS=nodeslimits`, `DefMemPerCPU=5700` (MB).
+- `calder-gpu-hopper`: `QoS=gpulimits`, `MaxNodes=2`, `DefCpuPerGPU=16` and `DefMemPerCPU=11479` (MB; so 16 cores and about 179 GiB per GPU), `TRESBillingWeights=CPU=0.0,Mem=0.0,GRES/gpu=16.0`.
+- `aire-gpu-lovelace`: `QoS=gpulimits`, `JobDefaults=DefCpuPerGPU=8,DefMemPerGPU=85619` (about 84 GiB per GPU).
+- `aire-cpu-genoa`: `QoS=nodeslimits`, `DefMemPerCPU=4300` (MB).
 
-QoS limits observed on 2026-11-11 with `sacctmgr show qos`:
+What differed on 2026-11-11: the partitions were called `cpu_turin`, `gpu_hopper`, `gpu_lovelace` and `cpu_genoa`, and `cpu_genoa` had `Default=YES` (the partition itself was `UP`, so a job without `--partition` was accepted there and then could not start on its drained nodes). `cpu_turin` had no partition QoS (`QoS=N/A`), `AllowAccounts=ALL` and `JobDefaults=(null)`. `gpu_hopper` had `JobDefaults=DefCpuPerGPU=16,DefMemPerGPU=193333` (about 189 GiB per GPU). All four had `MaxNodes=UNLIMITED` and `PreemptMode=GANG,SUSPEND`. On 2026-11-11 every partition was built from a node set (`NodeSets=nodegroup_*`), with the node features `nodegroup_cpu_turin`, `nodegroup_gpu_hopper`, `nodegroup_cpu_genoa` and `nodegroup_gpu_lovelace`; this was not re-checked on 2026-12-05.
 
-- `gpulimits` (the partition QoS of `gpu_hopper` and `gpu_lovelace`): `MaxTRESPerUser` and `MaxTRES` (per job) both `cpu=120,gres/gpu=15`; `MinTRES` `gres/gpu=1`.
-- `nodeslimits` (`cpu_genoa`): `MaxTRESPerUser` and `MaxTRES` both `cpu=1024,mem=4601G`.
-- `teaching_qos`: `cpu=8` per user and per job, `MaxWall` 08:00:00, `MaxJobsPerUser` 15, `MaxSubmitPerUser` 30.
-- `normal`, `himemlimits`, `funded_qos`: no limits set.
+QoS limits observed on 2026-12-05 with `sacctmgr show qos` (unchanged on 2026-12-15):
 
-With `AccountingStorageEnforce=none`, it is not clear that Slurm enforces these QoS limits on Calder (AIRE's controller has `associations,limits,qos`). Plan as if they apply (section 7.1). A QoS without limits does not mean nothing limits your jobs: partition settings and the submit plugin still apply.
+- `gpulimits` (the partition QoS of `calder-gpu-hopper` and `aire-gpu-lovelace`): `MaxTRESPerUser` and `MaxTRES` (per job) both `cpu=256,gres/gpu=16`; `MinTRES` `gres/gpu=1`; no `DenyOnLimit` flag. On 2026-11-11 the limits were `cpu=120,gres/gpu=15`.
+- `nodeslimits` (`calder-cpu-turin` and `aire-cpu-genoa`): `MaxTRESPerUser` and `MaxTRES` both `cpu=1024,mem=5700G`, with `DenyOnLimit`. On 2026-11-11 it was `cpu=1024,mem=4601G`.
+- Every QoS on Calder has priority 0 (`normal`, `gpulimits`, `nodeslimits`, `himemlimits`, `teaching_qos`, `funded_qos`).
+- `teaching_qos`: `cpu=8` per user and per job, `MaxWall` 08:00:00, `MaxJobsPerUser` 15, `MaxSubmitPerUser` 30 (observed 2026-11-11; not re-checked item by item on 2026-12-05).
+- `normal`, `himemlimits`, `funded_qos`: no limits set (observed 2026-11-11; not re-checked item by item on 2026-12-05).
 
-The official [job priority](https://arcdocs.leeds.ac.uk/calder/usage/job_priority.html) page describes fair-share scheduling, while the observed fair-share weight was zero (2026-10-12 and 2026-11-11). Treat the documentation as the intended policy and the configuration as a snapshot; neither is a guarantee of current behaviour.
+With `AccountingStorageEnforce=associations,qos`, Slurm now enforces these QoS limits on Calder (on 2026-11-11 the setting was `none` and enforcement was unclear; AIRE's controller has `associations,limits,qos`). A QoS without limits does not mean nothing limits your jobs: partition settings and the submit plugin still apply.
 
-Observed on 2026-11-11, Calder's controller reports `ClusterName=aire` (controller `infra1`), and `sacctmgr show assoc` lists cluster `aire`, account `default` and QoS `normal`; the association query already showed `aire` on 2026-10-12. AIRE's own controller still reports `ClusterName=aire.lee.alces.network` (controller `infra01`, Slurm 24.05.3). They remain two separate schedulers: each needs its own SSH session, and `sinfo` on one does not show the other. The new name and the AIRE-generation nodes in `cpu_genoa` and `gpu_lovelace` fit the announced "Aire 2.0" upgrade, but nothing official says so; treat that as an observation, not a fact. None of this means you are logged in to AIRE: `hostname` (`calder-login-*`) and the partition names confirm where you are.
+The official [job priority](https://arcdocs.leeds.ac.uk/calder/usage/job_priority.html) page describes fair-share scheduling. The observed fair-share weight was zero on 2026-10-12 and 2026-11-11 and is 5000 on 2026-12-05, so the configuration now agrees with the page (section 7.4). Treat the documentation as the intended policy and the configuration as a snapshot; neither is a guarantee of current behaviour, and `sprio` and `sshare` show the state of the moment.
+
+Observed on 2026-11-11, Calder's controller reports `ClusterName=aire` (controller `infra1`), and `sacctmgr show assoc` lists cluster `aire`, account `default` and QoS `normal`; the association query already showed `aire` on 2026-10-12, and the cluster name was still `aire` on 2026-12-05. AIRE's own controller still reports `ClusterName=aire.lee.alces.network` (controller `infra01`, Slurm 24.05.3). They remain two separate schedulers: each needs its own SSH session, `sinfo` on one does not show the other, and each accounts fair-share usage on its own. The name and the AIRE-generation nodes in `aire-cpu-genoa` and `aire-gpu-lovelace` fit the announced "Aire 2.0" upgrade, but nothing official says so; treat that as an observation, not a fact. None of this means you are logged in to AIRE: `hostname` (`calder-login-*`) and the partition names confirm where you are.
+
+### 7.4 How Priority Is Computed and What Fair Share Is Charged
+
+Observed on 2026-12-05 (unchanged on 2026-12-15) with `scontrol show config`, `sprio` and `sshare`. AIRE has the same weights and method, but the two clusters account usage separately.
+
+```text
+priority = 500 × age + 5000 × fair share + 10000 × job size + 10000 × QoS
+```
+
+Each factor runs from 0 to 1. Every QoS on Calder has priority 0, so the QoS term gives 0 and three terms remain:
+
+- **Age:** rises from 0 to 1 over 28 days, about 17.9 points a day. A held job, a dependent job and a job with a future begin time do not gain it.
+- **Fair share (Fair Tree):** it goes by rank: your rank among all user associations divided by their number (about 1,400 on Calder on 2026-12-05, so one rank is worth about 3.5 points). Everyone with recent usage ranks below everyone without. Usage halves every 7 days.
+- **Job size:** (nodes ÷ total nodes + cores ÷ total cores) ÷ 2. A one-node job gets about 43 to 67 points, and extra cores add fractions of a point.
+
+Fair share is charged for allocated billing × time actually run, not for the time limit asked for. `calder-gpu-hopper` charges 16 per GPU and nothing for cores or memory (`TRESBillingWeights=CPU=0.0,Mem=0.0,GRES/gpu=16.0`); the other partitions charge by cores. So one H200-hour costs as much fair share as 16 core-hours on `calder-cpu-turin`, and a large amount of CPU work on Calder lowers the rank of your own GPU jobs there. (Usage recomputed from job records came within 6 % of what `sshare` reports.)
+
+Backfill reserves whole nodes for every job it plans, so a job further back can start now on a node only if it ends before that node's first reservation begins. A job that asks for the full 48 hours cannot be fitted in that way, and a job whose start lies beyond the 48-hour planning window gets no planned start (`squeue --start` shows N/A). How to choose a time limit from this, use `--time-min`, and change a pending job without losing its age is in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md).
+
+One thing that does not add up, seen on 2026-12-05 and 2026-12-15: `sprio -w` on the login node prints only a partition weight of 1000, while `scontrol show config` and the per-job `sprio` output show the age, fair-share and job-size factors. Trust `scontrol show config` and the per-job output.
+
+Read-only commands to check all this yourself:
+
+```bash
+scontrol show config | grep -E "^(Priority|Scheduler)"    # priority weights and backfill parameters
+scontrol show partition calder-gpu-hopper                 # limits, defaults, billing weights
+sacctmgr show qos format=name,priority,maxtrespu,maxtres,mintres,flags    # each QoS's priority and caps
+sprio -l -u $USER                                         # what each of your pending jobs' priority is made of
+sshare -l -U                                              # your fair-share factor and decayed usage
+```
 
 ## 8. Environment Modules and Python
 
@@ -497,7 +543,7 @@ module spider miniforge3
 module spider cuda
 ```
 
-Loading `calder/hopper` does not give you a GPU; only a job on `gpu_hopper` does.
+Loading `calder/hopper` does not give you a GPU; only a job on `calder-gpu-hopper` does.
 
 In non-interactive SSH sessions, `module` may be undefined (`module: command not found`). That does not mean Lmod is missing; initialise it for that shell only:
 
@@ -543,7 +589,7 @@ CUDA and containers:
 
 None of these templates had been run on Calder at the time of writing. Adjust resources to the job; they are starting points, not tuned values. Create the log directory before submitting (`mkdir -p <PROJECT_DIR>/logs`), and replace `<calder-env>` with your environment name.
 
-**Reminder:** keep the `--partition` line in every script; since 2026-11-11 a job without it lands in the drained default `cpu_genoa` and waits (section 7), so always name `cpu_turin` or `gpu_hopper`.
+**Reminder:** keep the `--partition` line in every script. The default is `calder-cpu-turin` again (observed 2026-12-05), but it has changed before: for some days from 2026-11-11 it was the drained `cpu_genoa`, where a job without `--partition` waited (section 7). A GPU job reaches the GPU partition only by naming it. Use `calder-cpu-turin` for CPU jobs and `calder-gpu-hopper` for GPU jobs.
 
 The scripts use `set -eo pipefail` without `-u` because the Lmod and conda activation scripts have not been verified to be safe under `set -u` on Calder.
 
@@ -552,7 +598,7 @@ The scripts use `set -eo pipefail` without `-u` because the Lmod and conda activ
 ```bash
 #!/bin/bash
 #SBATCH --job-name=cpu_job
-#SBATCH --partition=cpu_turin
+#SBATCH --partition=calder-cpu-turin
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
@@ -584,20 +630,21 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 python tools/<your_cpu_script>.py
 ```
 
-8 CPUs is the partition minimum, so a smaller request does not save anything.
+8 CPUs is the partition minimum, so a smaller request does not save anything. State memory too: without it the job gets 5700 MB per core (`DefMemPerCPU=5700`, observed 2026-12-05).
 
 ### 9.2 Single-GPU Job
 
 ```bash
 #!/bin/bash
 #SBATCH --job-name=gpu_job
-#SBATCH --partition=gpu_hopper
+#SBATCH --partition=calder-gpu-hopper
 #SBATCH --gres=gpu:nvidia_h200:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=128G
 #SBATCH --time=04:00:00
+##SBATCH --time-min=02:00:00
 #SBATCH --output=<PROJECT_DIR>/logs/%x_%j.out
 #SBATCH --error=<PROJECT_DIR>/logs/%x_%j.err
 
@@ -633,31 +680,35 @@ PY
 python tools/<your_gpu_script>.py --device cuda
 ```
 
+The 16 cores and 128G in the template are within one GPU's share (16 cores, about 179 GiB), and 4 hours is far below the 48-hour maximum (section 7.1). `##SBATCH --time-min=02:00:00` is an optional line, commented out: with one `#` removed, backfill looks for a gap using that shorter limit and then extends the limit as far as it can, up to `--time`. The limit granted is fixed when the job starts and cannot be raised afterwards, so the program must be able to save its progress at any time (see [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md)).
+
 ### 9.3 Multi-GPU and Multi-Node Resource Lines
 
-The GPU count in `--gres` is per node. Keep GPU jobs within 15 GPUs and 120 CPU cores per user (section 7.1): two full nodes (16 GPUs) are over the QoS limit, and so is the default of 16 cores per GPU once a job has 8 or more GPUs. For example, 14 GPUs across two nodes with 8 cores per GPU (112 cores in total):
+The GPU count in `--gres` is per node. `calder-gpu-hopper` allows at most 2 nodes per job, and 16 GPUs and 256 CPU cores per user and per job (section 7.1). For example, 14 GPUs across two nodes with 8 cores per GPU (112 cores in total):
 
 ```bash
-#SBATCH --partition=gpu_hopper
+#SBATCH --partition=calder-gpu-hopper
 #SBATCH --nodes=2
 #SBATCH --gres=gpu:nvidia_h200:7
 #SBATCH --cpus-per-gpu=8
+#SBATCH --mem=560G
 #SBATCH --time=04:00:00
 ```
 
-Not `gpu:nvidia_h200:14`. The default memory per GPU still fits 7 GPUs on a node; a job that takes all 8 GPUs of a node should also set `--mem` or `--mem-per-gpu`, because eight times the default is more than the node's registered memory (section 7.1). These lines only reserve resources: the project still has to define processes, CPU memory, the distributed launcher, rendezvous address and port, and the NCCL or MPI environment.
+Not `gpu:nvidia_h200:14`: that asks for 14 per node, and a node has 8. Two full nodes (8 per node, 16 GPUs) are within the `gpulimits` caps now, but they use up the whole per-user allowance of 16 GPUs, so your other GPU jobs wait until that one ends. At the default of 16 cores per GPU, 14 GPUs take 224 cores, which is within the 256-core limit; `--cpus-per-gpu=8` is no longer there to stay under a limit, but because a job that asks for less than its share fits on more nodes (section 7.1). State memory: `--mem` is per node, so 560G here is 80G per GPU, within the share of about 179 GiB per GPU. `--cpus-per-gpu` cannot be combined with `--cpus-per-task`; if you request CPUs by process count instead, keep the two nodes within 256 cores in total. These lines only reserve resources: the project still has to define processes, CPU memory, the distributed launcher, rendezvous address and port, and the NCCL or MPI environment.
 
 An MPI job across two CPU nodes, one rank per core:
 
 ```bash
-#SBATCH --partition=cpu_turin
+#SBATCH --partition=calder-cpu-turin
 #SBATCH --nodes=2
 #SBATCH --ntasks-per-node=128
 #SBATCH --cpus-per-task=1
+#SBATCH --mem-per-cpu=5G
 #SBATCH --time=04:00:00
 ```
 
-256 MPI ranks are not the same as one process with 256 threads. Load an MPI module compatible with the application (find it with `module spider`). Codes built for AIRE's Omni-Path stack must be rebuilt or checked for InfiniBand.
+`--mem-per-cpu=5G` comes to 640G per node, within the roughly 717 GiB a node registers; without a memory line the job gets 5700 MB per core (`DefMemPerCPU=5700`, observed 2026-12-05), 729600M for 128 cores, which also fits. 256 MPI ranks are not the same as one process with 256 threads. Load an MPI module compatible with the application (find it with `module spider`). Codes built for AIRE's Omni-Path stack must be rebuilt or checked for InfiniBand.
 
 ### 9.4 Array Jobs and Dependencies
 
@@ -667,7 +718,7 @@ An MPI job across two CPU nodes, one rank per core:
 INPUT=$(sed -n "${SLURM_ARRAY_TASK_ID}p" inputs.txt)
 ```
 
-`%10` only limits how many tasks run at once; it does not make them start sooner. Each task of a GPU array counts towards your GPU and core limits (15 GPUs and 120 cores, section 7.1). The highest array index is 10000 (`MaxArraySize=10001`, observed 2026-11-11).
+`%10` only limits how many tasks run at once; it does not make them start sooner. Each task of a GPU array counts towards your GPU and core limits (16 GPUs and 256 cores, section 7.1): with one GPU and 16 cores per task, at most 16 tasks run at once (`%16`). In an array only 20 tasks get a future backfill reservation, and all tasks share one time limit (see [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md)). The highest array index is 10000 (`MaxArraySize=10001`, observed 2026-11-11 and 2026-12-05).
 
 Run a step only after another succeeds:
 
@@ -680,11 +731,11 @@ sbatch --dependency=afterok:"$first" jobs/train.sbatch
 
 ### 9.5 Interactive Sessions
 
-Interactive sessions use scheduler resources like any job; keep them short and `exit` when done.
+Interactive sessions use scheduler resources like any job; keep them short and `exit` when done. Name the partition for `srun` too: without it the session goes to the default partition (`calder-cpu-turin`, observed 2026-12-05; for some days from 2026-11-11 it was the drained `cpu_genoa`, where it would wait), and a GPU session must name the GPU partition (section 7).
 
 ```bash
-srun --partition=cpu_turin --cpus-per-task=8 --mem=16G --time=00:30:00 --pty bash
-srun --partition=gpu_hopper --gres=gpu:nvidia_h200:1 --cpus-per-task=16 --mem=64G --time=00:15:00 --pty bash
+srun --partition=calder-cpu-turin --cpus-per-task=8 --mem=16G --time=00:30:00 --pty bash
+srun --partition=calder-gpu-hopper --gres=gpu:nvidia_h200:1 --cpus-per-task=16 --mem=64G --time=00:15:00 --pty bash
 ```
 
 The university advises against using interactive allocations as long-running Jupyter, Spyder or RStudio workstations. For occasional remote GUI programs the IT article gives X11 forwarding (`ssh -X calder` or `ssh -X calder-jump`, with a local X server).
@@ -694,7 +745,7 @@ The university advises against using interactive allocations as long-running Jup
 ```bash
 #!/bin/bash
 #SBATCH --job-name=hello_calder
-#SBATCH --partition=cpu_turin
+#SBATCH --partition=calder-cpu-turin
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=1G
 #SBATCH --time=00:05:00
@@ -725,9 +776,9 @@ These commands only query the scheduler. Avoid running them in tight loops.
 # Partitions, limits, node states and GPUs (a * after a partition name marks the default)
 sinfo -s
 sinfo -o "%20P %8a %12l %6D %10t %24G %6c %10m"
-scontrol show partition cpu_turin
-scontrol show partition gpu_hopper
-sinfo -N -p gpu_hopper
+scontrol show partition calder-cpu-turin
+scontrol show partition calder-gpu-hopper
+sinfo -N -p calder-gpu-hopper
 
 # Your jobs (widen %P so partition names are not cut off)
 squeue --me
@@ -738,9 +789,10 @@ squeue --job=<JOBID> --start
 scontrol show job <JOBID>
 sacct -j <JOBID> --format=JobID,JobName,Partition,State,ExitCode,Elapsed,AllocCPUS,ReqMem,MaxRSS,NodeList
 
-# Priority and fair share
-sprio -j <JOBID>
-sshare
+# Why a job is waiting: planned start, priority and fair share
+squeue --start -u $USER
+sprio -l -u $USER
+sshare -l -U
 
 # Cancel, carefully
 scancel <JOBID>
@@ -749,10 +801,12 @@ scancel <JOBID>
 Reading the output:
 
 - Job states: `PD` pending, `R` running, `CG` completing; in `sacct`, `COMPLETED`, `FAILED`, `TIMEOUT`, `OUT_OF_MEMORY`, `CANCELLED`. Once a job leaves `squeue`, use `sacct`.
-- `--start` estimates change as the queue changes.
-- Node states: `MIXED` means part of the node is allocated; `PLANNED` means backfill has reserved it for a higher-priority job; `DRAIN` means it accepts no new work. An `IDLE` node does not guarantee your request starts immediately, and total GPUs minus allocated GPUs is not the number you can get right now.
-- A `*` after a partition name (`cpu_genoa*` on 2026-11-11) marks the default partition. After a node state it means something else: `drain*` is a drained node that is also not responding, and a `$` (as in `drain$`) marks a node in a maintenance reservation.
-- Fair share is not a fixed balance of GPU hours to spend.
+- `squeue --start -u $USER`: a job that backfill has already planned shows a start time. It is the plan of the moment and changes as the queue changes. N/A means the start does not fit in the 48-hour planning window, or backfill has not reached the job yet.
+- `sprio -l -u $USER`: one line per pending job. The `AGE`, `FAIRSHARE`, `JOBSIZE` and `QOS` columns are the weighted terms that add up to `PRIORITY`; the column where you trail other jobs is the term that decides the order (section 7.4).
+- `sshare -l -U`: your own associations only. `RawUsage` is your decayed usage, and `FairShare` is a factor from 0 to 1; the higher it is, the further forward you rank. It is not a fixed balance of GPU hours to spend.
+- These three commands are read-only. The method for getting GPU jobs to start sooner is in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md).
+- Node states: `MIXED` means part of the node is allocated; `PLANNED` means backfill has reserved it for a higher-priority job; `RESERVED` means an idle node is inside a reservation and open only to the users the reservation names (on 2026-12-05 and 2026-12-15 one whole H200 node was held that way, section 7); `DRAIN` means it accepts no new work. An `IDLE` node does not guarantee your request starts immediately, and total GPUs minus allocated GPUs is not the number you can get right now.
+- A `*` after a partition name (`calder-cpu-turin*` on 2026-12-05, `cpu_genoa*` on 2026-11-11) marks the default partition. After a node state it means something else: `drain*` is a drained node that is also not responding, and a `$` (as in `drain$`) marks a node in a maintenance reservation.
 
 When taking over an account, check for existing jobs first and do not cancel or modify jobs you are not responsible for. Closing your terminal does not cancel a batch job.
 
@@ -792,9 +846,10 @@ Keep existing AIRE work running and move one representative job first rather tha
 | Home | Shared; do not overwrite environments or dotfiles that AIRE jobs rely on |
 | Scratch | New location `/scratch-calder/users/<username>`; data is not copied for you |
 | Quotas | Lustre project quotas (`lfs project -d` + `lfs quota -p`) instead of AIRE's per-user scratch quota |
-| Partitions | `nodes` → `cpu_turin`; `gpu` → `gpu_hopper` (names since 2026-11-11); no `himem` or `teachingnodes`. AIRE sends a job without `--partition` to `nodes`, but Calder sends it to the drained `cpu_genoa`, so every script needs a `--partition` line |
+| Partitions | `nodes` → `calder-cpu-turin`; `gpu` → `calder-gpu-hopper` (for some days from 2026-11-11 they were called `cpu_turin` and `gpu_hopper`); no `himem` or `teachingnodes`. A job without `--partition` goes to `nodes` on AIRE and to `calder-cpu-turin` on Calder (observed 2026-12-05), but Calder's default has changed before (on 2026-11-11 it was the drained `cpu_genoa`), so every script needs a `--partition` line |
 | GPU requests | `--gres=gpu:1` on L40S → `--gres=gpu:nvidia_h200:N` (per node) |
-| Resource defaults | Minimum 8 cores on CPU; 16 cores + about 189 GiB per GPU by default; at most 15 GPUs and 120 cores per user, the same `gpulimits` values as AIRE (the jobs page says 16 GPUs on up to 2 nodes) |
+| Resource defaults and limits | Minimum 8 cores on CPU; 16 cores per GPU by default, and 11479 MB per core when memory is not stated (about 179 GiB for the 16 default cores); at most 16 GPUs and 256 cores per user and per job, and 2 nodes per job, enforced and matching the jobs page (observed 2026-12-05; 15 GPUs and 120 cores on 2026-11-11, which are AIRE's `gpulimits` values). Stay within 16 cores and about 179 GiB per GPU, and always state memory (section 7.1) |
+| Priority and fair share | The same weights on both clusters, with usage accounted separately. AIRE charges fair share by CPU cores and nothing for GPUs; `calder-gpu-hopper` charges 16 per GPU and nothing for cores or memory (section 7.4; method in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md)) |
 | Modules | Flat AIRE modules → Lmod hierarchy (`calder/cpu` or `calder/hopper` first); old `module load` lines will not work as-is |
 | Python / PyTorch | No `pytorch` module; use a Miniforge environment |
 | MPI and network | Omni-Path → InfiniBand; rebuild or re-check MPI codes |
@@ -804,7 +859,7 @@ Keep existing AIRE work running and move one representative job first rather tha
 
 Suggested validation order: import the environment, read a small slice of data, run a small computation, save and restore a checkpoint, then run the full job. Floating-point results on different GPUs need not match bit for bit; judge them against the project's numerical tolerances. A change in batch size or precision also changes runtime, so do not attribute differences to the GPU alone.
 
-AIRE itself is being upgraded ("Aire 2.0"). The official pages expect its scratch and flash paths to move to `/scratch-aire` and `/flash-aire`, with modules and documentation migrating gradually; do not assume those paths exist until they are announced. The cluster name `aire` and the AIRE-generation nodes seen on Calder's scheduler on 2026-11-11 (section 7.3) fit this move, but nothing official says so. See [software](https://arcdocs.leeds.ac.uk/calder/software/start.html) and [storage options](https://arcdocs.leeds.ac.uk/calder/usage/file_management/storage_options.html).
+AIRE itself is being upgraded ("Aire 2.0"). The official pages expect its scratch and flash paths to move to `/scratch-aire` and `/flash-aire`, with modules and documentation migrating gradually; do not assume those paths exist until they are announced. The cluster name `aire` and the AIRE-generation nodes seen on Calder's scheduler on 2026-11-11 and 2026-12-05 (section 7.3) fit this move, but nothing official says so. See [software](https://arcdocs.leeds.ac.uk/calder/software/start.html) and [storage options](https://arcdocs.leeds.ac.uk/calder/usage/file_management/storage_options.html).
 
 When handing a Calder setup over to someone else, also document the project paths, active jobs, environment names, important data and checkpoint locations, which directories are safe to clean, and how results are backed up.
 
@@ -819,49 +874,51 @@ When handing a Calder setup over to someone else, also document the project path
 | `module: command not found` | Non-interactive shell; `source /etc/profile.d/lmod.sh` |
 | Module not found | `MODULEPATH`, `calder/cpu` versus `calder/hopper` layer, `module spider` load order |
 | Wrong Python or conda | `command -v python`; environment activated in the job? |
-| GPU not visible | Running inside a `gpu_hopper` job with `--gres=gpu:nvidia_h200:N`? Framework built for CUDA? |
+| GPU not visible | Running inside a `calder-gpu-hopper` job with `--gres=gpu:nvidia_h200:N`? Framework built for CUDA? |
 | `$SCRATCH` empty or old path missing | Login shell versus job environment; use the real path with `users/` |
 | Quota or "no space" errors | Project space **and** inodes (`lfs quota -h -p`), not only `df` |
-| "Invalid partition" error on submission | A name from before the 2026-11-11 rename (`calder-cpu-turin` → `cpu_turin`, `calder-gpu-hopper` → `gpu_hopper`), perhaps copied from the official pages; check `sinfo -s` |
-| Job rejected | Current partition names (`sinfo -s`) and `gpu:nvidia_h200:N` gres (not AIRE's); at least 8 CPUs; at most 15 GPUs and 120 cores per user; all 8 GPUs of a node without `--mem` (section 9.3); `--time` within 48 hours |
-| Job pending for long | Partition `cpu_genoa` in `squeue --me`? It was submitted without `--partition` and those nodes are all drained: `scancel` it and resubmit with `--partition`. Otherwise the `squeue --me` reason, `sprio`; oversized CPU/memory/GPU/time requests; the 15-GPU / 120-core limit |
+| "Invalid partition" error on submission | A name from the days after 2026-11-11 (`cpu_turin`, `gpu_hopper`) still in the script; the names are `calder-cpu-turin` and `calder-gpu-hopper` again (section 7); check `sinfo -s` |
+| Job rejected, or accepted and never started | Current partition names (`sinfo -s`) and `gpu:nvidia_h200:N` gres (not AIRE's); at least 8 CPUs; at most 16 GPUs, 256 cores and 2 nodes for a GPU job (section 7.1; a job over the QoS caps may stay pending instead of being rejected); memory stated, and no more than the node registers; `--time` within 48 hours |
+| Job pending, partition `aire-cpu-genoa` or `aire-gpu-lovelace` in `squeue --me` | Every node of those two partitions is drained (observed 2026-12-05), so the job cannot start: `scancel` it and resubmit with `--partition=calder-cpu-turin` or `--partition=calder-gpu-hopper`. In the days after 2026-11-11 a job without `--partition` got stuck this way in the default of the time, `cpu_genoa` |
+| Job pending for long, with none of the above | Read the reason column of `squeue --me`, then three read-only commands: `squeue --start -u $USER` (the planned start; N/A means it does not fit in the 48-hour planning window), `sprio -l -u $USER` (what the priority is made of) and `sshare -l -U` (your fair-share factor and usage). A 48-hour time limit, more cores or memory than the per-GPU share, and fair share spent on CPU jobs all make a GPU job harder to start (section 7.4). Change a pending job in place with `scontrol update` rather than cancelling and resubmitting it. Method: [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md) |
 | Job timed out or OOM | `sacct` state and `MaxRSS`; system memory and GPU memory are different limits |
 | MPI slots or cross-node errors | Task counts, MPI module, the application's documented launcher |
 | Slow data loading | Data location, small-file count, CPU workers, GPU utilization |
 
 ## 14. Official Documentation versus Observed State
 
-As of 2026-10-12; rows dated 2026-11-11 were re-checked that day, after the partition rename. The official pages re-read on 2026-11-11 had not caught up with the rename, and none of them carries a "last updated" date or a changelog, so for partition names the live scheduler (`sinfo -s`, `scontrol show partition`) is the source of truth.
+As of 2026-10-12; rows dated 2026-11-11 were re-checked that day, after the partition rename, and rows dated 2026-12-05 come from that day's check (unchanged on 2026-12-15). The official pages were last re-read on 2026-11-11; none of them carries a "last updated" date or a changelog, so for partition names the live scheduler (`sinfo -s`, `scontrol show partition`) is the source of truth. Partition names, GPU limits, the GPU node count and fair share differed from the official pages on 2026-11-11 and match them again on 2026-12-05, and the default-partition trap is gone; the CPU node count, the GPU node names and others still differ.
 
 | Item | Official docs / older examples | Observed on Calder |
 | --- | --- | --- |
-| Partition names | Jobs page: `calder-gpu-hopper` in its GPU examples; the CPU partition is only "Calder's standard compute partition", and the CPU examples omit `--partition` | `cpu_turin`, `gpu_hopper`, `cpu_genoa`, `gpu_lovelace`; the old names are rejected (2026-11-11) |
-| Default partition | Not named | `cpu_genoa`, all 8 nodes drained, so CPU examples without `--partition` wait there (2026-11-11) |
-| Standard CPU nodes | 96 (node types page, FAQ) | 95 listed in `cpu_turin`; `calder-cpu091` is not (2026-11-11) |
-| GPU nodes and GPUs | 7 nodes, 56 H200 (node types page) | 6 nodes, 48 H200 in `gpu_hopper`; `calder-h200-04` is not listed (2026-11-11) |
-| GPU node names | Jobs page: `calder-gpu-h200-001`, … | `calder-h200-[01-03,05-07]` (2026-11-11) |
-| GPU limits | 16 GPUs per job and per user, on at most 2 nodes | `gpulimits` QoS: 15 GPUs and 120 CPU cores per user and per job; enforcement unclear with `AccountingStorageEnforce=none` (2026-11-11) |
+| Partition names | Jobs page: `calder-gpu-hopper` in its GPU examples; the CPU partition is only "Calder's standard compute partition", and the CPU examples omit `--partition` | 2026-11-11: `cpu_turin`, `gpu_hopper`, `cpu_genoa`, `gpu_lovelace`, and the names in the official examples were rejected. 2026-12-05: `calder-cpu-turin`, `calder-gpu-hopper`, `aire-cpu-genoa`, `aire-gpu-lovelace` again, so the official examples' name is right again |
+| Default partition | Not named | 2026-11-11: `cpu_genoa`, all 8 nodes drained, so CPU examples without `--partition` waited there. 2026-12-05: `calder-cpu-turin`, which is where a CPU example without `--partition` now goes |
+| Standard CPU nodes | 96 (node types page, FAQ) | 95 listed in `calder-cpu-turin`; `calder-cpu091` is not (2026-11-11 and 2026-12-05) |
+| GPU nodes and GPUs | 7 nodes, 56 H200 (node types page) | 2026-11-11: 6 nodes, 48 H200; `calder-h200-04` was not listed. 2026-12-05: 7 nodes, 56 H200, matching; but `calder-h200-04` is drained and another node is held by a reservation, so 40 H200 were open to ordinary users |
+| GPU node names | Jobs page: `calder-gpu-h200-001`, … | `calder-h200-[01-03,05-07]` (2026-11-11); `calder-h200-[01-07]` (2026-12-05) |
+| GPU limits | 16 GPUs per job and per user, on at most 2 nodes | 2026-11-11: `gpulimits` QoS 15 GPUs and 120 CPU cores per user and per job; enforcement unclear with `AccountingStorageEnforce=none`. 2026-12-05: 16 GPUs and 256 cores, `MaxNodes=2` on `calder-gpu-hopper`, `AccountingStorageEnforce=associations,qos`, matching |
 | Quota unit | FAQ: quotas per Slurm project, details still being finalised (2026-11-11) | Lustre project quota keyed by the project id on your own directory; the Slurm account is `default` |
 | Scratch user path | `/scratch-calder/<username>`; some pages still show AIRE paths | `/scratch-calder/users/<username>` |
 | Inode limit | Default 1.5 million per project | 1,000,000 hard limit on a checked account |
 | `$SCRATCH` | Set inside jobs | Unset on login nodes, even after loading `calder/cpu` or `calder/hopper` (still unset on 2026-11-11); not yet checked inside a job |
-| Fair share | Priority page describes fair share | `PriorityWeightFairShare=0` (2026-10-12) |
+| Fair share | Priority page describes fair share | `PriorityWeightFairShare=0` (2026-10-12 and 2026-11-11); `5000` on 2026-12-05, so fair share now counts (section 7.4), matching |
 | Off-campus route | Public page: VPN or gateway; IT article: rash with VPN off | Direct login over the University VPN worked from one Mac |
 | Miniforge | Miniforge page loads it from `calder/cpu` | Loadable from both `calder/cpu` and `calder/hopper` |
 | Job temporary flash | Storage page lists Calder variables; Jobs page example still says AIRE, details pending | Not verified in a Calder job |
 | Flash capacity | About 246 TB | Mounted filesystem about 182.84 TB (decimal) |
 | Scratch capacity | About 6.3 PB | Mounted filesystem about 6.09 PB (decimal) |
 
-When the two disagree, use what you can verify for your own account, keep the command output, and ask Research Computing about policies and anomalies.
+When the two disagree, use what you can verify for your own account, keep the command output, and ask Research Computing about policies and anomalies. If a submission fails with an "invalid partition" error, check the current names with `sinfo -s` before changing the script.
 
 ## 15. Not Yet Confirmed
 
-At launch, these were not documented or not tested; items dated 2026-11-11 were still open on that day:
+At launch, these were not documented or not tested; items dated 2026-11-11 or 2026-12-05 were still open on that day:
 
 - H200 driver version, actual GPU topology, and 8-GPU or multi-node communication performance.
-- Whether the observed per-GPU defaults and the `gpulimits` QoS limits (15 GPUs and 120 cores per user) are applied to jobs in practice with `AccountingStorageEnforce=none`, and the full set of enforced job limits (2026-11-11).
-- Why the default partition is `cpu_genoa` while all its nodes are drained, and why `calder-cpu091` and `calder-h200-04` are no longer listed (2026-11-11).
-- What the cluster name `aire` and the AIRE-generation nodes on Calder's controller mean, and whether they are part of "Aire 2.0" (2026-11-11).
+- How the per-GPU defaults and the `gpulimits` QoS limits (16 GPUs and 256 cores per user) behave for real jobs: the configuration enforces them now (`AccountingStorageEnforce=associations,qos`), but no job was submitted to confirm it; and the full set of enforced job limits (2026-12-05).
+- Why `calder-cpu091` is not listed and why `calder-h200-04` is drained, and whether and when the nodes of `aire-cpu-genoa` and `aire-gpu-lovelace` come back (2026-12-05).
+- Why `sprio -w` prints only a partition weight while `scontrol show config` shows the other weights (2026-12-05).
+- What the cluster name `aire` and the AIRE-generation nodes on Calder's controller mean, and whether they are part of "Aire 2.0" (2026-11-11, still open on 2026-12-05).
 - Actual behaviour of `$TMP_SHARED`, node-local temporary space and their cleanup in Calder jobs.
 - Retention policy for personal flash directories; Home backup frequency and restore process.
 - The reason for the gap between nominal and mounted flash capacity.
@@ -893,10 +950,10 @@ The macOS app in this repository, Leeds HPC Monitor (formerly AIRE Monitor), wat
 - **Independent sessions:** each cluster has its own SSH ControlMaster, refresh loop (every 10 seconds, backing off up to 60 seconds while refreshes fail), snapshot cache, history, job notifications, GPU-free alert, terminals and file browser. A Calder connection refused before authentication (including `Not allowed at this time`) is reported as "closed the connection before authentication", a server-side refusal rather than a wrong password, and does not tear down a healthy rash session, so the AIRE connection stays up.
 - **Host keys:** the app's sign-in uses `StrictHostKeyChecking=accept-new`: it records Calder's key on the first connection and refuses to connect if the key later changes. To check the fingerprint before that first connection, log in once with `ssh calder` in a terminal (section 4.3).
 - **Your own ssh aliases:** the app builds its own ssh options and keeps its own control sockets in `~/.ssh/ctl/`. Its built-in terminal reuses the app's authenticated Calder session without another Duo prompt. With **Share with Terminal and Claude sessions** on (the default), the app also links its live session to `~/.ssh/ctl/calder.sock` and to the `ControlPath` (the `%C` sockets of section 4.2) of each alias that matches it: same host, port 22 and username. A live session of your own at that path is left alone. A terminal `ssh calder`, `scp` or `rsync` then rides the app's session without a password or Duo push. Because it is the same session, `ssh -O exit calder` closes the app's session too. With sharing off, a terminal `ssh calder` needs its own login.
-- **Partitions and GPUs:** Calder's partition cards use the current names with their descriptions: `gpu_hopper` "H200 GPU partition", `cpu_turin` "standard CPU partition", and `gpu_lovelace` and `cpu_genoa` described as AIRE-generation nodes on the Calder scheduler. The GPU pools show H200 (`gpu_hopper`) and L40 (`gpu_lovelace`). A partition the app has no description for is still classified from its data (GPU gres makes it a GPU partition, otherwise CPU), so a future rename never hides nodes. Time limits come from `sinfo`.
+- **Partitions and GPUs:** the app's built-in partition descriptions are written for the names of 2026-11-11: `gpu_hopper` "H200 GPU partition", `cpu_turin` "standard CPU partition", and `gpu_lovelace` and `cpu_genoa` described as AIRE-generation nodes on the Calder scheduler. Now that the names are `calder-gpu-hopper`, `calder-cpu-turin`, `aire-gpu-lovelace` and `aire-cpu-genoa` again, those descriptions do not match, and the partition cards are classified from the data instead (GPU gres makes a GPU partition, otherwise CPU), so a rename never hides nodes. The GPU pools still go by model: H200 (`calder-gpu-hopper`) and L40 (`aire-gpu-lovelace`). Time limits come from `sinfo`.
 - **Default partition:** the collector records which partition is Slurm's default (the `*` in `sinfo`), and the Partitions tab marks it "Default". When the default partition has no usable nodes, as with Calder's `cpu_genoa` on 2026-11-11, the mark turns into a warning that jobs submitted without `--partition` wait there.
 - **Storage:** Home, Scratch (`/scratch-calder/users/<username>`, falling back to `/scratch-calder/<username>`) and Flash (`/flash-calder/users/<username>`, falling back to `/flash-calder/<username>`; omitted if neither exists). Scratch and Flash figures come from the directory's Lustre project quota (`lfs project -d`, then `lfs quota -p`) and are labelled "Lustre project quota" with the project id; a directory without a project id falls back to the per-user Lustre quota. Home is marked as shared by all clusters, and the menu bar lists it once rather than once per cluster.
-- **Terminal quick commands** for Calder: `squeue --me`, `sinfo`, a quota command (`quota -s` plus the scratch and flash project quotas, as in section 6.3), "GPU nodes" (`sinfo -N -p gpu_hopper`), and `htop` (falling back to `top`). If a cluster renames its GPU partition again, the "GPU nodes" command follows the partition list of the latest snapshot instead of failing with an "invalid partition" error.
+- **Terminal quick commands** for Calder: `squeue --me`, `sinfo`, a quota command (`quota -s` plus the scratch and flash project quotas, as in section 6.3), "GPU nodes" (now `sinfo -N -p calder-gpu-hopper`), and `htop` (falling back to `top`). The "GPU nodes" command follows the partition list of the latest snapshot: the app's built-in GPU partition name is `gpu_hopper`, from 2026-11-11, and when the snapshot does not list it the command uses the snapshot's GPU partition with the most GPUs. So when a cluster renames its GPU partition the command follows, instead of failing with an "invalid partition" error.
 - **Overview, menu bar and desktop widget** show both clusters side by side, each tagged with its badge. Numbers are never added across clusters (an L40S and an H200 are different pools, and job ids are only unique within one cluster). The widget follows each cluster's `.runtime/clusters/<id>/latest_snapshot.json`; only when that file is missing or stale (the app is not refreshing that cluster) does it collect for that cluster itself, using the password-free argument list the app saved in `.runtime/clusters/<id>/collector.json`.
 - **Files:** each cluster has its own file browser, with shortcuts to that cluster's resolved storage directories. The remote trash folder keeps the name `.aire-trash` for continuity; because Home is shared, the trash in your home directory is the same folder whether you browse from AIRE or Calder.
 
@@ -918,13 +975,18 @@ cd /scratch-calder/users/"$USER"/<project_name>
 # Partitions and GPUs (the default is marked *)
 sinfo -s
 sinfo -o "%20P %8a %12l %6D %10t %24G %6c %10m"
-sinfo -N -p gpu_hopper
+sinfo -N -p calder-gpu-hopper
 
 # Submit and watch
 sbatch jobs/my_job.sbatch
 squeue --me
 scontrol show job <JOBID>
 sacct -j <JOBID>
+
+# Why is it waiting (read-only): planned start, priority terms, fair share
+squeue --start -u $USER
+sprio -l -u $USER
+sshare -l -U
 
 # Quotas
 quota -s
@@ -936,11 +998,11 @@ module load calder/hopper          # or calder/cpu
 module load miniforge3/26.1.1-3
 module spider <name>
 
-# CPU request line (always name the partition: the default, cpu_genoa, is drained)
-#SBATCH --partition=cpu_turin
+# CPU request line (always name the partition, even though it is the default again)
+#SBATCH --partition=calder-cpu-turin
 
 # GPU request lines
-#SBATCH --partition=gpu_hopper
+#SBATCH --partition=calder-gpu-hopper
 #SBATCH --gres=gpu:nvidia_h200:1
 
 # Logs
