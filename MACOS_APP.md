@@ -132,8 +132,8 @@ One implementation of every rule the surfaces must agree on, so the app, the men
 |---|---|---|
 | `identity` (HPCCore `ClusterIdentity`: id, display name, monogram, accent) | `aire` / AIRE / A / green | `calder` / Calder / C / violet |
 | `defaultHostname` | `aire.leeds.ac.uk` | `calder.leeds.ac.uk` |
-| `partitions` (`PartitionHint`: name, role, summary, sort rank) | `gpu`, `nodes`, `himem`, `teachingnodes` | `gpu_hopper`, `cpu_turin`, plus the AIRE-generation `gpu_lovelace` and `cpu_genoa` on Calder's scheduler (renamed on 2026-11-11 from `calder-gpu-hopper`, `calder-cpu-turin`, `aire-gpu-lovelace` and `aire-cpu-genoa`) |
-| `gpuPartition` (the terminal's "GPU nodes" command) | `gpu` | `gpu_hopper` |
+| `partitions` (`PartitionHint`: name, role, summary, sort rank) | `gpu`, `nodes`, `himem`, `teachingnodes` | `gpu_hopper`, `cpu_turin`, plus the AIRE-generation `gpu_lovelace` and `cpu_genoa` on Calder's scheduler: the names of 2026-11-11. By 2026-12-05 the scheduler was back on `calder-gpu-hopper`, `calder-cpu-turin`, `aire-gpu-lovelace` and `aire-cpu-genoa`, which these hints do not match, so Calder's partitions are classified from Slurm's data (below) until the hints are updated |
+| `gpuPartition` (the terminal's "GPU nodes" command) | `gpu` | `gpu_hopper`; when the snapshot has no partition of that name, the GPU partition with the most GPUs is used, today `calder-gpu-hopper` |
 | `storage` (`StorageVolumeSpec`, see the collector contract) | Home `$HOME` (nfs); Scratch `/scratch-aire/users/$USER`, `/mnt/scratch/$USER`, … (lustre); Flash `/flash-aire/users/$USER`, … (lustre, optional) | Home `$HOME` (nfs); Scratch `/scratch-calder/users/$USER`, … (lustre); Flash `/flash-calder/users/$USER`, … (lustre, optional) |
 | `tagline`, `documentationURL` | header text, arcdocs AIRE pages | header text, arcdocs Calder pages |
 

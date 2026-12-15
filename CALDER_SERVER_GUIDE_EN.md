@@ -75,7 +75,7 @@ Jump host:    rash.leeds.ac.uk     (the same SSH gateway used for AIRE)
 Account:      your university username and password, plus Duo MFA
 ```
 
-**Login-node maintenance, Tuesday 17 November 2026** (from the login message, observed 2026-11-11): calder-login-1 and calder-login-2 are rebooted in a 15:00–17:00 window (the notice says BST, although UK clocks are on GMT in November). Active sessions on those two nodes are terminated, and the notice asks users to move to calder-login-3 or calder-login-4. `calder.leeds.ac.uk` can land on any login node, and `hostname` shows which one you reached. Anything long-lived on login-1 or login-2, such as a tmux session or an SSH ControlMaster (section 4.2; Leeds HPC Monitor keeps one too, section 18), ends when the maintenance starts.
+**Login-node maintenance.** Login nodes are rebooted for announced maintenance, and every session on the node ends when it starts. Anything long-lived there goes with it, such as a tmux session or an SSH ControlMaster (section 4.2; Leeds HPC Monitor keeps one too, section 18). The notice is in the login message, so read it when you log in. `calder.leeds.ac.uk` can land on any login node, and `hostname` shows which one you reached. An example, now past: the notice seen on 2026-11-11 said calder-login-1 and calder-login-2 would be rebooted on Tuesday 17 November 2026 in a 15:00–17:00 window (it said BST, although UK clocks are on GMT in November) and asked users to move to calder-login-3 or calder-login-4.
 
 There are two routes:
 
@@ -255,7 +255,7 @@ Do not use login nodes for:
 - GPU workloads
 - Large parallel builds (cap compile parallelism, for example with `MAX_JOBS`, when building extensions)
 
-Administrators may kill processes that disrupt the system or other users, and serious misuse can lead to suspended access. Login nodes are also rebooted for announced maintenance, which ends anything still running on them, including tmux sessions: calder-login-1 and calder-login-2 are rebooted on Tuesday 17 November 2026 (section 4.1). Keep sustained work in Slurm jobs.
+Administrators may kill processes that disrupt the system or other users, and serious misuse can lead to suspended access. Login nodes are also rebooted for announced maintenance, which ends anything still running on them, including tmux sessions (section 4.1 has an example from November 2026). Keep sustained work in Slurm jobs.
 
 Observed login node on 2026-10-12 (a shared machine, not resources allocated to you):
 
@@ -368,8 +368,8 @@ Partition information observed on 2026-12-05 (unchanged on 2026-12-15):
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | `calder-cpu-turin` | Standard CPU partition; the **default** | 95 | 128 | 733895M (about 717 GiB) | none | 2 days |
 | `calder-gpu-hopper` | H200 GPU jobs, at most 2 nodes per job | 7 | 128 | 1469330M (about 1.4 TiB) | 8 H200 per node, 56 in all | 2 days |
-| `aire-cpu-genoa` | AIRE-generation Genoa CPU nodes; all drained | 8 | 168 | 734374M (about 717 GiB; value of 2026-11-11) | none | 2 days |
-| `aire-gpu-lovelace` | AIRE-generation L40 node; drained | 1 | 24 | 244016M (about 238 GiB; value of 2026-11-11) | 3 L40 | 2 days |
+| `aire-cpu-genoa` | AIRE-generation Genoa CPU nodes; all drained | 8 | 168 | 734374M (about 717 GiB) | none | 2 days |
+| `aire-gpu-lovelace` | AIRE-generation L40 node; drained | 1 | 24 | 244016M (about 238 GiB) | 3 L40 | 2 days |
 
 All four partitions have `MaxTime=2-00:00:00` (48 hours); work that needs longer must checkpoint and resume, or be split into smaller jobs. GPU jobs must name `calder-gpu-hopper` and request GPUs explicitly with `--gres=gpu:nvidia_h200:N` (unchanged by the renames; the L40 node takes `gpu:nvidia_l40:N`). `aire-cpu-genoa` (`node[056-063]`) and `aire-gpu-lovelace` (`gpu028`) hold AIRE-generation nodes that appear on Calder's scheduler. Every node in them was drained on 2026-11-11, 2026-12-05 and 2026-12-15, and one Genoa node is inside a maintenance reservation; while that lasts, jobs sent there do not start.
 
@@ -479,8 +479,8 @@ QoS limits observed on 2026-12-05 with `sacctmgr show qos` (unchanged on 2026-12
 - `gpulimits` (the partition QoS of `calder-gpu-hopper` and `aire-gpu-lovelace`): `MaxTRESPerUser` and `MaxTRES` (per job) both `cpu=256,gres/gpu=16`; `MinTRES` `gres/gpu=1`; no `DenyOnLimit` flag. On 2026-11-11 the limits were `cpu=120,gres/gpu=15`.
 - `nodeslimits` (`calder-cpu-turin` and `aire-cpu-genoa`): `MaxTRESPerUser` and `MaxTRES` both `cpu=1024,mem=5700G`, with `DenyOnLimit`. On 2026-11-11 it was `cpu=1024,mem=4601G`.
 - Every QoS on Calder has priority 0 (`normal`, `gpulimits`, `nodeslimits`, `himemlimits`, `teaching_qos`, `funded_qos`).
-- `teaching_qos`: `cpu=8` per user and per job, `MaxWall` 08:00:00, `MaxJobsPerUser` 15, `MaxSubmitPerUser` 30 (observed 2026-11-11; not re-checked item by item on 2026-12-05).
-- `normal`, `himemlimits`, `funded_qos`: no limits set (observed 2026-11-11; not re-checked item by item on 2026-12-05).
+- `teaching_qos`: `cpu=8` per user and per job, `MaxWall` 08:00:00, `MaxJobsPerUser` 15, `MaxSubmitPerUser` 30 (observed 2026-11-11; the same on 2026-12-15).
+- `normal`, `himemlimits`, `funded_qos`: no limits set (observed 2026-11-11; the same on 2026-12-15).
 
 With `AccountingStorageEnforce=associations,qos`, Slurm now enforces these QoS limits on Calder (on 2026-11-11 the setting was `none` and enforcement was unclear; AIRE's controller has `associations,limits,qos`). A QoS without limits does not mean nothing limits your jobs: partition settings and the submit plugin still apply.
 
@@ -805,7 +805,7 @@ Reading the output:
 - `sprio -l -u $USER`: one line per pending job. The `AGE`, `FAIRSHARE`, `JOBSIZE` and `QOS` columns are the weighted terms that add up to `PRIORITY`; the column where you trail other jobs is the term that decides the order (section 7.4).
 - `sshare -l -U`: your own associations only. `RawUsage` is your decayed usage, and `FairShare` is a factor from 0 to 1; the higher it is, the further forward you rank. It is not a fixed balance of GPU hours to spend.
 - These three commands are read-only. The method for getting GPU jobs to start sooner is in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md).
-- Node states: `MIXED` means part of the node is allocated; `PLANNED` means backfill has reserved it for a higher-priority job; `RESERVED` means an idle node is inside a reservation and open only to the users the reservation names (on 2026-12-05 and 2026-12-15 one whole H200 node was held that way, section 7); `DRAIN` means it accepts no new work. An `IDLE` node does not guarantee your request starts immediately, and total GPUs minus allocated GPUs is not the number you can get right now.
+- Node states: `MIXED` means part of the node is allocated; `PLANNED` means backfill has reserved it for a higher-priority job, and a `-` after a state in `sinfo` (as in `mix-`) means the same for a node that still has jobs running; `RESERVED` means an idle node is inside a reservation and open only to the users the reservation names (on 2026-12-05 and 2026-12-15 one whole H200 node was held that way, section 7); `DRAIN` means it accepts no new work. An `IDLE` node does not guarantee your request starts immediately, and total GPUs minus allocated GPUs is not the number you can get right now.
 - A `*` after a partition name (`calder-cpu-turin*` on 2026-12-05, `cpu_genoa*` on 2026-11-11) marks the default partition. After a node state it means something else: `drain*` is a drained node that is also not responding, and a `$` (as in `drain$`) marks a node in a maintenance reservation.
 
 When taking over an account, check for existing jobs first and do not cancel or modify jobs you are not responsible for. Closing your terminal does not cancel a batch job.

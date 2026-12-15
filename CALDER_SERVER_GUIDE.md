@@ -72,7 +72,7 @@ Calder 是一套**独立**的集群：有自己的登录节点、自己的 Slurm
 | SSH 跳板机 | `rash.leeds.ac.uk`（与 AIRE 共用） |
 | 认证方式 | 大学账号密码 + Duo（keyboard-interactive） |
 | 公钥登录 | 官方明确**不支持**用户 SSH 公钥 |
-| 登录节点 | `calder-login-*`，域名通过 DNS 轮询分配到多个登录节点（2026-11-17 `calder-login-1`、`calder-login-2` 维护，见第 5 节） |
+| 登录节点 | `calder-login-*`，域名通过 DNS 轮询分配到多个登录节点（登录节点会按公告重启维护，见第 5 节） |
 
 参考：[Logging on](https://arcdocs.leeds.ac.uk/calder/getting_started/logging_on.html)、IT 知识库 [How to Connect to HPC](https://it.leeds.ac.uk/it?id=kb_article_view&sysparm_article=KB0019686)（需大学账号登录）。
 
@@ -216,7 +216,7 @@ ssh -o HostName=<login-node-ip> \
 
 2026-10-12 实测的一台登录节点：Rocky Linux 9.8，2 × AMD EPYC 9335（共 64 核），约 754 GiB 内存，默认 Shell 为 Bash 5.1，系统 Python 为 3.9。登录节点由所有用户共享。
 
-> **注意**（2026-11-11 登录节点 `/etc/motd` 公告）：`calder-login-1` 和 `calder-login-2` 计划在 2026-11-17（周二）15:00–17:00 重启维护，这两台上的会话届时都会被终止，公告建议改用 `calder-login-3` 或 `calder-login-4`。`calder.leeds.ac.uk` 可能分配到任意一台登录节点，登录后用 `hostname` 确认自己在哪一台；留在 login-1/2 上的长时间会话（tmux 会话、SSH 控制连接等）会在当天 15:00 结束，之后重新连接需要再认证一次。公告写的时区是 BST，而 11 月英国已改用 GMT，对具体时间有疑问时向 Research Computing 确认。
+> **注意**：登录节点会按公告重启维护，维护开始时那台节点上的会话全部终止，包括 tmux 会话和 SSH 控制连接，之后重新连接需要再认证一次。公告显示在登录时的提示信息（`/etc/motd`）里，登录后留意一下。`calder.leeds.ac.uk` 可能分配到任意一台登录节点，用 `hostname` 确认自己在哪一台。一个例子（日期已过）：2026-11-11 看到的公告写 `calder-login-1` 和 `calder-login-2` 定于 2026-11-17（周二）15:00–17:00 重启，建议改用 `calder-login-3` 或 `calder-login-4`；那份公告写的时区是 BST，而 11 月英国已改用 GMT，对具体时间有疑问时向 Research Computing 确认。
 
 登录节点适合做轻量操作：
 
@@ -325,8 +325,8 @@ Calder 使用独立的 Slurm 控制器，常用命令与 AIRE 相同（`sbatch`�
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | `calder-cpu-turin` | **默认分区**；标准 CPU 分区（Turin），CPU 作业用这个 | 95 | 128 | 约 717 GiB | 无 | 2 天 |
 | `calder-gpu-hopper` | H200 GPU 分区，每个作业最多 2 个节点 | 7 | 128 | 约 1.4 TiB | 每节点 8 张 H200（141 GB），共 56 张 | 2 天 |
-| `aire-cpu-genoa` | AIRE 同代的 Genoa CPU 节点，全部 drain | 8 | 168 | 约 717 GiB（2026-11-11 登记值） | 无 | 2 天 |
-| `aire-gpu-lovelace` | AIRE 同代的 L40 节点，drain | 1 | 24 | 约 238 GiB（2026-11-11 登记值） | 3 张 L40（`gpu:nvidia_l40:3`） | 2 天 |
+| `aire-cpu-genoa` | AIRE 同代的 Genoa CPU 节点，全部 drain | 8 | 168 | 约 717 GiB | 无 | 2 天 |
+| `aire-gpu-lovelace` | AIRE 同代的 L40 节点，drain | 1 | 24 | 约 238 GiB | 3 张 L40（`gpu:nvidia_l40:3`） | 2 天 |
 
 分区名变过两次。最初是 `calder-cpu-turin`（当时的默认分区）、`calder-gpu-hopper`、`aire-cpu-genoa`、`aire-gpu-lovelace`；2026-11-11 改成 `cpu_turin`、`gpu_hopper`、`cpu_genoa`（那几天的默认分区）、`gpu_lovelace`；2026-12-05 实测又是最初的四个名字，作业记录里最晚从 2026-11-19 起就已经是 `calder-*` 的名字。失效的名字会让 `sbatch` 报 invalid partition 错误、拒绝提交；遇到这个错误先运行 `sinfo -s` 查看当前的分区名。官方 Jobs 页写的 `calder-gpu-hopper`（2026-11-11 复查，见第 14 节）现在又是对的，但分区名仍以调度器本身的输出为准。
 
@@ -412,7 +412,7 @@ scontrol show partition calder-gpu-hopper
 
 2026-11-11 时与现在不同的地方：分区名是 `cpu_turin`、`gpu_hopper`、`gpu_lovelace`、`cpu_genoa`，默认分区是 `cpu_genoa`（分区本身是 `UP`，所以不写分区的作业能提交进去，只是节点全部 drain，开始不了）；`cpu_turin` 没有分区 QoS（`QoS=N/A`）、没有 `JobDefaults`、`AllowAccounts=ALL`；`gpulimits` 是 `cpu=120,gres/gpu=15`，`gpu_hopper` 的内存默认值是 `DefMemPerGPU=193333`（约 189 GiB）；`nodeslimits` 是 `cpu=1024,mem=4601G`；四个分区都是 `MaxNodes=UNLIMITED`。
 
-2026-11-11 实测账号默认的 QoS `normal` 以及 `himemlimits`、`funded_qos` 没有设置限额；`teaching_qos` 为每用户、每作业 8 核，最长 8 小时，每用户最多 15 个运行中的作业、最多提交 30 个（这几项 2026-12-05 没有逐项重新核对）。
+账号默认的 QoS `normal` 以及 `himemlimits`、`funded_qos` 没有设置限额；`teaching_qos` 为每用户、每作业 8 核，最长 8 小时，每用户最多 15 个运行中的作业、最多提交 30 个（2026-11-11 实测，2026-12-15 复查相同）。
 
 优先级配置会随管理员调整变化，可以用 `sprio`、`sshare` 查看当下情况（第 7.4 节）。参见 [Calder 排队优先级](https://arcdocs.leeds.ac.uk/calder/usage/job_priority.html)。
 
@@ -705,7 +705,7 @@ sshare -l -U                          # 自己的公平份额系数和衰减后�
 节点状态的含义：
 
 - `MIXED`：节点上部分资源已分配。
-- `PLANNED`：backfill 调度器为更高优先级的作业预留了该节点。
+- `PLANNED`：backfill 调度器为更高优先级的作业预留了该节点。`sinfo` 中状态后面的 `-`（例如 `mix-`）意思相同：节点上还有作业在跑，但已经被计划给更高优先级的作业。
 - `RESERVED`：空闲节点在某个预约之内，只对预约指定的用户开放。2026-12-05 和 2026-12-15 有一台 H200 节点整台被一个预约占着（第 7.1 节），其他人的作业排不上去。
 - `DRAIN`：节点不再接收新作业。`sinfo` 中状态后面的 `*` 表示节点没有响应，`$` 表示节点处于维护预约中，例如 2026-11-11 的 `cpu_genoa`（现名 `aire-cpu-genoa`）节点显示的 `drain*`、`drain$`。
 
