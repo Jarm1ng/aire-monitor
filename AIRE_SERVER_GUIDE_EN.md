@@ -2,7 +2,7 @@
 
 This document summarizes how to connect to the AIRE cluster, how to use Slurm, what the main partitions provide, and what conventions are recommended for day-to-day work. It is intended as a handover guide for future users.
 
-The information below is based on read-only checks made on 2026-05-20. Cluster resources, module versions, partition limits, and QOS rules can change, so users should re-check the current state with the read-only commands listed in this guide.
+The information below is based on read-only checks made on 2026-05-20. What it says about partition caps, the scheduler configuration, priority and fair share comes from a read-only check on 2026-12-05 (`scontrol`, `sacctmgr`, `sprio`, `sshare`, `sinfo`, `squeue`; no job was submitted), was unchanged when read again on 2026-12-15, and is dated where it appears. Cluster resources, module versions, partition limits, and QOS rules can change, so users should re-check the current state with the read-only commands listed in this guide.
 
 ## 1. Overview
 
@@ -189,11 +189,13 @@ Partition information observed on 2026-05-20:
 | Partition | Purpose | Nodes | CPUs per node | Memory per node | GPU | Max time |
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | `nodes` | Default CPU partition | 52 | 168 | about 755 GiB | none | 2 days |
-| `gpu` | GPU jobs | 28 | 24 | about 250 GiB | 3 L40S per node | 2 days |
+| `gpu` | GPU jobs | 28 | 24 | about 251 GiB | 3 L40S per node | 2 days |
 | `himem` | High-memory CPU jobs | 2 | 168 | about 2.3 TiB | none | 2 days |
 | `teachingnodes` | Teaching workloads | 11 | 168 | about 755 GiB | none | 8 hours |
 
 The default partition is `nodes`. GPU jobs must explicitly request the `gpu` partition and GPU resources.
+
+Observed on 2026-12-05 (unchanged on 2026-12-15): the four partitions have the same names, node counts and maximum times as in the table, and all are `State=UP`. No partition has a usable default time limit (`DefaultTime` shows `00:00:00`), so every job must set `--time`. A job that does not state memory gets 1024 MB per core (`DefMemPerCPU=1024`), and memory is a consumed resource like cores (section 6.5), so state memory too.
 
 ### 6.1 CPU Partition: `nodes`
 
@@ -220,6 +222,8 @@ Observed QOS limit:
 ```text
 nodeslimits: cpu=1024,mem=4601G
 ```
+
+Observed on 2026-12-05 (unchanged on 2026-12-15): the limit applies per user and per job (at most 1024 cores and 4601G of memory), with the `DenyOnLimit` flag.
 
 ### 6.2 GPU Partition: `gpu`
 
@@ -256,6 +260,13 @@ Observed QOS limit:
 ```text
 gpulimits: cpu=120,gres/gpu=15
 ```
+
+Rules confirmed and added by the check on 2026-12-05 (unchanged on 2026-12-15):
+
+- **Caps:** `gpulimits` allows at most 15 GPUs and 120 CPU cores per user and per job. It carries the `DenyOnLimit` flag, so by Slurm's rules a single job over the cap is rejected at submission. Each task of a GPU job array counts towards the per-user cap.
+- **At least one GPU:** the `MinTRES` of `gpulimits` is `gres/gpu=1`, so a job sent to the `gpu` partition must ask for at least one GPU. Send CPU-only work to `nodes`.
+- **Proportional share per GPU:** a node has 24 cores, 256656M (about 251 GiB) of memory and 3 GPUs, so one GPU's share is 8 cores and about 84 GiB. Stay within it: a job that takes more leaves the node's other GPUs unusable (the cores or the memory run out first) and can itself start only where that much is free, while a job that asks for less fits on more nodes. On AIRE fewer cores also means less fair share spent (section 6.5).
+- **Node states:** on those two days 2 of the 28 nodes were down (inside long-running maintenance reservations) and 1 was drained, so fewer than 84 GPUs were usable. Check `sinfo` at the time.
 
 Typical single-GPU request:
 
@@ -304,6 +315,8 @@ CPUTot=168
 RealMemory=2321256M
 ```
 
+Observed on 2026-12-05 (unchanged on 2026-12-15): the partition QOS is `himemlimits`, which sets no limits.
+
 Example request:
 
 ```bash
@@ -332,7 +345,46 @@ teaching_qos:
   MaxSubmitPU=30
 ```
 
-If the work is not teaching-related, this partition is usually not the right choice.
+If the work is not teaching-related, this partition is usually not the right choice. Observed on 2026-12-05 (unchanged on 2026-12-15): its nodes are `node[042-052]` and it admits only the `teaching` account (`AllowAccounts=teaching`); the other three partitions refuse that account (`DenyAccounts=teaching`).
+
+### 6.5 Scheduler Configuration and Priority
+
+Observed on 2026-12-05 with `scontrol show config`, `scontrol show partition`, `sacctmgr show qos`, `sprio` and `sshare`; unchanged on 2026-12-15.
+
+| Setting | Value | Meaning |
+| --- | --- | --- |
+| Slurm version, `ClusterName` | `24.05.3`, `aire.lee.alces.network` | AIRE's own controller; AIRE and Calder are two separate schedulers |
+| `SchedulerType` | `sched/backfill` | Backfill scheduling is on |
+| `SchedulerParameters` | `bf_interval=60,bf_max_job_test=10000,bf_max_job_start=100,bf_window=2880,bf_continue` | A backfill pass every 60 s, planning 2880 minutes ahead (48 hours, the same as the partitions' maximum time) |
+| `SelectTypeParameters` | `CR_CORE_MEMORY` | Cores and memory are both consumed resources; several jobs can share a node |
+| `PreemptMode` | `OFF` | No preemption |
+| `AccountingStorageEnforce` | `associations,limits,qos` | Association, limit and QOS caps are all enforced |
+| `EnforcePartLimits` | `ALL` | Partition limits (such as 48 hours) are checked at submission, and a job over them is rejected |
+| `MaxArraySize`, `MaxJobCount` | `10001`, `100000` | The highest array index is 10000; the second is the number of jobs the whole scheduler keeps at once, not a per-user limit |
+| `PriorityType` | `priority/multifactor` | Multifactor priority |
+| `PriorityWeightAge`, `PriorityWeightFairShare`, `PriorityWeightJobSize`, `PriorityWeightQOS` | `500`, `5000`, `10000`, `10000` | The weights of the age, fair-share, job-size and QOS terms |
+| `PriorityWeightPartition`, `PriorityWeightAssoc` | `0` | The partition and association factors carry no weight |
+| `PriorityMaxAge` | `28-00:00:00` | The age term reaches its maximum after 28 days |
+| `PriorityDecayHalfLife` | `7-00:00:00` | Usage halves every 7 days |
+| `PriorityFavorSmall`, `PriorityFlags` | `No`, empty | The job-size term gives more to larger jobs; with no flags set, fair share uses Slurm's default Fair Tree algorithm |
+| Common to all partitions | `OverSubscribe=NO`, `PriorityTier=1`, no `TRESBillingWeights` | No partition ranks above another; with no billing weights a job is billed by its CPU cores only (see below) |
+| QOS priorities | `normal` 0, `funded_qos` 100 (with `NoDecay`), `teaching_qos` 200 | An ordinary account uses `normal`, so its QOS term gives 0 |
+
+**How priority is computed.**
+
+```text
+priority = 500 × age + 5000 × fair share + 10000 × job size + 10000 × QOS
+```
+
+Each factor runs from 0 to 1. An ordinary account's QOS is `normal`, so the QOS term gives 0 and three terms remain:
+
+- **Age:** rises from 0 to 1 over 28 days, about 17.9 points a day. A held job, a dependent job and a job with a future begin time do not gain it.
+- **Fair share (Fair Tree):** it goes by rank: your rank among all user associations divided by their number (about 1,900 on AIRE on 2026-12-05, so one rank is worth about 2.6 points). Everyone with recent usage ranks below everyone without. Usage halves every 7 days.
+- **Job size:** (nodes ÷ total nodes + cores ÷ total cores) ÷ 2. A one-node job gets about 61 to 73 points, and extra cores add fractions of a point.
+
+**What fair share is charged.** Allocated billing × time actually run, not the time limit asked for. AIRE's partitions have no billing weights, so a job is billed by its CPU cores only; GPUs and memory cost nothing. In other words, **on AIRE what a GPU job costs in fair share depends only on how many CPU cores it asks for**: for the same hour, a GPU job with 8 cores costs twice as much as one with 4. A GPU job that asks only for the cores it uses costs less. The CPU partitions bill by cores too, so a large amount of CPU work on AIRE lowers the rank of your own GPU jobs. (Usage recomputed from job records came within 1 % of what `sshare` reports.) AIRE and Calder account usage separately, and Calder bills differently: see section 7.4 of [CALDER_SERVER_GUIDE_EN.md](CALDER_SERVER_GUIDE_EN.md).
+
+**Backfill and time limits.** Backfill reserves whole nodes for every job it plans, so a job further back can start now on a node only if it ends before that node's first reservation begins. A job that asks for the full 48 hours cannot be fitted in that way, and a job whose start lies beyond the 48-hour planning window gets no planned start (`squeue --start` shows N/A). How to choose time limits, queue and look after fair share on that basis is in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md); sections 18 and 19.1 of this guide give short advice and the commands to check for yourself.
 
 ## 7. Environment Modules
 
@@ -735,6 +787,8 @@ GPU guidance:
 - Choose CPUs based on dataloading, preprocessing, and IO needs, often 4 or 8.
 - If memory is uncertain, start from similar previous jobs.
 - Only request multiple GPUs if the code actually supports multi-GPU execution.
+- Keep cores and memory within the share of one GPU (8 cores, about 84 GiB, section 6.2); the cap is 15 GPUs and 120 cores per user and per job.
+- On AIRE a GPU job is charged fair share by its CPU cores only, not by GPUs or memory: ask only for the cores it uses, for example 4 rather than 8 (section 6.5).
 
 CPU guidance:
 
@@ -747,6 +801,22 @@ Time guidance:
 - The partition max time is not a target.
 - Request a realistic runtime to help the scheduler.
 - If the job needs more than 2 days, add checkpoint/resume or split it into smaller jobs.
+- Every job must set `--time`: no partition has a usable default time limit (observed 2026-12-05).
+- Do not ask for the full 48 hours out of habit. Backfill plans 48 hours ahead and reserves whole nodes for every job ahead of yours. A job with a short limit can start early on a node if it ends before that node's first reservation begins; a job that asks for all 48 hours cannot be fitted in that way and can only wait its turn in priority order. A job whose start lies beyond the 48-hour window gets no planned start at all (`squeue --start` shows N/A). Section 6.5 has the basis.
+- When you cannot tell how long the work takes, add `--time-min`:
+
+  ```bash
+  #SBATCH --time=12:00:00
+  #SBATCH --time-min=02:00:00
+  ```
+
+  Backfill looks for a gap using the shorter `--time-min` and then extends the limit as far as it can, up to `--time`. The limit granted is fixed when the job starts and a user cannot raise it afterwards, so the program must be able to save its progress at any time.
+
+Pending jobs:
+
+- To see why a job is still waiting, use the three read-only commands of section 19.1: `squeue --start -u $USER`, `sprio -l -u $USER` and `sshare -l -U`.
+- To change a pending job, edit it in place with `scontrol update JobId=<JOBID> TimeLimit=<new limit>` (a user may only lower the limit); the age it has built up is kept. Cancelling and resubmitting, holding and releasing, or changing the partition, QOS or account all reset the age.
+- The full method for getting GPU jobs to start sooner (time limits in tiers, choosing a cluster, queueing to match the backlog, looking after fair share) is in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md).
 
 ## 19. Troubleshooting
 
@@ -757,16 +827,29 @@ Check the reason:
 ```bash
 squeue -u "$USER" -o "%.18i %.9P %.24j %.2t %.10M %.10l %.6D %R"
 scontrol show job <JOBID>
+squeue --start -u $USER       # the scheduler's planned start for your pending jobs
+sprio -l -u $USER             # what each pending job's priority is made of
+sshare -l -U                  # your fair-share factor and decayed usage
 ```
+
+The last three are read-only too. How to read them (observed 2026-12-05; section 6.5 explains how priority is computed):
+
+- `squeue --start -u $USER`: a job that backfill has already planned shows a start time. It is the plan of the moment and changes as the queue changes. N/A means the start does not fit in the 48-hour planning window, or backfill has not reached the job yet.
+- `sprio -l -u $USER`: one line per pending job. The `AGE`, `FAIRSHARE`, `JOBSIZE` and `QOS` columns are the weighted terms that add up to `PRIORITY`; the column where you trail other jobs is the term that decides the order.
+- `sshare -l -U`: your own associations only. `RawUsage` is your decayed usage, and `FairShare` is a factor from 0 to 1; the higher it is, the further forward you rank.
 
 Common reasons:
 
 - Too many GPUs requested
 - Too much memory requested
-- Runtime request is too long
+- Runtime request is too long: a job that asks for the full 48 hours cannot be fitted in by backfill (section 18)
 - QOS or account limits
 - Busy partition
 - Nodes under maintenance
+- Fair share lowered by recent usage, which includes CPU jobs and the unneeded CPU cores of GPU jobs (section 6.5)
+- More cores or memory than the share of one GPU, which leaves fewer nodes the job fits on (section 6.2)
+
+When you act on it: to change a pending job (lowering its time limit, say), edit it in place with `scontrol update JobId=<JOBID> TimeLimit=<new limit>`, which keeps its age; cancelling and resubmitting, holding and releasing, or changing the partition, QOS or account all reset the age. Do not ask for the full 48 hours, and use `--time-min` when the length is uncertain (section 18). The full method is in [GPU_QUEUE_GUIDE_EN.md](GPU_QUEUE_GUIDE_EN.md).
 
 ### 19.2 Python Cannot Import Local Packages
 
@@ -857,6 +940,12 @@ scontrol show partition himem
 scontrol show partition teachingnodes
 
 squeue -u "$USER" -o "%.18i %.9P %.24j %.2t %.10M %.10l %.6D %R"
+
+# Queue and priority (added 2026-12-05; section 19.1 says how to read them)
+sprio -l -u $USER
+sshare -l -U
+squeue --start -u $USER
+scontrol show config | grep -E "^(Priority|Scheduler)"
 
 module --version
 module avail
