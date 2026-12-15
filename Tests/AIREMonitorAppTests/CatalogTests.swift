@@ -108,10 +108,10 @@ struct ClusterCatalogTests {
 
     @Test("Partition roles resolve per cluster")
     func partitionRoles() {
-        #expect(ClusterProfile.calder.role(forPartition: "gpu_hopper") == .gpu)
-        #expect(ClusterProfile.calder.role(forPartition: "cpu_turin") == .cpu)
-        #expect(ClusterProfile.calder.role(forPartition: "gpu_lovelace") == .gpu)
-        #expect(ClusterProfile.calder.role(forPartition: "cpu_genoa") == .cpu)
+        #expect(ClusterProfile.calder.role(forPartition: "calder-gpu-hopper") == .gpu)
+        #expect(ClusterProfile.calder.role(forPartition: "calder-cpu-turin") == .cpu)
+        #expect(ClusterProfile.calder.role(forPartition: "aire-gpu-lovelace") == .gpu)
+        #expect(ClusterProfile.calder.role(forPartition: "aire-cpu-genoa") == .cpu)
         #expect(ClusterProfile.aire.role(forPartition: "gpu") == .gpu)
         #expect(ClusterProfile.aire.role(forPartition: "nodes") == .cpu)
         #expect(ClusterProfile.aire.role(forPartition: "himem") == .highMemory)
@@ -124,12 +124,42 @@ struct ClusterCatalogTests {
         #expect(ClusterProfile.aire.role(forPartition: "gpu_hopper") == nil)
     }
 
+    @Test("Calder's partitions are known under today's names and under those of 2026-11-11")
+    func calderPartitionAliases() throws {
+        // The scheduler renamed its partitions on 2026-11-11 and renamed
+        // them back within days. Either name must find the same hint, or
+        // the cards lose their descriptions and their order after a rename.
+        let pairs = [
+            ("calder-gpu-hopper", "gpu_hopper", PartitionRole.gpu),
+            ("calder-cpu-turin", "cpu_turin", .cpu),
+            ("aire-gpu-lovelace", "gpu_lovelace", .gpu),
+            ("aire-cpu-genoa", "cpu_genoa", .cpu)
+        ]
+        for (current, earlier, role) in pairs {
+            let hint = try #require(ClusterProfile.calder.hint(forPartition: current))
+            #expect(hint.name == current)
+            #expect(hint.role == role)
+            #expect(ClusterProfile.calder.hint(forPartition: earlier) == hint)
+            #expect(hint.names == [current, earlier])
+        }
+        // A name is matched whole, not by what it contains.
+        #expect(ClusterProfile.calder.hint(forPartition: "hopper") == nil)
+        #expect(ClusterProfile.calder.hint(forPartition: "calder-gpu-hopper2") == nil)
+        // AIRE's partitions have had one name each.
+        #expect(ClusterProfile.aire.partitions.allSatisfy { $0.aliases.isEmpty })
+        #expect(ClusterProfile.aire.hint(forPartition: "gpu")?.names == ["gpu"])
+    }
+
     @Test("Each profile's GPU partition is one of its GPU partition hints", arguments: catalogIDs)
     func gpuPartitionIsHinted(id: ClusterID) throws {
         let profile = catalogProfile(id)
         let gpuPartition = try #require(profile.gpuPartition)
         #expect(profile.role(forPartition: gpuPartition) == .gpu)
-        #expect(Set(profile.partitions.map(\.name)).count == profile.partitions.count)
+        // The chip's partition is a current name, not an alias.
+        #expect(profile.partitions.contains { $0.name == gpuPartition })
+        // No name, current or earlier, may stand for two partitions.
+        let names = profile.partitions.flatMap(\.names)
+        #expect(Set(names).count == names.count)
     }
 
     @Test("Every profile reports the shared NFS home first", arguments: catalogIDs)

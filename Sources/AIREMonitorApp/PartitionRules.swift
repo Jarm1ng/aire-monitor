@@ -51,7 +51,7 @@ struct PartitionGroup: Identifiable {
 
     /// A default partition that cannot start anything is a trap, not a
     /// detail: a job submitted without `--partition` waits there. Calder's
-    /// default became the drained cpu_genoa on 2026-11-11.
+    /// default was the drained cpu_genoa for some days from 2026-11-11.
     var isDefaultWithoutUsableNodes: Bool {
         isDefault && !health.acceptsWork
     }

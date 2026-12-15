@@ -100,12 +100,29 @@ enum PartitionRole: String, Sendable {
 }
 
 struct PartitionHint: Sendable, Hashable {
+    /// The name Slurm uses now.
     let name: String
+    /// Other names the scheduler has used for the same partition. A
+    /// scheduler can rename its partitions and rename them back (Calder did
+    /// both in November 2026), and a cache or a finished-job record may
+    /// carry either name.
+    let aliases: [String]
     let role: PartitionRole
     /// One-line description shown on partition cards.
     let summary: String
     /// Lower sorts first.
     let sortRank: Int
+
+    init(name: String, aliases: [String] = [], role: PartitionRole, summary: String, sortRank: Int) {
+        self.name = name
+        self.aliases = aliases
+        self.role = role
+        self.summary = summary
+        self.sortRank = sortRank
+    }
+
+    /// Every name this hint answers to, the current one first.
+    var names: [String] { [name] + aliases }
 }
 
 /// Identity colour of a cluster, used for badges, sidebar rows and the
@@ -138,8 +155,9 @@ struct ClusterProfile: Identifiable, Sendable, Hashable {
     var monogram: String { identity.monogram }
     var accent: ClusterAccent { ClusterAccent(identity: identity) }
 
+    /// The hint for a partition, under its current name or an alias.
     func hint(forPartition name: String) -> PartitionHint? {
-        partitions.first { $0.name == name }
+        partitions.first { $0.name == name || $0.aliases.contains(name) }
     }
 
     func role(forPartition name: String) -> PartitionRole? {
@@ -204,18 +222,27 @@ extension ClusterProfile {
                 optional: true
             )
         ],
-        // Renamed on 2026-11-11 (they were calder-gpu-hopper, calder-cpu-turin,
-        // aire-gpu-lovelace and aire-cpu-genoa). The scheduler also carries
+        // The names Slurm uses now (read on 2026-12-05 and 2026-12-15), which
+        // are also the original ones. For some days from 2026-11-11 the
+        // partitions were called gpu_hopper, cpu_turin, gpu_lovelace and
+        // cpu_genoa (then Slurm's default, with every node drained); those
+        // stay as aliases, so the descriptions and the order survive a
+        // rename in either direction. The scheduler also carries
         // AIRE-generation nodes (L40 GPUs, Genoa CPUs), drained since they
-        // appeared — presumably the Aire 2.0 move onto the new controller —
-        // and cpu_genoa is now Slurm's default partition.
+        // appeared — presumably the Aire 2.0 move onto the new controller.
         partitions: [
-            PartitionHint(name: "gpu_hopper", role: .gpu, summary: "H200 GPU partition", sortRank: 0),
-            PartitionHint(name: "cpu_turin", role: .cpu, summary: "standard CPU partition", sortRank: 1),
-            PartitionHint(name: "gpu_lovelace", role: .gpu, summary: "AIRE-generation L40 nodes on the Calder scheduler", sortRank: 2),
-            PartitionHint(name: "cpu_genoa", role: .cpu, summary: "AIRE-generation CPU nodes on the Calder scheduler", sortRank: 3)
+            PartitionHint(name: "calder-gpu-hopper", aliases: ["gpu_hopper"], role: .gpu, summary: "H200 GPU partition", sortRank: 0),
+            PartitionHint(name: "calder-cpu-turin", aliases: ["cpu_turin"], role: .cpu, summary: "standard CPU partition", sortRank: 1),
+            PartitionHint(
+                name: "aire-gpu-lovelace", aliases: ["gpu_lovelace"], role: .gpu,
+                summary: "AIRE-generation L40 nodes on the Calder scheduler", sortRank: 2
+            ),
+            PartitionHint(
+                name: "aire-cpu-genoa", aliases: ["cpu_genoa"], role: .cpu,
+                summary: "AIRE-generation CPU nodes on the Calder scheduler", sortRank: 3
+            )
         ],
-        gpuPartition: "gpu_hopper",
+        gpuPartition: "calder-gpu-hopper",
         // Calder scratch/flash use Lustre project quotas keyed by the
         // directory's project id, not per-user quotas.
         documentationURL: URL(string: "https://arcdocs.leeds.ac.uk/calder/welcome.html")!
