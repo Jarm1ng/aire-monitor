@@ -296,6 +296,7 @@ The app was renamed but keeps its internal identifiers (bundle ID `local.aire.mo
 
 - [App internals](MACOS_APP.md) · [Security](SECURITY.md) · [Snapshot collector](MONITORING_PROTOTYPE.md) · [Login-script tests](scripts/tests/README.md)
 - Cluster guides: **AIRE** ([English](AIRE_SERVER_GUIDE_EN.md), [中文](AIRE_SERVER_GUIDE.md)) · **Calder** ([English](CALDER_SERVER_GUIDE_EN.md), [中文](CALDER_SERVER_GUIDE.md))
+- Getting GPU jobs to start sooner: how priority, fair share and backfill work on both clusters, and what to do about them ([English](GPU_QUEUE_GUIDE_EN.md), [中文](GPU_QUEUE_GUIDE.md))
 
 ## License
 
